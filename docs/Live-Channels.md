@@ -95,18 +95,22 @@ anonymous 50 calls per UTC day per IP; free account 200 per day with
 [pricing page](https://www.pipeworx.io/pricing) adds that a free account can buy credits to
 continue past the daily cap (auto-refill off by default; a daily spend ceiling applies).
 
-Mechanism (prepared; registration is the owner's):
-1. The owner signs up and copies the token from the Pipeworx account page. Do **not** add
-   credits or a payment method: then nothing can be charged.
-2. GitHub, repository Settings, Secrets and variables, Actions, New repository secret:
-   name `PIPEWORX_TOKEN`. Locally: set the environment variable, never a file in the repo.
-3. Workflows pass it as `env: PIPEWORX_TOKEN: ${{ secrets.PIPEWORX_TOKEN }}`; GitHub masks
-   it in logs. Without it the channel runs anonymously.
-4. In code (`src/live/pipeworx.py`): the token is read from the environment, sent only to
-   `gateway.pipeworx.io`, redacted from any error text, never stored or reported. The run
-   stops calling when the remaining allowance reaches 5, when a reply carries no rate-limit
-   headers (paid tiers get none) or when the tier is not `anonymous` or `free`.
-5. Rotation: create a new token, replace the secret, revoke the old one.
+Mechanism (the owner registered and stored the key on 2026-12-06):
+1. Repository secret **`PEPEWORK_KEY`** (name as created by the owner). Workflows map it to
+   the environment variable the code reads: `env: PIPEWORX_TOKEN: ${{ secrets.PEPEWORK_KEY }}`.
+   GitHub masks it in logs. Locally: set `PIPEWORX_TOKEN` in the shell, never in a file.
+   Without it the channel runs anonymously.
+2. Header form: sent as `Authorization: Bearer` first; if the gateway does not accept it
+   (401/403, or tier `anonymous` in the reply), the next call uses `X-API-Key`; if neither
+   is accepted, the run continues anonymously. The probe annotation "Pipeworx budget" shows
+   `token_configured`, `auth_mode`, `auth_accepted`, `tier` and the daily `limit`.
+3. In code (`src/live/pipeworx.py`): the token is sent only to `gateway.pipeworx.io`,
+   redacted from any error text, never stored or reported. The run stops calling when the
+   remaining allowance reaches 5, when a reply carries no rate-limit headers (paid tiers get
+   none) or when the tier is not a documented free tier.
+4. Do not add credits or a payment method to the Pipeworx account: then nothing can be
+   charged even if a limit were misread.
+5. Rotation: create a new key, replace the secret value, revoke the old key.
 
 Shared egress IPs on GitHub-hosted runners can make the anonymous quota unpredictable; the
 token removes that dependency.
@@ -114,7 +118,10 @@ token removes that dependency.
 ## GitHub Actions
 
 - `source-probe.yml`: manual and on pushes to this branch touching `src/live/`. Annotations,
-  job summary and a 7-day metadata artifact (`probe.json`, `status.json`; no values).
+  job summary and a 7-day metadata artifact (`probe.json`, `status.json`; no values). Its
+  `crosscheck` job (manual, or a head commit message containing `[crosscheck]`) collects two
+  days of slots and 30 days of forecasts and compares 40 slots and 10 forecasts on both
+  channels with the authenticated quota (at most 58 calls).
 - `ingest.yml`: batch ingestion with gap recovery, every 3 hours at :07 UTC, plus manual runs.
   **Inert until the owner sets the repository variable `LIVE_DB`**: the scheduled job is
   skipped, and a manual run without it is a capped 3-hour dry run that archives nothing.

@@ -43,11 +43,12 @@ class FakeHTTP:
     """Serves synthetic GSE files for slots up to `latest` within `retention`, and Pipeworx JSON."""
 
     def __init__(self, latest, retention_days=30, gse_up=True, pipeworx_shift=0.0, forecast_days=None,
-                 missing=(), broken=(), tier="anonymous", rate_headers=True):
+                 missing=(), broken=(), tier="anonymous", rate_headers=True, accept=None, reject_with=401):
         self.latest, self.retention, self.gse_up, self.shift = latest, retention_days, gse_up, pipeworx_shift
         self.forecast_days = forecast_days or set()
         self.missing, self.broken = set(missing), set(broken)  # slot keys: 404 / 503 at GSE
         self.tier, self.rate_headers = tier, rate_headers
+        self.accept, self.reject_with = accept, reject_with  # which auth header form the gateway honours
         self.calls, self.remaining, self.sent_headers = [], 50, []
 
     def value(self, moment):
@@ -81,9 +82,18 @@ class FakeHTTP:
             return Response(url, 200, body=json.dumps({"data": {"rights": "GSE. All rights reserved."}}).encode())
         if "gateway.pipeworx.io" in url:
             self.remaining -= 1
-            self.sent_headers.append(dict(headers or {}))
-            headers = {"x-ratelimit-remaining": str(self.remaining), "x-ratelimit-limit": "50",
-                       "x-ratelimit-tier": self.tier} if self.rate_headers else {}
+            sent = dict(headers or {})
+            self.sent_headers.append(sent)
+            form = "bearer" if "Authorization" in sent else ("x-api-key" if "X-API-Key" in sent else None)
+            tier, limit = self.tier, "50"
+            if form and form == self.accept:
+                tier, limit = "free", "200"
+            elif form and self.reject_with:
+                return Response(url, self.reject_with, {"x-ratelimit-remaining": str(self.remaining),
+                                                        "x-ratelimit-limit": "50", "x-ratelimit-tier": "anonymous"},
+                                b'{"error":"invalid key"}')
+            headers = {"x-ratelimit-remaining": str(self.remaining), "x-ratelimit-limit": limit,
+                       "x-ratelimit-tier": tier} if self.rate_headers else {}
             args = json.loads(data)
             if url.endswith("gse_demand_forecast"):
                 return Response(url, 200, headers, json.dumps(forecast_payload(date.fromisoformat(args["date"]))).encode())
@@ -369,13 +379,38 @@ class PipeworxKey(unittest.TestCase):
 
     def test_token_is_sent_as_bearer_and_never_reported(self):
         os.environ[pipeworx.TOKEN_ENV] = "secret-token-123"
-        http = FakeHTTP(datetime(2026, 12, 5, 13, 57), tier="free")
+        http = FakeHTTP(datetime(2026, 12, 5, 13, 57), accept="bearer")
         budget = pipeworx.Budget(2)
         record, meta = pipeworx.grid_at("2026-12-05T13:00", budget, http)
         self.assertIsNotNone(record)
         self.assertEqual(http.sent_headers[0]["Authorization"], "Bearer secret-token-123")
         self.assertNotIn("secret-token-123", json.dumps([meta, budget.as_dict(), record], default=str))
-        self.assertTrue(budget.as_dict()["authenticated"])
+        state = budget.as_dict()
+        self.assertEqual((state["tier"], state["limit"], state["auth_mode"], state["auth_accepted"]),
+                         ("free", 200, "bearer", True))
+
+    def test_key_rejected_as_bearer_is_retried_as_x_api_key(self):
+        os.environ[pipeworx.TOKEN_ENV] = "secret-token-123"
+        http = FakeHTTP(datetime(2026, 12, 5, 13, 57), accept="x-api-key")
+        budget = pipeworx.Budget(3)
+        first, meta = pipeworx.grid_at("2026-12-05T13:00", budget, http)
+        self.assertIsNone(first)
+        self.assertNotIn("secret-token-123", json.dumps(meta, default=str))
+        second, _ = pipeworx.grid_at("2026-12-05T13:00", budget, http)
+        self.assertIsNotNone(second)
+        self.assertEqual(http.sent_headers[1]["X-API-Key"], "secret-token-123")
+        self.assertNotIn("Authorization", http.sent_headers[1])
+        self.assertEqual((budget.auth_mode, budget.auth_ok, budget.tier), ("x-api-key", True, "free"))
+
+    def test_key_accepted_by_neither_form_falls_back_to_anonymous(self):
+        os.environ[pipeworx.TOKEN_ENV] = "secret-token-123"
+        http = FakeHTTP(datetime(2026, 12, 5, 13, 57), accept=None)
+        budget = pipeworx.Budget(3)
+        for _ in range(3):
+            pipeworx.grid_at("2026-12-05T13:00", budget, http)
+        self.assertEqual([("Authorization" in h, "X-API-Key" in h) for h in http.sent_headers],
+                         [(True, False), (False, True), (False, False)])
+        self.assertEqual((budget.auth_mode, budget.auth_ok), ("none", False))
 
     def test_without_token_no_authorization_header(self):
         http = FakeHTTP(datetime(2026, 12, 5, 13, 57))

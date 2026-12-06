@@ -2,7 +2,7 @@ name: Source probe (GSE + Pipeworx)
 # Checks both live channels from the GitHub-hosted runner: reachability, latest 3-minute
 # slot and lag, retention, day-ahead forecast, QUALITY codes, file lag, hourly grouping
 # and published terms. Uses at most 3 Pipeworx calls: anonymous, or the free account
-# if the owner stores its token as the PIPEWORX_TOKEN secret (never printed).
+# using the owner's key from the repository secret PEPEWORK_KEY (never printed).
 # Values stay inside the runner; the artifact holds metadata (counts, times, status) only.
 # A daily schedule would run only from the default branch; it is left to the owner.
 on:
@@ -27,7 +27,7 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Probe both channels
         env:
-          PIPEWORX_TOKEN: ${{ secrets.PIPEWORX_TOKEN }}  # optional; empty means anonymous
+          PIPEWORX_TOKEN: ${{ secrets.PEPEWORK_KEY }}  # owner-registered free account; masked by GitHub; empty means anonymous
         run: >
           python -m src.live.collect probe --pipeworx-calls 3 --forecast-days 2
           --db "$RUNNER_TEMP/live.sqlite" --status "$RUNNER_TEMP/status.json" --report "$RUNNER_TEMP/probe.json"
@@ -52,3 +52,26 @@ jobs:
             ${{ runner.temp }}/status.json
           retention-days: 7
           if-no-files-found: warn
+  crosscheck:
+    # Larger GSE-vs-Pipeworx sample on the authenticated free quota (200 calls/day).
+    # Opt-in: manual run, or a push whose head commit message contains [crosscheck].
+    needs: probe
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[crosscheck]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PIPEWORX_TOKEN: ${{ secrets.PEPEWORK_KEY }}  # masked by GitHub; never printed by the code
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Collect two days of GSE slots and 30 days of forecasts
+        run: >
+          python -m src.live.collect collect --days 2 --max-fetch 1000 --forecast-days 30 --pipeworx-calls 3
+          --db "$RUNNER_TEMP/live.sqlite" --status "$RUNNER_TEMP/status.json"
+      - name: Cross-check an evenly spread sample on both channels
+        run: >
+          python -m src.live.collect crosscheck --sample-actual 40 --sample-forecast 10 --pipeworx-calls 55
+          --db "$RUNNER_TEMP/live.sqlite" --status "$RUNNER_TEMP/status.json" --report "$RUNNER_TEMP/crosscheck.json"

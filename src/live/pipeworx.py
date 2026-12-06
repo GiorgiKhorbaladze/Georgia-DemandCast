@@ -5,8 +5,10 @@ UTC day per IP; free account 200 per day with `Authorization: Bearer <token>` (G
 signup); paid is metered. A free account can also buy credits to continue past the cap.
 
 Safety rules, in code:
-- the token is read only from the PIPEWORX_TOKEN environment variable (a GitHub Secret
-  in Actions), sent only to the gateway, and never logged or stored;
+- the token is read only from the PIPEWORX_TOKEN environment variable (in Actions it is
+  filled from the repository secret PEPEWORK_KEY), sent only to the gateway, and never
+  logged or stored. It is sent as `Authorization: Bearer`; if the gateway does not accept
+  it (401/403 or tier "anonymous"), the next call uses `X-API-Key`, then anonymous;
 - every call is budget-checked: the channel stops when the remaining allowance falls
   to RESERVE, so a run never reaches the daily cap and never spends credits;
 - if a response carries no rate-limit headers (paid accounts get none) or names a tier
@@ -23,7 +25,8 @@ GATEWAY = "https://gateway.pipeworx.io/v1/tools"
 CHANNEL = "pipeworx"
 RESERVE = 5
 TOKEN_ENV = "PIPEWORX_TOKEN"
-FREE_TIERS = {"anonymous", "free"}
+FREE_TIERS = {"anonymous", "free", "byo", "byo_key", "byo-key"}  # all free per the docs; anything else stops
+AUTH_MODES = ("bearer", "x-api-key")  # free account token, or BYO key; both 200 calls per day
 
 
 def token():
@@ -43,11 +46,36 @@ class Budget:
     def __init__(self, max_calls):
         self.max_calls, self.used, self.remaining, self.limit, self.tier, self.reset = max_calls, 0, None, None, "", ""
         self.stopped = ""
-        self.authenticated = token() is not None
+        self.has_token = token() is not None
+        self.auth_mode = AUTH_MODES[0] if self.has_token else "none"
+        self.auth_ok = None  # True once the gateway answers with a non-anonymous tier
+        self.auth_tried = []
 
     def allows(self):
         return (not self.stopped and self.used < self.max_calls
                 and (self.remaining is None or self.remaining > RESERVE))
+
+    def headers(self):
+        secret = token()
+        if not secret or self.auth_mode == "none":
+            return {}
+        return {"Authorization": f"Bearer {secret}"} if self.auth_mode == "bearer" else {"X-API-Key": secret}
+
+    def check_auth(self, status):
+        """With a token, an anonymous tier or 401/403 means this header form was not accepted:
+        try the other documented form on the next call, then give up and run anonymously."""
+        if not self.has_token or self.auth_mode == "none":
+            return
+        if self.auth_mode not in self.auth_tried:
+            self.auth_tried.append(self.auth_mode)
+        rejected = status in (401, 403) or self.tier == "anonymous"
+        if not rejected and status and status < 400:
+            self.auth_ok = True
+            return
+        if rejected:
+            untried = [m for m in AUTH_MODES if m not in self.auth_tried]
+            self.auth_ok = False
+            self.auth_mode = untried[0] if untried else "none"
 
     def update(self, headers, status=200):
         self.used += 1
@@ -63,18 +91,18 @@ class Budget:
 
     def as_dict(self):
         return {"calls_this_run": self.used, "remaining": self.remaining, "limit": self.limit, "tier": self.tier,
-                "reset": self.reset, "authenticated": self.authenticated, "stopped": self.stopped}
+                "reset": self.reset, "token_configured": self.has_token, "auth_mode": self.auth_mode,
+                "auth_accepted": self.auth_ok, "auth_tried": list(self.auth_tried), "stopped": self.stopped}
 
 
 def call(tool, args, budget, http=request):
     if not budget.allows():
         return None, {"source_url": f"{GATEWAY}/{tool}", "http_status": 0,
                       "error": f"budget: call not made{' (' + budget.stopped + ')' if budget.stopped else ''}"}
-    headers = {"Content-Type": "application/json"}
-    if token():
-        headers["Authorization"] = f"Bearer {token()}"
+    headers = {"Content-Type": "application/json", **budget.headers()}
     resp = http(f"{GATEWAY}/{tool}", data=json.dumps(args).encode(), headers=headers)
     budget.update(resp.headers, resp.status)
+    budget.check_auth(resp.status)
     meta = {"source_url": f"{GATEWAY}/{tool}", "http_status": resp.status, "error": redact(resp.error),
             "elapsed_s": round(resp.elapsed, 3), "fetched_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
     if not resp.ok:
