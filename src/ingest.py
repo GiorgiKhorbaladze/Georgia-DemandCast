@@ -28,6 +28,8 @@ def observations(path):
                     raise ValueError(f"Invalid observation: {path.name}/{month}/{day}")
                 if not isclose(sum(hours)/1000, row[2], abs_tol=0.000001):
                     raise ValueError(f"Daily total mismatch: {year}/{month}/{day}")
+                if row[27:29] != (max(hours), min(hours)):
+                    raise ValueError(f"Daily Max/Min mismatch: {year}/{month}/{day}")
                 for hour, value in enumerate(hours, 1):
                     yield date(year, month, day), hour, value, digest
     finally:
