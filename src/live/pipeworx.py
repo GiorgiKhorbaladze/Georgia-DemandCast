@@ -118,8 +118,28 @@ def call(tool, args, budget, http=request):
     try:
         return resp.json(), meta
     except ValueError as exc:
-        meta["error"] = f"parse: {exc}"
+        meta["error"], meta["failure"] = f"parse: {exc}", "malformed"
         return None, meta
+
+
+def _checked(normalised, meta, requested, field):
+    """Return the record only if the key it states equals the requested key."""
+    if requested is not None and normalised[field] != requested:
+        meta["error"], meta["failure"], meta["observed_key"] = (
+            f"identity: reply states {normalised[field]}, requested {requested}", "identity_mismatch", normalised[field])
+        return None, meta
+    return normalised, meta
+
+
+def _normalise(payload, meta, fn, requested, field):
+    if payload is None:
+        return None, meta
+    try:
+        record = fn(payload)
+    except (KeyError, ValueError, TypeError, AttributeError) as exc:
+        meta["error"], meta["failure"] = f"normalise: {exc}", "malformed"
+        return None, meta
+    return _checked(record, meta, requested, field)
 
 
 def normalise_grid(payload):
@@ -150,34 +170,18 @@ def normalise_forecast(payload):
 
 
 def grid_at(slot_key, budget, http=request):
-    """slot_key: 'YYYY-MM-DDTHH:MM' Tbilisi."""
+    """slot_key: 'YYYY-MM-DDTHH:MM' Tbilisi. The reply's export time must equal it."""
     payload, meta = call("gse_grid_at", {"timestamp": slot_key.replace("T", " ")}, budget, http)
-    if payload is None:
-        return None, meta
-    try:
-        return normalise_grid(payload), meta
-    except (KeyError, ValueError, TypeError) as exc:
-        meta["error"] = f"normalise: {exc}"
-        return None, meta
+    return _normalise(payload, meta, normalise_grid, slot_key, "slot")
 
 
 def grid_now(budget, http=request):
     payload, meta = call("gse_grid_now", {"max_lookback_slots": 20}, budget, http)
-    if payload is None:
-        return None, meta
-    try:
-        return normalise_grid(payload), meta
-    except (KeyError, ValueError, TypeError) as exc:
-        meta["error"] = f"normalise: {exc}"
-        return None, meta
+    return _normalise(payload, meta, normalise_grid, None, "slot")
 
 
 def forecast(day, budget, http=request):
+    """The reply's date must equal the requested day. Pipeworx may echo the request, so
+    this guards against a wrong reply, not against a mislabelled GSE file."""
     payload, meta = call("gse_demand_forecast", {"date": day.isoformat()}, budget, http)
-    if payload is None:
-        return None, meta
-    try:
-        return normalise_forecast(payload), meta
-    except (KeyError, ValueError, TypeError) as exc:
-        meta["error"] = f"normalise: {exc}"
-        return None, meta
+    return _normalise(payload, meta, normalise_forecast, day.isoformat(), "date")

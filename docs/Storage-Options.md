@@ -40,7 +40,10 @@ not included.
 GSE data, it costs nothing, and the full store fits. Run it with a self-hosted GitHub runner
 registered to this private repository only (`LIVE_RUNNER` label, `LIVE_DB` path), or with
 the OS scheduler. Because GSE keeps about 30 days, the gap recovery fills outages up to
-about 29 days. Keep a second copy on another disk.
+about 29 days. Keep a second copy on another disk: `python -m src.live.storage backup` (or
+the `LIVE_BACKUP_DIR` variable) writes versioned, verified copies, and `restore` is tested.
+The owner creates the marker file `.demandcast-persistent-storage` in each confirmed folder;
+without it `ingest.yml` stops before writing.
 
 Do not register a self-hosted runner for a public repository (e.g. Georgia-WindCast is
 public): pull requests from forks could run code on the machine.

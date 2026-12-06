@@ -5,9 +5,10 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest import mock
 from urllib.parse import unquote
 
-from src.live import compare, floor_slot, gse, hourly, pipeworx, slot_key, status_view
+from src.live import compare, floor_slot, gse, hourly, pipeworx, slot_key, status_view, storage
 from src.live.collect import run
 from src.live.http import Response
 from src.live.store import Store
@@ -43,13 +44,17 @@ class FakeHTTP:
     """Serves synthetic GSE files for slots up to `latest` within `retention`, and Pipeworx JSON."""
 
     def __init__(self, latest, retention_days=30, gse_up=True, pipeworx_shift=0.0, forecast_days=None,
-                 missing=(), broken=(), tier="anonymous", rate_headers=True, accept=None, reject_with=401):
+                 missing=(), broken=(), tier="anonymous", rate_headers=True, accept=None, reject_with=401,
+                 wrong_time=(), garbled=(), throttled=(), pipeworx_offset=0):
         self.latest, self.retention, self.gse_up, self.shift = latest, retention_days, gse_up, pipeworx_shift
         self.forecast_days = forecast_days or set()
         self.missing, self.broken = set(missing), set(broken)  # slot keys: 404 / 503 at GSE
         self.tier, self.rate_headers = tier, rate_headers
         self.accept, self.reject_with = accept, reject_with  # which auth header form the gateway honours
         self.calls, self.remaining, self.sent_headers = [], 50, []
+        # slot keys: file states another time / unparsable 200 / HTTP 429 at GSE
+        self.wrong_time, self.garbled, self.throttled = set(wrong_time), set(garbled), set(throttled)
+        self.pipeworx_offset = pipeworx_offset  # minutes added to the time Pipeworx states
 
     def value(self, moment):
         return 1500.0 + moment.hour * 10 + moment.minute / 10
@@ -69,6 +74,13 @@ class FakeHTTP:
             moment = datetime.strptime(url.split("/")[-1][26:39], "%d%m%Y_%H%M")
             if slot_key(moment) in self.broken:
                 return Response(url, 503, body=b"busy")
+            if slot_key(moment) in self.throttled:
+                return Response(url, 429, body=b"slow down")
+            if slot_key(moment) in self.garbled and self.available(moment):
+                return Response(url, 200, {"last-modified": "Sat, 05 Dec 2026 09:00:00 GMT"}, b"<html>maintenance</html>")
+            if slot_key(moment) in self.wrong_time and self.available(moment):
+                stated = moment + timedelta(minutes=3)
+                return Response(url, 200, {"last-modified": "Sat, 05 Dec 2026 09:00:00 GMT"}, export_xml(stated, self.value(stated)))
             if not self.available(moment) or slot_key(moment) in self.missing:
                 return Response(url, 404, body=b"not found")
             written = (moment - timedelta(hours=4) + timedelta(seconds=78)).strftime("%a, %d %b %Y %H:%M:%S GMT")
@@ -101,7 +113,8 @@ class FakeHTTP:
                 moment = self.latest
             else:
                 moment = datetime.strptime(args["timestamp"], "%Y-%m-%d %H:%M")
-            return Response(url, 200, headers, json.dumps(pipeworx_grid(moment, self.value(moment) + self.shift)).encode())
+            stated = moment + timedelta(minutes=self.pipeworx_offset)
+            return Response(url, 200, headers, json.dumps(pipeworx_grid(stated, self.value(moment) + self.shift)).encode())
         return Response(url, 404)
 
 
@@ -538,3 +551,239 @@ class StatusView(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Chronology(unittest.TestCase):
+    """Content dedupe is separate from the publication chronology (QA P2, A -> B -> A)."""
+
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.path = Path(self.temp.name) / "live.sqlite"
+        self.store = Store(self.path)
+        self.a = {"date": "2026-12-06", "rows": {"T": [1.0] * 24}}
+        self.b = {"date": "2026-12-06", "rows": {"T": [2.0] * 24}}
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def put_at(self, when, content, modified=""):
+        with mock.patch("src.live.store.utcnow", return_value=when):
+            return self.store.put("gse", "forecast", "2026-12-06", content, {"last_modified_utc": modified})
+
+    def test_return_to_an_earlier_content_is_an_event_and_becomes_current(self):
+        self.assertEqual(self.put_at("2026-12-05T08:00:00Z", self.a), "new")
+        self.assertEqual(self.put_at("2026-12-05T10:00:00Z", self.b), "revision")
+        self.assertEqual(self.put_at("2026-12-05T12:00:00Z", self.a), "reverted")
+        self.assertEqual(self.put_at("2026-12-05T13:00:00Z", self.a), "duplicate")
+        self.assertEqual(self.store.latest("gse", "forecast", "2026-12-06"), self.a)
+        self.assertEqual([e["event"] for e in self.store.events("forecast")], ["first", "changed", "reverted"])
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM records").fetchone()[0], 2)  # content stored once
+        self.assertIn("forecast_reverted", self.store.counts()["anomalies"])
+
+    def test_cutoff_selects_the_version_received_by_then_not_by_source_time(self):
+        self.put_at("2026-12-05T08:00:00Z", self.a, modified="2026-12-05T07:00:00Z")
+        # B arrives after the cutoff although its source stamp claims an earlier time
+        self.put_at("2026-12-05T13:00:00Z", self.b, modified="2026-12-05T07:30:00Z")
+        self.put_at("2026-12-05T15:00:00Z", self.a)
+        at = lambda cutoff: self.store.selected("forecast", cutoff=cutoff).get("2026-12-06")
+        self.assertIsNone(at("2026-12-05T07:59:59Z"))
+        self.assertEqual(at("2026-12-05T12:00:00Z")["content"], self.a)
+        self.assertEqual(at("2026-12-05T12:00:00Z")["available_utc"], "2026-12-05T08:00:00Z")
+        self.assertEqual(at("2026-12-05T14:00:00Z")["content"], self.b)
+        self.assertEqual(at("2026-12-05T16:00:00Z")["content"], self.a)
+        self.assertEqual(self.store.selected("forecast")["2026-12-06"]["content"], self.a)
+
+    def test_store_written_before_events_existed_is_migrated_in_revision_order(self):
+        self.put_at("2026-12-05T08:00:00Z", self.a)
+        self.put_at("2026-12-05T10:00:00Z", self.b)
+        self.store.db.execute("DELETE FROM events")
+        self.store.close()
+        self.store = Store(self.path)
+        self.assertEqual([e["event"] for e in self.store.events("forecast")], ["first", "changed"])
+        self.assertEqual(self.store.latest("gse", "forecast", "2026-12-06"), self.b)
+
+
+class SourceIdentity(unittest.TestCase):
+    """A reply is stored only under the key it states; failures are classified (QA P2)."""
+
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.dir = Path(self.temp.name)
+        self.now = datetime(2026, 12, 5, 14, 1)
+        self.latest = datetime(2026, 12, 5, 13, 57)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def go(self, http, **kw):
+        return run("probe", db=self.dir / "live.sqlite", status_path=self.dir / "status.json", http=http, now=self.now,
+                   forecast_days=0, **kw)
+
+    def store(self):
+        return Store(self.dir / "live.sqlite")
+
+    def test_gse_file_stating_another_slot_is_not_stored_under_the_requested_key(self):
+        report = self.go(FakeHTTP(self.latest, wrong_time={"2026-12-05T13:00"}), pipeworx_calls=5)
+        c = report["checks"]["gse_slots"]
+        self.assertEqual((c["identity_mismatch"], c["source_gaps"]), (1, 0))
+        store = self.store()
+        self.assertIsNone(store.latest("gse", "actual", "2026-12-05T13:00"))
+        detail = json.loads(store.db.execute("SELECT detail FROM anomalies WHERE kind='identity_mismatch'").fetchone()[0])
+        self.assertEqual(detail["observed_key"], "2026-12-05T13:03")
+        self.assertIsNotNone(store.raw(detail["payload_sha256"]))  # original kept for review
+        self.assertEqual(store.selected("actual")["2026-12-05T13:00"]["channel"], "pipeworx")  # labelled fallback
+        store.close()
+
+    def test_unparsable_200_and_429_are_not_source_gaps(self):
+        http = FakeHTTP(self.latest, garbled={"2026-12-05T13:00"}, throttled={"2026-12-05T13:03"},
+                        missing={"2026-12-05T13:06"})
+        c = self.go(http, pipeworx_calls=6)["checks"]["gse_slots"]
+        self.assertEqual((c["malformed"], c["unreachable"], c["source_gaps"]), (1, 1, 1))
+        store = self.store()
+        anomalies = store.counts()["anomalies"]
+        self.assertEqual((anomalies.get("malformed_payload"), anomalies.get("source_gap")), (1, 1))
+        gaps = [k for (k,) in store.db.execute("SELECT key FROM anomalies WHERE kind='source_gap'")]
+        self.assertEqual(gaps, ["gse:actual:2026-12-05T13:06"])
+        store.close()
+
+    def test_classification(self):
+        from src.live.collect import classify
+        self.assertEqual(classify({"http_status": 404}), "not_found")
+        self.assertEqual(classify({"http_status": 429}), "unreachable")
+        self.assertEqual(classify({"http_status": 0}), "unreachable")
+        self.assertEqual(classify({"http_status": 403}), "unreachable")
+        self.assertEqual(classify({"http_status": 200, "error": "parse: x"}), "malformed")
+        self.assertEqual(classify({"http_status": 200, "failure": "identity_mismatch"}), "identity_mismatch")
+
+    def test_pipeworx_reply_for_another_time_is_rejected(self):
+        http = FakeHTTP(self.latest, pipeworx_offset=3)
+        record, meta = pipeworx.grid_at("2026-12-05T13:00", pipeworx.Budget(2), http)
+        self.assertIsNone(record)
+        self.assertEqual((meta["failure"], meta["observed_key"]), ("identity_mismatch", "2026-12-05T13:03"))
+        report = self.go(http, pipeworx_calls=3)
+        store = self.store()
+        self.assertEqual(store.counts()["records"].get("pipeworx:actual"), None)
+        self.assertGreaterEqual(store.counts()["anomalies"].get("identity_mismatch", 0), 1)
+        store.close()
+        self.assertTrue(report["pipeworx_errors"])
+
+    def test_forecast_file_stating_another_date_is_reported_not_stored(self):
+        other = (date(2026, 12, 4) - gse.EXCEL_EPOCH).days
+        fake = {"rows": {"T": [1.0] * 24}, "daily": {"T": 24.0}, "target_serial": float(other)}
+        http = FakeHTTP(self.latest, forecast_days={date(2026, 12, 5)})
+        with mock.patch.object(gse, "parse_forecast", return_value=dict(fake)):
+            report = self.go(http)
+        self.assertEqual(report["forecast_failed"], [{"key": "2026-12-05", "class": "identity_mismatch",
+                                                      "status": 200, "observed_key": "2026-12-04"}])
+        self.assertNotIn("2026-12-05", report["forecast_missing"])
+        store = self.store()
+        self.assertIsNone(store.latest("gse", "forecast", "2026-12-05"))
+        store.close()
+
+    def test_excel_serial_date(self):
+        self.assertEqual(gse.forecast_date({"target_serial": 46135.0}), "2026-04-23")
+
+
+class HourGrid(unittest.TestCase):
+    """Completeness needs every expected grid slot, not a count of 20 (QA P3)."""
+
+    def record(self, value, quality="SUB"):
+        return {"channel": "gse", "content": {"values": [{"block": "TOTAL CONSUMPTION", "b3": "", "value": value,
+                                                          "quality": quality}]}}
+
+    def test_twenty_slots_with_one_off_grid_are_not_complete(self):
+        records = {slot_key(datetime(2026, 12, 5, 0, 3) + timedelta(minutes=3 * i)): self.record(1.0) for i in range(19)}
+        records["2026-12-05T00:59"] = self.record(9.0)  # off the 3-minute grid
+        hour = hourly.aggregate(records, "end")[0]
+        self.assertEqual((hour["slots"], hour["complete"], hour["off_grid"]), (19, False, 1))
+        self.assertEqual(hour["missing_slots"], ["01:00"])
+        self.assertEqual(hour["mean"], 1.0)  # the off-grid value is not used
+
+    def test_quality_changes_and_missing_hours_are_reported(self):
+        records = {}
+        for i in range(20):
+            records[slot_key(datetime(2026, 12, 5, 0, 3) + timedelta(minutes=3 * i))] = self.record(1.0, "NRE" if 5 <= i < 8 else "SUB")
+        for i in range(20):
+            records[slot_key(datetime(2026, 12, 5, 2, 3) + timedelta(minutes=3 * i))] = self.record(1.0)
+        hours = hourly.aggregate(records, "end")
+        self.assertEqual(hours[0]["quality_changes"], 2)
+        cover = hourly.coverage(records, "end")
+        self.assertEqual((cover["complete"], cover["missing"], cover["missing_hours"]), (2, 1, ["2026-12-05 h2"]))
+
+
+class StorageGuardAndBackup(unittest.TestCase):
+    """No write without owner-confirmed persistent storage; versioned backup with a restore test (QA P1, P2)."""
+
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.dir = Path(self.temp.name)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_guard_blocks_hosted_runner_temp_paths_and_missing_marker(self):
+        db = str(self.dir / "live.sqlite")
+        hosted = {"GITHUB_ACTIONS": "true", "RUNNER_KIND": "github-hosted"}
+        self.assertFalse(storage.guard(db, hosted, temp_roots=())[0])
+        self.assertFalse(storage.guard(db, {"GITHUB_ACTIONS": "true"}, temp_roots=())[0])
+        selfhosted = {"GITHUB_ACTIONS": "true", "RUNNER_KIND": "self-hosted", "RUNNER_TEMP": str(self.dir)}
+        ok, reason = storage.guard(db, selfhosted, temp_roots=())
+        self.assertFalse(ok)
+        self.assertIn("RUNNER_TEMP", reason)
+        self.assertFalse(storage.guard(db, {}, temp_roots=(str(self.dir),))[0])
+        self.assertFalse(storage.guard("relative.sqlite", {}, temp_roots=())[0])
+        ok, reason = storage.guard(db, {}, temp_roots=())
+        self.assertFalse(ok)
+        self.assertIn("marker", reason)
+        self.assertFalse((self.dir / "live.sqlite").exists())  # the guard writes nothing
+
+    def test_guard_allows_a_marked_folder_on_a_self_hosted_runner(self):
+        (self.dir / storage.MARKER).write_text("confirmed by owner")
+        env = {"GITHUB_ACTIONS": "true", "RUNNER_KIND": "self-hosted"}
+        self.assertTrue(storage.guard(str(self.dir / "live.sqlite"), env, temp_roots=())[0])
+        hosted = dict(env, RUNNER_KIND="github-hosted")
+        self.assertFalse(storage.guard(str(self.dir / "live.sqlite"), hosted, temp_roots=())[0])
+
+    def make_store(self):
+        path = self.dir / "live.sqlite"
+        store = Store(path)
+        body = export_xml(datetime(2026, 12, 5, 12, 0), 2000.0)
+        meta = {"payload": body, "payload_sha256": __import__("hashlib").sha256(body).hexdigest(), "source_url": "u"}
+        store.put("gse", "actual", "2026-12-05T12:00", gse.parse_export(body), meta)
+        store.put("gse", "forecast", "2026-12-06", {"rows": {"T": [1.0]}}, {})
+        store.put("gse", "forecast", "2026-12-06", {"rows": {"T": [2.0]}}, {})
+        store.close()
+        return path
+
+    def test_backup_verify_and_restore_round_trip(self):
+        path = self.make_store()
+        target, manifest = storage.backup(path, self.dir / "backups", now=datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc))
+        self.assertTrue(manifest["verify"]["ok"])
+        self.assertEqual(manifest["sha256"], storage.file_sha256(target))
+        with self.assertRaises(FileExistsError):  # versioned: never overwritten
+            storage.backup(path, self.dir / "backups", now=datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc))
+        restored = self.dir / "restored" / "live.sqlite"
+        result = storage.restore(target, restored)
+        self.assertEqual((result["ok"], result["records_checked"], result["raw_checked"]), (True, 3, 1))
+        original, copy = Store(path), Store(restored)
+        self.assertEqual(original.counts(), copy.counts())
+        self.assertEqual(copy.latest("gse", "forecast", "2026-12-06"), {"rows": {"T": [2.0]}})
+        original.close()
+        copy.close()
+        with self.assertRaises(FileExistsError):  # restore never overwrites
+            storage.restore(target, restored)
+
+    def test_tampered_backup_and_altered_content_are_detected(self):
+        path = self.make_store()
+        target, _ = storage.backup(path, self.dir / "backups")
+        db = __import__("sqlite3").connect(path)
+        db.execute("UPDATE records SET content='{}' WHERE kind='actual'")
+        db.commit()
+        db.close()
+        self.assertEqual(storage.verify(path)["records_bad"], 1)
+        with open(target, "r+b") as handle:  # flip bytes in the copy
+            handle.seek(200)
+            handle.write(b"\x00\x01\x02")
+        with self.assertRaises(ValueError):
+            storage.restore(target, self.dir / "x" / "live.sqlite")

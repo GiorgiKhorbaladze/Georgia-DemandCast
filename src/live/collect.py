@@ -5,9 +5,17 @@
     python -m src.live.collect crosscheck [--sample-actual 30] [--sample-forecast 5] [--pipeworx-calls 40]
 
 GSE (channel A) is primary. Pipeworx (channel B) is used (1) to cross-check slots and
-forecasts, and (2) as fallback when GSE cannot be reached (network error or HTTP 5xx),
-within a call budget. A GSE 404 inside the retention window is a gap at the source:
-Pipeworx relays the same files, so it is recorded, not retried there.
+forecasts, and (2) as labelled fallback, within a call budget. Each failed fetch has one class:
+- not_found          HTTP 404/410: the file was not served at retrieval time. Inside the
+                     window this is recorded as `source_gap`, which is evidence about that
+                     moment only, not proof that GSE never published it. Pipeworx relays the
+                     same files, so it is not asked;
+- expired_at_edge    not_found within BOUNDARY_MARGIN of the retention edge;
+- unreachable        no reply, HTTP 5xx, 429, 408 or another refusal: fallback to Pipeworx;
+- malformed          HTTP 200 that cannot be parsed: anomaly, original kept, fallback;
+- identity_mismatch  the file states another slot or date than requested: anomaly,
+                     original kept, never stored under the requested key, fallback.
+Pipeworx relays GSE, so agreement between the channels is not independent validation.
 Every record keeps its channel; differences become anomalies; nothing is overwritten.
 Gap recovery: `collect` fetches every slot of the window that is not stored yet, oldest
 first (oldest slots leave GSE's ~30-day window first), up to --max-fetch per run.
@@ -55,9 +63,31 @@ def stored_keys(store, channel="gse", kind="actual"):
     return {k for (k,) in store.db.execute("SELECT DISTINCT key FROM records WHERE channel=? AND kind=?", (channel, kind))}
 
 
-def unreachable(meta):
+FAILURES = ("not_found", "unreachable", "malformed", "identity_mismatch")
+FALLBACK = {"unreachable", "malformed", "identity_mismatch"}
+
+
+def classify(meta):
+    """One failure class per failed fetch (see the module docstring)."""
+    if meta.get("failure") in ("malformed", "identity_mismatch"):
+        return meta["failure"]
     status = meta.get("http_status") or 0
-    return status == 0 or status >= 500
+    if status in (404, 410):
+        return "not_found"
+    if 200 <= status < 300:
+        return "malformed"  # a 2xx reply without a usable record
+    return "unreachable"
+
+
+def note_failure(store, channel, kind, key, meta):
+    """Keep the original of a malformed or mislabelled reply and record why it was not stored."""
+    cls = classify(meta)
+    if cls in ("malformed", "identity_mismatch"):
+        store.keep_raw(meta)
+        store.anomaly("malformed_payload" if cls == "malformed" else "identity_mismatch", f"{channel}:{kind}:{key}",
+                      {"http_status": meta.get("http_status"), "error": str(meta.get("error", ""))[:200],
+                       "observed_key": meta.get("observed_key", ""), "payload_sha256": meta.get("payload_sha256", "")})
+    return cls
 
 
 def fetch_gse_slots(store, moments, refresh, stats, http=request, max_fetch=None):
@@ -72,6 +102,7 @@ def fetch_gse_slots(store, moments, refresh, stats, http=request, max_fetch=None
             key = slot_key(moment)
             store.log("gse", "actual", key, meta, record is not None)
             if record is None:
+                note_failure(store, "gse", "actual", key, meta)
                 failed.append((key, meta))
                 continue
             outcome = store.put("gse", "actual", key, record, meta)
@@ -83,6 +114,7 @@ def compare_actual_key(store, key, budget, report, http=request):
     theirs, meta = pipeworx.grid_at(key, budget, http)
     store.log("pipeworx", "actual", key, meta, theirs is not None)
     if theirs is None:
+        note_failure(store, "pipeworx", "actual", key, meta)
         report["pipeworx_errors"].append({"key": key, "error": meta.get("error"), "status": meta.get("http_status")})
         return
     store.put("pipeworx", "actual", key, theirs, meta)
@@ -103,6 +135,7 @@ def compare_forecast_day(store, day, budget, report, http=request):
     theirs, meta = pipeworx.forecast(day, budget, http)
     store.log("pipeworx", "forecast", day.isoformat(), meta, theirs is not None)
     if theirs is None:
+        note_failure(store, "pipeworx", "forecast", day.isoformat(), meta)
         report["pipeworx_errors"].append({"key": f"forecast {day}", "error": meta.get("error"), "status": meta.get("http_status")})
         return
     store.put("pipeworx", "forecast", day.isoformat(), theirs, meta)
@@ -124,7 +157,12 @@ def collect_forecasts(store, days, today, report, http=request):
         record, meta = gse.fetch_forecast(day, http)
         store.log("gse", "forecast", day.isoformat(), meta, record is not None)
         if record is None:
-            report["forecast_missing" if day <= today else "forecast_pending"].append(day.isoformat())
+            cls = note_failure(store, "gse", "forecast", day.isoformat(), meta)
+            if cls == "not_found":
+                report["forecast_missing" if day <= today else "forecast_pending"].append(day.isoformat())
+            else:
+                report["forecast_failed"].append({"key": day.isoformat(), "class": cls, "status": meta.get("http_status"),
+                                                  "observed_key": meta.get("observed_key", "")})
             continue
         outcome = store.put("gse", "forecast", day.isoformat(), record, meta)
         outcomes[outcome] = outcomes.get(outcome, 0) + 1
@@ -190,6 +228,8 @@ def summarise(store, report):
     for convention in ("end", "start"):
         hours = [h for h in hourly.aggregate(selected, convention) if h["complete"]]
         report["checks"][f"hourly_{convention}"] = [{k: v for k, v in h.items() if k != "mean"} for h in hours[-2:]]
+        cover = hourly.coverage(selected, convention)
+        report["checks"][f"hour_coverage_{convention}"] = dict(cover, missing_hours=cover["missing_hours"][:10])
     quality = {}
     for item in selected.values():
         for v in item["content"]["values"]:
@@ -209,7 +249,7 @@ def run(mode, days=1, forecast_days=7, pipeworx_calls=3, refresh=False, db=None,
     budget = pipeworx.Budget(pipeworx_calls)
     report = {"mode": mode, "run_at_utc": utcnow(), "now_tbilisi": now.strftime("%Y-%m-%dT%H:%M"),
               "checks": {}, "comparisons": [], "pipeworx_errors": [], "fallback_used": [],
-              "forecast_missing": [], "forecast_pending": []}
+              "forecast_missing": [], "forecast_pending": [], "forecast_failed": []}
     gse_info = {"last_attempt_utc": utcnow(), "last_success_utc": "", "status": "down", "error": ""}
     pw_info = {"last_attempt_utc": utcnow(), "last_success_utc": "", "status": "not used", "error": ""}
     today = now.date()
@@ -252,24 +292,29 @@ def run(mode, days=1, forecast_days=7, pipeworx_calls=3, refresh=False, db=None,
             failed, deferred = fetch_gse_slots(store, window, refresh, stats, http, max_fetch)
             # a 404 at the retention edge is expiry during the run, not a gap at the source
             near_edge = slot_key(edge + BOUNDARY_MARGIN) if edge else ""
-            expired = [k for k, meta in failed if not unreachable(meta) and k < near_edge]
-            source_gaps = [(k, meta) for k, meta in failed if not unreachable(meta) and k >= near_edge]
+            classes = {key: classify(meta) for key, meta in failed}
+            expired = [k for k, meta in failed if classes[k] == "not_found" and k < near_edge]
+            source_gaps = [(k, meta) for k, meta in failed if classes[k] == "not_found" and k >= near_edge]
             for key, meta in source_gaps:
-                store.anomaly("source_gap", f"gse:actual:{key}", {"http_status": meta.get("http_status")})
+                store.anomaly("source_gap", f"gse:actual:{key}", {"http_status": meta.get("http_status"),
+                                                                   "meaning": "not served at retrieval time"})
+            counts = {c: sum(v == c for v in classes.values()) for c in ("unreachable", "malformed", "identity_mismatch")}
             report["checks"]["gse_slots"] = dict(stats, failed=len(failed), source_gaps=len(source_gaps),
-                                                 expired_at_edge=len(expired), deferred_by_cap=deferred)
+                                                 expired_at_edge=len(expired), deferred_by_cap=deferred, **counts)
             gse_info.update(status="ok" if not failed else "degraded", last_success_utc=utcnow(),
                             latest_actual_slot=slot_key(latest), actual_lag_minutes=report["checks"]["lag_minutes_vs_clock"])
-            # fallback only where GSE could not be reached (a 404 is a gap at the source)
+            # labelled fallback where GSE was unreachable or its reply unusable; not for a 404
             for key, meta in failed:
-                if not unreachable(meta) or not budget.allows():
+                if classes[key] not in FALLBACK or not budget.allows():
                     continue
                 record, pmeta = pipeworx.grid_at(key, budget, http)
                 store.log("pipeworx", "actual", key, pmeta, record is not None)
                 if record is not None:
                     store.put("pipeworx", "actual", key, record, pmeta)
                     report["fallback_used"].append({"kind": "actual", "key": key, "channel": "pipeworx",
-                                                    "gse_status": meta.get("http_status")})
+                                                    "gse_status": meta.get("http_status"), "gse_failure": classes[key]})
+                else:
+                    note_failure(store, "pipeworx", "actual", key, pmeta)
             have = stored_keys(store) | stored_keys(store, "pipeworx")
             report["checks"]["window"]["missing_after"] = sum(slot_key(m) not in have for m in window)
         else:
@@ -347,7 +392,7 @@ def main(argv=None):
         annotate("notice" if c.get("forecast_latest") else "warning", "GSE day-ahead forecast",
                  f"latest target date {c.get('forecast_latest')}; earliest found {c.get('forecast_history_start', 'not scanned')}; "
                  f"versions this run {c.get('forecast_versions_this_run')}; missing {report['forecast_missing']}; "
-                 f"not yet published {report['forecast_pending']}")
+                 f"not yet published {report['forecast_pending']}; failed {report['forecast_failed'][:5]}")
         timing = c.get("forecast_timing", {})
         annotate("warning" if timing.get("modified_after_target_day_began") else "notice", "Forecast file timing",
                  f"{json.dumps(timing)}; a file modified after its target day began may not be the D-1 version")

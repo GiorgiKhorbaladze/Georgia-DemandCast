@@ -5,7 +5,7 @@ Endpoints (verified 2026-12-06):
 - api/file-exists?path=uploads/fact/<name>          existence probe (JSON)
 - consumption_files/excel/FORECAST-YYYYMMDD.xls      day-ahead forecast (Excel 97)
 """
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from hashlib import sha256
 import re
@@ -70,18 +70,38 @@ def exists(moment, http=request):
         return None, resp
 
 
+EXCEL_EPOCH = date(1899, 12, 30)
+
+
+def export_slot(record):
+    """The slot the file itself states ('Time' attribute, Tbilisi), as 'YYYY-MM-DDTHH:MM'."""
+    return datetime.strptime(record["export_time"], "%d.%m.%Y %H:%M:%S").strftime("%Y-%m-%dT%H:%M")
+
+
+def forecast_date(record):
+    """The date stated in cell A1 of a forecast file (Excel serial), ISO format."""
+    return (EXCEL_EPOCH + timedelta(days=int(float(record["target_serial"])))).isoformat()
+
+
 def fetch_slot(moment, http=request):
-    """Fetch and parse one 3-minute slot. Returns (record or None, provenance)."""
+    """Fetch and parse one 3-minute slot. Returns (record or None, provenance).
+    The record is returned only if the file's own Export Time equals the requested slot;
+    otherwise meta['failure'] is 'malformed' or 'identity_mismatch' (with 'observed_key')."""
     resp = http(slot_url(moment))
     meta = provenance(resp)
     if not resp.ok:
         return None, meta
     try:
         record = parse_export(resp.body)
-    except ValueError as exc:
-        meta["error"] = f"parse: {exc}"
+        observed = export_slot(record)
+    except (ValueError, KeyError) as exc:
+        meta["error"], meta["failure"] = f"parse: {exc}", "malformed"
         return None, meta
-    record["slot"] = slot_key(moment)
+    if observed != slot_key(moment):
+        meta["error"], meta["failure"], meta["observed_key"] = (
+            f"identity: file states {observed}, requested {slot_key(moment)}", "identity_mismatch", observed)
+        return None, meta
+    record["slot"] = observed
     return record, meta
 
 
@@ -175,10 +195,15 @@ def fetch_forecast(day, http=request):
         return None, meta
     try:
         record = parse_forecast(resp.body)
+        observed = forecast_date(record)
     except Exception as exc:
-        meta["error"] = f"parse: {exc}"
+        meta["error"], meta["failure"] = f"parse: {exc}", "malformed"
         return None, meta
-    record["date"] = day.isoformat()
+    if observed != day.isoformat():
+        meta["error"], meta["failure"], meta["observed_key"] = (
+            f"identity: file states {observed}, requested {day.isoformat()}", "identity_mismatch", observed)
+        return None, meta
+    record["date"] = observed
     return record, meta
 
 

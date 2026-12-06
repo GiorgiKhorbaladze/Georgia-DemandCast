@@ -31,9 +31,11 @@ below were made from the development container and the GitHub-hosted runner on
 2. **History.** Rolling retention of about 30 days, measured by the hour, not by whole
    days: on 2026-12-06 around 12:15 UTC the earliest slot served was 2026-11-06 07:30.
    Older 3-minute data is not served by either channel; it must be archived as it arrives.
-   In that window 500 of 14,575 slots (3.4 %) were never published: GSE's own `file-exists`
-   says false, and Pipeworx answers "GSE published no 3-minute export". 447 of them fall on
-   2026-11-08 and 2026-11-09. They stay gaps (`source_gap` anomalies), never filled.
+   In that window 500 of 14,575 slots (3.4 %) were not served at retrieval time: GSE answered
+   404, its own `file-exists` said false, and Pipeworx answered "GSE published no 3-minute
+   export". 447 of them fall on 2026-11-08 and 2026-11-09. This shows what the server held when
+   we asked, not that GSE never produced or published those slots. They stay gaps
+   (`source_gap` anomalies, meaning "not served at retrieval time"), never filled.
 3. **Day-ahead forecast.** One Excel 97 sheet per target date: rows Total Consumption,
    Total Supply, Thermal, Hydro, Regulated, Seasonal, Wind, Export, Import; columns Daily
    and hours 1-24 (Daily equals the sum of hours). Published on D-1 around midday GMT;
@@ -44,8 +46,17 @@ below were made from the development container and the GitHub-hosted runner on
    Monday files appear three days before, Sunday files two, other days one (Last-Modified).
    **Look-ahead risk:** 30 of the 195 files were last modified after their target day had
    begun (clustered at the start of the archive), so they may not be the version available
-   at D-1. `forecast_timing` counts them in every run; a benchmark may only use versions with
-   a Last-Modified, or better our own receipt time, before the forecast cutoff.
+   at D-1. `forecast_timing` counts them in every run. A benchmark may only use the version
+   current at the cutoff by OUR receipt time (`Store.selected("forecast", cutoff=...)`);
+   Last-Modified stays an unconfirmed source stamp and is never used to decide availability.
+   **Identity:** cell A1 of each file holds a date (Excel serial). In 6 of the 195 archived
+   originals it differs from the date in the file name: the files for 2026-05-08, 05-09 and
+   05-10 are byte-identical to the file for 05-07 and state 05-07; 05-11 also states 05-07;
+   04-28 states 04-15; 10-09 is byte-identical to the 10-08 file and states 10-08. So some
+   files are copies or carry a stale date. The collector now rejects such a file for the
+   requested date (`identity_mismatch` anomaly, original kept, reported in `forecast_failed`).
+   The six were stored by the earlier code and remain in the private store; they must be
+   excluded from any benchmark until the owner decides how to treat them.
 4. **QUALITY.** Codes seen: ACT, SUB, NRE, BLS, INV and `?-...` codes. Meanings are not
    published. Over the 30-day backfill, TOTAL CONSUMPTION is SUB in 54 %, NRE in 44 %, INV
    in 1.5 % of slots and never ACT (no day with any ACT); NRE once lasted 3.6 days without a
@@ -62,7 +73,10 @@ below were made from the development container and the GitHub-hosted runner on
 6. **Hourly aggregation.** GSE publishes no hourly method. Two conventions are computed
    side by side, both UNCONFIRMED: `end` (hour ending h = slots (h-1):03 ... h:00) and
    `start` (the GSE website's own chart: slots (h-1):00 ... (h-1):57). An hour is complete
-   with 20 slots; gaps are flagged, never filled; means are not rounded.
+   only if each of its 20 expected grid slots is present (a count of 20 is not enough);
+   off-grid slots are counted and left out; missing slots are listed, never filled; each hour
+   carries its QUALITY counts and the number of QUALITY changes; `hourly.coverage` lists hours
+   with no slot at all. Means are not rounded. The method stays for owner approval.
 7. **Terms.** See the table. "All rights reserved" means no permission to republish GSE
    data; the project stays private and the probe artifact carries no values.
 
@@ -70,22 +84,44 @@ below were made from the development container and the GitHub-hosted runner on
 
 - **Two independent modules**: `src/live/gse.py` and `src/live/pipeworx.py`, normalised to
   one record shape. Network calls go through `src/live/http.py` (stdlib, never raises).
-- **Priority and fallback**: GSE first. Pipeworx is used where GSE cannot be reached
-  (network error or HTTP 5xx) and when GSE serves no recent slot at all. A GSE 404 inside
-  the window is a gap at the source (`source_gap` anomaly): Pipeworx relays the same files,
-  so the call is not spent. The selected view (`Store.selected`) labels every value with
-  its channel.
+- **Source identity**: a reply is stored only under the key it states itself. GSE: the
+  `Export Time` in the XML must equal the requested slot, and cell A1 of a forecast file the
+  requested date. Pipeworx: the stated export time or date must equal the request. Otherwise
+  the reply is not stored as data: `identity_mismatch` anomaly with the observed key, and the
+  original bytes are kept for review.
+- **Failure classes** (`collect.classify`): `not_found` (404/410: not served at retrieval
+  time; `source_gap` inside the window, `expired_at_edge` near the edge), `unreachable` (no
+  reply, 5xx, 429, other refusals), `malformed` (2xx that cannot be parsed:
+  `malformed_payload` anomaly, original kept) and `identity_mismatch`. A parse error is never
+  counted as a gap. Forecast failures other than 404 are listed in `forecast_failed`, not as
+  missing.
+- **Priority and fallback**: GSE first. Pipeworx is asked, labelled as fallback, for
+  `unreachable`, `malformed` and `identity_mismatch`, and when GSE serves no recent slot at
+  all; not for a 404, because Pipeworx relays the same files. Pipeworx is a relay of the
+  same GSE source, so agreement between the two channels is a transport check, not an
+  independent validation of the data. The selected view (`Store.selected`) labels every
+  value with its channel.
 - **Comparison**: each run compares one recent slot and tomorrow's forecast; the
   `crosscheck` mode compares a deterministic, evenly spread sample of stored slots and
   forecasts not compared before, within the call budget. Fields: slot, export time, every
   series value (tolerance 1e-3), QUALITY, element, interval, forecast hours and daily
   totals. Unit claims are recorded.
-- **No silent overwrite**: records are append-only, unique on
-  (channel, kind, key, content hash). Content holds data only (no fetch times), so a hash
-  compares values. A repeat is a `duplicate`; a changed payload is a new revision
-  (`revision` anomaly for actuals; `forecast_revision` for forecasts, where new versions
-  are expected). Cross-channel differences are `channel_mismatch` anomalies; both
-  versions stay stored and GSE stays selected.
+- **No silent overwrite, with chronology**: content dedupe and publication history are kept
+  apart. `records` holds each distinct content once per (channel, kind, key); content holds
+  data only (no fetch times), so a hash compares values. `events` holds one row each time the
+  observed content differs from the content observed last: `first`, `changed` (a content not
+  seen before: `revision` / `forecast_revision` anomaly) or `reverted` (a return to an earlier
+  content, e.g. A -> B -> A: `reverted` / `forecast_reverted` anomaly). The current version is
+  the last event, so after A -> B -> A it is A. Cross-channel differences are
+  `channel_mismatch` anomalies; both versions stay stored and GSE stays selected.
+- **Three time rules, kept independent**: first receipt of a content is
+  `records.first_seen_utc`; the time we saw the content change is `events.received_utc`;
+  the source's change time is `events.last_modified_utc` (HTTP Last-Modified, an UNCONFIRMED
+  proxy). The version available at a cutoff is the last event with
+  `received_utc <= cutoff`: `Store.selected(kind, cutoff="YYYY-MM-DDTHH:MM:SSZ")` returns it
+  with its `available_utc`. Stores written before `events` existed are migrated with one
+  event per stored revision; returns to earlier content before this change were not
+  recorded and cannot be recovered.
 - **Forecast versions**: every distinct version is kept with two separate times: the
   source's `Last-Modified` (GSE file time, the closest available proxy for publication;
   not an official stamp) and `received_utc` (when this system first got it). The same
@@ -98,6 +134,14 @@ below were made from the development container and the GitHub-hosted runner on
   to the newest one, fetches those not stored, oldest first (they expire first), up to
   `--max-fetch`; the rest is reported as deferred and taken next run. A 404 within one
   hour of the edge is expiry during the run, not a gap. Commits every 200 records.
+- **Backup and recovery** (`python -m src.live.storage`): `backup` makes a new timestamped
+  copy with the SQLite backup API and a JSON manifest (file SHA-256, size, verification) and
+  never overwrites; `verify` runs `PRAGMA integrity_check`, re-hashes every original and
+  every record content and checks that no event is orphaned; `restore` checks the manifest
+  hash and the backup, copies to a NEW path only and verifies the copy. Drill on the private
+  store, 2026-12-06: 83 MB copied in 0.5 s, 14,304 originals and 14,308 records verified,
+  restore verified with identical counts, a second restore onto the same path refused.
+  Where backups are kept is part of the storage decision.
 - **Status for the UI**: `data/live/status.json` (status, last successful update, latest
   slot, lag, Pipeworx budget), shown in the dashboard sidebar.
 
@@ -145,8 +189,16 @@ token removes that dependency.
   days of slots and 30 days of forecasts and compares 40 slots and 10 forecasts on both
   channels with the authenticated quota (at most 58 calls).
 - `ingest.yml`: batch ingestion with gap recovery, every 3 hours at :07 UTC, plus manual runs.
-  **Inert until the owner sets the repository variable `LIVE_DB`**: the scheduled job is
-  skipped, and a manual run without it is a capped 3-hour dry run that archives nothing.
+  **Inert until the owner sets both repository variables `LIVE_DB` and `LIVE_RUNNER`**.
+  With `LIVE_DB`, the step "Storage guard" runs before anything is written and fails the job
+  unless `src.live.storage.guard` allows the path: a self-hosted runner (a GitHub-hosted one
+  is discarded after the job and is always blocked), a path outside the job workspace,
+  `RUNNER_TEMP`, the tool cache and system temp folders, and a folder holding the marker file
+  `.demandcast-persistent-storage` that the owner creates by hand on storage they have
+  confirmed as persistent. The guard cannot prove persistence; the marker records the owner's
+  confirmation. The summary prints the guard's verdict, never "configured". An optional
+  `LIVE_BACKUP_DIR` (same guard) gets a versioned, verified backup after each run. A manual
+  run without `LIVE_DB` is a capped 3-hour dry run on a throw-away file, labelled as such.
   Schedules run only from the default branch. No artifact or cache is used as an archive.
 
 Minutes (GitHub Free, private repository: 2,000 per month; each job rounded up to a whole
@@ -174,7 +226,13 @@ run once on the storage host, not on a hosted runner.
       failing the job while GSE works.
 - [ ] Cross-check sample: zero differences, or each difference stored as an anomaly.
 - [ ] Re-running adds no duplicate records; a forecast re-upload with equal values adds a
-      republication, not a version; a changed forecast adds a version with both times.
+      republication, not a version; a changed forecast adds a version with both times;
+      A -> B -> A records a `reverted` event and A is current again.
+- [ ] `Store.selected(kind, cutoff)` returns only versions received by the cutoff.
+- [ ] A reply stating another slot or date is never stored under the requested key; 429 and
+      parse errors are not gaps.
+- [ ] `ingest.yml` blocks before any write without owner-confirmed persistent storage.
+- [ ] Backup, verify and restore pass on the store before any activation.
 - [ ] Gap recovery: a second run fills slots deferred by the cap; edge expiry is not a gap.
 - [ ] Token never appears in logs, reports or the store; the channel stops on a non-free tier.
 - [ ] Sidebar shows both channels, last successful update and lag.
