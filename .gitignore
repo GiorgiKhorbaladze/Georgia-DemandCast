@@ -1,9 +1,20 @@
-data/raw/
-data/processed/
-data/forecasts/
+# Owner inputs, derived data and private manifests: never in Git (SECURITY.md).
+data/
 design/
+docs/private-audit.csv
+# Workbooks, archives and data files anywhere in the tree, e.g. a copy in the project root.
+*.xlsx
+*.xlsm
+*.xls
+*.zip
+*.7z
+*.rar
+*.parquet
+*.duckdb
+*.csv
+# Secrets and local environments.
+.env
+.env.*
+.streamlit/secrets.toml
 __pycache__/
 .venv/
-.env
-.streamlit/secrets.toml
-docs/private-audit.csv

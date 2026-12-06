@@ -1,0 +1,103 @@
+"""Dashboard states, checked with Streamlit's AppTest on synthetic archives."""
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from streamlit.testing.v1 import AppTest
+
+from src.archive import ArchiveError, load, year_lines
+
+APP = str(Path(__file__).resolve().parents[1] / "app.py")
+HEADER = "source_date,source_hour,source_value,workbook_sha256\r\n"
+
+
+def archive(rows):
+    return HEADER + "".join(f"{d},{h},{v},abc\r\n" for d, h, v in rows)
+
+
+VALID = archive([(f"2025-06-{d:02}", h, 1600 + h if d % 2 else 1618.9720416300001) for d in (14, 15) for h in range(1, 25)])
+
+
+class Dashboard(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.path = Path(self.temp.name) / "demand.csv"
+        os.environ["DEMANDCAST_ARCHIVE"] = str(self.path)
+
+    def tearDown(self):
+        os.environ.pop("DEMANDCAST_ARCHIVE", None)
+        self.temp.cleanup()
+
+    def run_app(self, english=False):
+        app = AppTest.from_file(APP, default_timeout=30).run()
+        if english:
+            app = app.sidebar.radio[0].set_value("English").run()
+        self.assertFalse(app.exception, app.exception)
+        return app
+
+    def test_missing_archive_shows_bilingual_info(self):
+        self.assertIn("ingest.py", self.run_app().info[0].value)
+        self.assertIn("Run python src/ingest.py", self.run_app(english=True).info[0].value)
+
+    def test_header_only_archive_shows_empty_status(self):
+        self.path.write_text(HEADER)
+        self.assertIn("არქივი ცარიელია", self.run_app().error[0].value)
+        self.assertIn("The archive is empty", self.run_app(english=True).error[0].value)
+
+    def test_zero_byte_archive_shows_empty_status(self):
+        self.path.write_text("")
+        self.assertIn("The archive is empty", self.run_app(english=True).error[0].value)
+
+    def test_wrong_columns_show_schema_status(self):
+        self.path.write_text("date,value\r\n2025-01-01,1\r\n")
+        self.assertIn("არქივის სტრუქტურა არასწორია", self.run_app().error[0].value)
+        self.assertIn("unexpected structure", self.run_app(english=True).error[0].value)
+
+    def test_valid_archive_renders_and_download_is_byte_exact(self):
+        self.path.write_text(VALID, newline="")
+        app = self.run_app()
+        self.assertFalse(app.error)
+        self.assertEqual(app.metric[0].value, "48")
+
+
+class Loader(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.path = Path(self.temp.name) / "demand.csv"
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def reason(self, text):
+        self.path.write_text(text)
+        with self.assertRaises(ArchiveError) as caught:
+            load(self.path)
+        return caught.exception.reason
+
+    def test_invalid_archives_have_stable_reasons(self):
+        self.assertEqual(self.reason(""), "empty")
+        self.assertEqual(self.reason(HEADER), "empty")
+        self.assertEqual(self.reason("a,b\r\n1,2\r\n"), "schema")
+        self.assertEqual(self.reason(archive([("2025-13-01", 1, 1600)])), "schema")
+        self.assertEqual(self.reason(archive([("2025-01-01", 1, "high")])), "schema")
+        self.assertEqual(self.reason(archive([("2025-01-01", 1, "")])), "schema")
+
+    def test_year_export_is_byte_exact(self):
+        text = VALID + "2026-01-01,1,1700,abc\r\n"
+        self.path.write_text(text, newline="")
+        self.assertEqual(year_lines(self.path, 2025), VALID)
+        self.assertIn("1618.9720416300001", year_lines(self.path, 2025))
+        self.assertEqual(year_lines(self.path, 2026), HEADER + "2026-01-01,1,1700,abc\r\n")
+
+    def test_values_load_without_precision_loss(self):
+        self.path.write_text(VALID, newline="")
+        frame = load(self.path)
+        self.assertIn(1618.9720416300001, set(frame.source_value))
+        texts = [line.split(",")[2] for line in VALID.splitlines()[1:]]
+        self.assertEqual(list(frame.source_value), [float(t) for t in texts])
+        self.assertEqual(len(frame), 48)
+
+
+if __name__ == "__main__":
+    unittest.main()
