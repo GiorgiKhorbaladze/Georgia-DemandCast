@@ -1,0 +1,9 @@
+data/raw/
+data/processed/
+data/forecasts/
+design/
+__pycache__/
+.venv/
+.env
+.streamlit/secrets.toml
+docs/private-audit.csv
