@@ -1,0 +1,137 @@
+"""Historical analytics on synthetic archives with hand-checkable answers."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+import pandas as pd
+
+from src import analytics
+from src.archive import COLUMNS
+
+
+def archive(start, days, value):
+    """Hourly synthetic archive; value(date, hour) gives each source value."""
+    dates = pd.date_range(start, periods=days, freq="D")
+    rows = [(d, h, value(d, h), "x") for d in dates for h in range(1, 25)]
+    return pd.DataFrame(rows, columns=COLUMNS)
+
+
+def flat_by_year(d, h):
+    return {2023: 100, 2024: 110}[d.year]
+
+
+class Annual(unittest.TestCase):
+    def setUp(self):
+        frame = archive("2023-01-01", 731, flat_by_year)  # 2023 (365 d) and 2024 (366 d)
+        self.data = analytics.prepare(frame)
+        self.annual = analytics.annual(self.data)
+
+    def test_sum_mean_and_hours(self):
+        self.assertEqual(list(self.annual.hours), [8760, 8784])
+        self.assertEqual(list(self.annual["sum"]), [876000, 966240])
+        self.assertEqual(list(self.annual["mean"]), [100, 110])
+
+    def test_growth_of_mean_is_leap_neutral_and_sum_is_not(self):
+        self.assertAlmostEqual(self.annual.loc[2024, "growth_mean_pct"], 10.0)
+        self.assertAlmostEqual(self.annual.loc[2024, "growth_sum_pct"], (966240 / 876000 - 1) * 100)
+        self.assertGreater(self.annual.loc[2024, "growth_sum_pct"], 10.0)
+
+    def test_load_factor_is_one_for_flat_load(self):
+        self.assertEqual(list(self.annual.load_factor), [1.0, 1.0])
+
+
+class Extremes(unittest.TestCase):
+    def test_peak_and_minimum_keep_date_and_source_hour_label(self):
+        def value(d, h):
+            if (d.month, d.day, h) == (7, 15, 19):
+                return 2500.25
+            if (d.month, d.day, h) == (4, 2, 5):
+                return 900.5
+            return 1500
+        a = analytics.annual(analytics.prepare(archive("2025-01-01", 365, value)))
+        self.assertEqual(a.loc[2025, "peak"], 2500.25)
+        self.assertEqual(str(a.loc[2025, "peak_date"]), "2025-07-15")
+        self.assertEqual(a.loc[2025, "peak_hour_label"], 19)
+        self.assertEqual(a.loc[2025, "min"], 900.5)
+        self.assertEqual(str(a.loc[2025, "min_date"]), "2025-04-02")
+        self.assertEqual(a.loc[2025, "min_hour_label"], 5)
+
+
+class Profiles(unittest.TestCase):
+    def setUp(self):
+        # Weekdays 1000 + hour, weekends 800 + hour; 2025-01-06 is a Monday.
+        self.frame = archive("2025-01-06", 28, lambda d, h: (800 if d.day_of_week >= 5 else 1000) + h)
+
+    def test_weekly_profile_rows_and_values(self):
+        table = analytics.weekly_profile(analytics.prepare(self.frame))
+        self.assertEqual(list(table.index), analytics.WEEKDAYS)
+        self.assertEqual(table.loc["Mon", 1], 1001)
+        self.assertEqual(table.loc["Sun", 24], 824)
+
+    def test_weekday_weekend_ratio(self):
+        table = analytics.day_types(analytics.prepare(self.frame))
+        self.assertEqual(table.loc[1, "weekday"], 1001)
+        self.assertEqual(table.loc[1, "weekend"], 801)
+        self.assertAlmostEqual(table.loc[1, "weekend_to_weekday"], 801 / 1001)
+        self.assertNotIn("holiday", table.columns)
+
+    def test_verified_holidays_are_separated_only_when_supplied(self):
+        data = analytics.prepare(self.frame, holidays=["2025-01-07"])  # a Tuesday
+        table = analytics.day_types(data)
+        self.assertEqual(table.loc[1, "holiday"], 1001)
+        self.assertEqual(int(data.holiday.sum()), 24)
+
+    def test_seasonal_index_is_relative_to_the_same_year(self):
+        frame = archive("2025-01-01", 365, lambda d, h: 200 if d.month == 1 else 100)
+        m = analytics.monthly(analytics.prepare(frame))
+        annual_mean = (31 * 200 + 334 * 100) / 365
+        self.assertAlmostEqual(m.loc[(2025, 1), "seasonal_index"], 200 / annual_mean)
+        self.assertAlmostEqual(m.loc[(2025, 2), "seasonal_index"], 100 / annual_mean)
+
+
+class Duration(unittest.TestCase):
+    def test_curve_is_sorted_and_complete(self):
+        frame = archive("2025-01-01", 365, lambda d, h: d.day_of_year * 100 + h)
+        curves = analytics.duration_curves(analytics.prepare(frame))
+        curve = curves[2025]
+        self.assertEqual(len(curve), 8760)
+        self.assertTrue(curve.value.is_monotonic_decreasing)
+        self.assertEqual(curve.exceedance_pct.iloc[-1], 100)
+        summary = analytics.duration_summary(curves)
+        self.assertEqual(summary.loc[2025, "P100"], curve.value.min())
+        self.assertEqual(summary.loc[2025, "P0.1"], curve.value.iloc[8])  # 0.1 % of 8760 hours = 9th value
+
+
+class Precision(unittest.TestCase):
+    def test_fractional_values_counted_and_not_rounded(self):
+        frame = archive("2025-06-01", 2, lambda d, h: 1618.9720416300001 if d.day == 2 else 1600)
+        data = analytics.prepare(frame)
+        profile = analytics.precision_profile(data)
+        self.assertEqual(int(profile.loc[(2025, 6), "fractional"]), 24)
+        self.assertEqual(analytics.annual(data).loc[2025, "peak"], 1618.9720416300001)
+
+
+class Outputs(unittest.TestCase):
+    def test_build_writes_tables_with_status_line_and_report(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "demand.csv"
+            archive("2024-01-01", 400, lambda d, h: 1000 + h).assign(
+                source_date=lambda f: f.source_date.dt.strftime("%Y-%m-%d")).to_csv(path, index=False)
+            out = Path(temp) / "analytics"
+            analytics.build(path, out)
+            annual = (out / "annual.csv").read_text()
+            self.assertTrue(annual.startswith("# UNIT UNCONFIRMED"))
+            self.assertTrue((out / "duration_curves.csv").exists())
+            report = (out / "report.html").read_text(encoding="utf-8")
+            self.assertIn("PRIVATE, EXPERIMENTAL", report)
+            self.assertIn("UNIT UNCONFIRMED", report)
+
+    def test_default_output_is_ignored_by_git(self):
+        import subprocess
+        code = subprocess.run(["git", "check-ignore", "-q", "--no-index", "data/analytics/report.html"],
+                              cwd=analytics.ROOT).returncode
+        self.assertEqual(code, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
