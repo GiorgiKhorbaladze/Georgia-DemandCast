@@ -1,17 +1,40 @@
 """Channel B: Pipeworx gateway (reserve). Third-party relay of the same GSE files.
 
-Anonymous use: 50 calls per UTC day per IP (free account: 200, needs a key; not used).
-Every call is budget-checked: the channel stops when the remaining allowance falls to
-RESERVE, so a probe never exhausts the daily cap. No key, no credits, no paid tier.
+Tiers (pipeworx.io/docs/concepts/byo-keys, read 2026-12-06): anonymous 50 calls per
+UTC day per IP; free account 200 per day with `Authorization: Bearer <token>` (GitHub
+signup); paid is metered. A free account can also buy credits to continue past the cap.
+
+Safety rules, in code:
+- the token is read only from the PIPEWORX_TOKEN environment variable (a GitHub Secret
+  in Actions), sent only to the gateway, and never logged or stored;
+- every call is budget-checked: the channel stops when the remaining allowance falls
+  to RESERVE, so a run never reaches the daily cap and never spends credits;
+- if a response carries no rate-limit headers (paid accounts get none) or names a tier
+  outside FREE_TIERS, the channel stops for the rest of the run and says why.
 """
 from datetime import datetime, timezone
+from hashlib import sha256
 import json
+import os
 
 from src.live.http import request
 
 GATEWAY = "https://gateway.pipeworx.io/v1/tools"
 CHANNEL = "pipeworx"
 RESERVE = 5
+TOKEN_ENV = "PIPEWORX_TOKEN"
+FREE_TIERS = {"anonymous", "free"}
+
+
+def token():
+    value = os.environ.get(TOKEN_ENV, "").strip()
+    return value or None
+
+
+def redact(text):
+    secret = token()
+    text = str(text or "")
+    return text.replace(secret, "***") if secret else text
 
 
 class Budget:
@@ -19,33 +42,45 @@ class Budget:
 
     def __init__(self, max_calls):
         self.max_calls, self.used, self.remaining, self.limit, self.tier, self.reset = max_calls, 0, None, None, "", ""
+        self.stopped = ""
+        self.authenticated = token() is not None
 
     def allows(self):
-        return self.used < self.max_calls and (self.remaining is None or self.remaining > RESERVE)
+        return (not self.stopped and self.used < self.max_calls
+                and (self.remaining is None or self.remaining > RESERVE))
 
-    def update(self, headers):
+    def update(self, headers, status=200):
         self.used += 1
         if "x-ratelimit-remaining" in headers:
             self.remaining = int(headers["x-ratelimit-remaining"])
             self.limit = int(headers.get("x-ratelimit-limit", 0) or 0)
             self.tier = headers.get("x-ratelimit-tier", "")
             self.reset = headers.get("x-ratelimit-reset", "")
+            if self.tier and self.tier not in FREE_TIERS:
+                self.stopped = f"tier '{self.tier}' is not a free tier; channel stopped"
+        elif status:  # a reply without rate-limit headers: possibly a metered account
+            self.stopped = "no rate-limit headers in the reply (paid tiers get none); channel stopped"
 
     def as_dict(self):
-        return {"calls_this_run": self.used, "remaining": self.remaining, "limit": self.limit,
-                "tier": self.tier, "reset": self.reset}
+        return {"calls_this_run": self.used, "remaining": self.remaining, "limit": self.limit, "tier": self.tier,
+                "reset": self.reset, "authenticated": self.authenticated, "stopped": self.stopped}
 
 
 def call(tool, args, budget, http=request):
     if not budget.allows():
-        return None, {"source_url": f"{GATEWAY}/{tool}", "http_status": 0, "error": "budget: call not made"}
-    resp = http(f"{GATEWAY}/{tool}", data=json.dumps(args).encode(), headers={"Content-Type": "application/json"})
-    budget.update(resp.headers)
-    meta = {"source_url": f"{GATEWAY}/{tool}", "http_status": resp.status, "error": resp.error,
+        return None, {"source_url": f"{GATEWAY}/{tool}", "http_status": 0,
+                      "error": f"budget: call not made{' (' + budget.stopped + ')' if budget.stopped else ''}"}
+    headers = {"Content-Type": "application/json"}
+    if token():
+        headers["Authorization"] = f"Bearer {token()}"
+    resp = http(f"{GATEWAY}/{tool}", data=json.dumps(args).encode(), headers=headers)
+    budget.update(resp.headers, resp.status)
+    meta = {"source_url": f"{GATEWAY}/{tool}", "http_status": resp.status, "error": redact(resp.error),
             "elapsed_s": round(resp.elapsed, 3), "fetched_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
     if not resp.ok:
-        meta["error"] = meta["error"] or resp.body[:200].decode("utf-8", "replace")
+        meta["error"] = meta["error"] or redact(resp.body[:200].decode("utf-8", "replace"))
         return None, meta
+    meta["payload"], meta["payload_sha256"] = resp.body, sha256(resp.body).hexdigest()
     try:
         return resp.json(), meta
     except ValueError as exc:

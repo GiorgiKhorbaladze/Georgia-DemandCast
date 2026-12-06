@@ -1,6 +1,7 @@
 """Live channels on a fake HTTP layer with synthetic payloads (no network, no GSE data)."""
 from datetime import date, datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -41,10 +42,13 @@ def forecast_payload(day, base=1500.0):
 class FakeHTTP:
     """Serves synthetic GSE files for slots up to `latest` within `retention`, and Pipeworx JSON."""
 
-    def __init__(self, latest, retention_days=30, gse_up=True, pipeworx_shift=0.0, forecast_days=None):
+    def __init__(self, latest, retention_days=30, gse_up=True, pipeworx_shift=0.0, forecast_days=None,
+                 missing=(), broken=(), tier="anonymous", rate_headers=True):
         self.latest, self.retention, self.gse_up, self.shift = latest, retention_days, gse_up, pipeworx_shift
         self.forecast_days = forecast_days or set()
-        self.calls, self.remaining = [], 50
+        self.missing, self.broken = set(missing), set(broken)  # slot keys: 404 / 503 at GSE
+        self.tier, self.rate_headers = tier, rate_headers
+        self.calls, self.remaining, self.sent_headers = [], 50, []
 
     def value(self, moment):
         return 1500.0 + moment.hour * 10 + moment.minute / 10
@@ -62,7 +66,9 @@ class FakeHTTP:
             return Response(url, 200, body=json.dumps({"exists": self.available(moment)}).encode())
         if "/fact/" in url:
             moment = datetime.strptime(url.split("/")[-1][26:39], "%d%m%Y_%H%M")
-            if not self.available(moment):
+            if slot_key(moment) in self.broken:
+                return Response(url, 503, body=b"busy")
+            if not self.available(moment) or slot_key(moment) in self.missing:
                 return Response(url, 404, body=b"not found")
             written = (moment - timedelta(hours=4) + timedelta(seconds=78)).strftime("%a, %d %b %Y %H:%M:%S GMT")
             return Response(url, 200, {"last-modified": written, "etag": '"x"'}, export_xml(moment, self.value(moment)))
@@ -75,7 +81,9 @@ class FakeHTTP:
             return Response(url, 200, body=json.dumps({"data": {"rights": "GSE. All rights reserved."}}).encode())
         if "gateway.pipeworx.io" in url:
             self.remaining -= 1
-            headers = {"x-ratelimit-remaining": str(self.remaining), "x-ratelimit-limit": "50", "x-ratelimit-tier": "anonymous"}
+            self.sent_headers.append(dict(headers or {}))
+            headers = {"x-ratelimit-remaining": str(self.remaining), "x-ratelimit-limit": "50",
+                       "x-ratelimit-tier": self.tier} if self.rate_headers else {}
             args = json.loads(data)
             if url.endswith("gse_demand_forecast"):
                 return Response(url, 200, headers, json.dumps(forecast_payload(date.fromisoformat(args["date"]))).encode())
@@ -184,6 +192,14 @@ class StoreBehaviour(unittest.TestCase):
         self.assertEqual(self.store.counts()["anomalies"], {"revision": 1})
         self.assertEqual(self.store.latest("gse", "actual", "k")["values"][0]["value"], 2.0)
 
+    def test_original_payload_is_kept_once_and_restorable(self):
+        body = export_xml(datetime(2026, 12, 5, 12, 0), 2000.0)
+        meta = {"payload": body, "payload_sha256": __import__("hashlib").sha256(body).hexdigest(), "source_url": "u"}
+        self.store.put("gse", "actual", "k", self.record, meta)
+        self.store.put("gse", "actual", "k", self.record, meta)
+        self.assertEqual(self.store.raw(meta["payload_sha256"]), body)
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM raw_payloads").fetchone()[0], 1)
+
     def test_selected_prefers_gse_and_falls_back_to_pipeworx_with_label(self):
         self.store.put("pipeworx", "actual", "a", self.record, {})
         self.store.put("gse", "actual", "a", self.record, {})
@@ -238,6 +254,7 @@ class CollectRuns(unittest.TestCase):
         c = report["checks"]
         self.assertEqual(c["latest_slot"], "2026-12-05T13:57")
         self.assertEqual(c["retention_start"], "2026-11-06")
+        self.assertEqual(c["retention_first_slot"], "2026-11-05T13:57")
         self.assertEqual(c["gse_slots"]["failed"], 0)
         self.assertEqual(c["file_lag_seconds"]["median"], 78)
         self.assertEqual([x["differences"] for x in report["comparisons"] if x["kind"] == "actual"], [0])
@@ -281,6 +298,150 @@ class CollectRuns(unittest.TestCase):
         store = Store(self.dir / "live.sqlite")
         self.assertEqual(store.counts()["records"]["gse:actual"], first)
         store.close()
+
+
+class SourceGapsAndRecovery(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.dir = Path(self.temp.name)
+        self.now = datetime(2026, 12, 5, 14, 1)
+        self.latest = datetime(2026, 12, 5, 13, 57)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def go(self, http, mode="probe", **kw):
+        return run(mode, db=self.dir / "live.sqlite", status_path=self.dir / "status.json", http=http, now=self.now,
+                   forecast_days=0, **kw)
+
+    def test_404_is_a_source_gap_and_503_falls_back_to_pipeworx(self):
+        http = FakeHTTP(self.latest, missing={"2026-12-05T13:00"}, broken={"2026-12-05T13:03"})
+        report = self.go(http)
+        c = report["checks"]
+        self.assertEqual((c["gse_slots"]["failed"], c["gse_slots"]["source_gaps"]), (2, 1))
+        self.assertEqual([f["key"] for f in report["fallback_used"] if f["kind"] == "actual"], ["2026-12-05T13:03"])
+        self.assertFalse(any("13%3A00" in u or "2026-12-05 13:00" in u for u in http.calls if "pipeworx" in u))
+        self.assertEqual(c["window"]["missing_after"], 1)
+        store = Store(self.dir / "live.sqlite")
+        self.assertEqual(store.counts()["anomalies"].get("source_gap"), 1)
+        store.close()
+
+    def test_gap_recovery_fetches_oldest_first_within_cap_and_completes_on_rerun(self):
+        first = self.go(FakeHTTP(self.latest), mode="collect", days=0.25, max_fetch=50)
+        self.assertEqual(first["checks"]["gse_slots"]["new"], 50)
+        self.assertEqual(first["checks"]["gse_slots"]["deferred_by_cap"], first["checks"]["window"]["slots"] - 50)
+        store = Store(self.dir / "live.sqlite")
+        keys = sorted(k for (k,) in store.db.execute("SELECT key FROM records WHERE channel='gse'"))
+        store.close()
+        self.assertEqual(keys[0], first["checks"]["window"]["first"])
+        second = self.go(FakeHTTP(self.latest), mode="collect", days=0.25)
+        self.assertEqual(second["checks"]["window"]["missing_after"], 0)
+        self.assertEqual(second["checks"]["gse_slots"]["new"], first["checks"]["gse_slots"]["deferred_by_cap"])
+
+    def test_window_starts_at_the_retention_edge_and_edge_expiry_is_not_a_gap(self):
+        http = FakeHTTP(self.latest, missing={"2026-11-05T14:03", "2026-11-20T10:00"})
+        report = self.go(http, mode="collect", days=31)
+        c = report["checks"]
+        self.assertEqual(c["window"]["first"], "2026-11-05T13:57")
+        self.assertEqual((c["gse_slots"]["expired_at_edge"], c["gse_slots"]["source_gaps"]), (1, 1))
+        self.assertEqual(c["gse_slots"]["failed"], 2)
+
+    def test_future_forecast_dates_are_pending_not_missing(self):
+        report = self.go(FakeHTTP(self.latest))
+        self.assertEqual(report["forecast_pending"], ["2026-12-06", "2026-12-07", "2026-12-08"])
+        self.assertEqual(report["forecast_missing"], ["2026-12-05"])
+
+    def test_crosscheck_samples_across_the_stored_range_within_budget(self):
+        self.go(FakeHTTP(self.latest), mode="collect", days=0.25)
+        http = FakeHTTP(self.latest)
+        report = self.go(http, mode="crosscheck", sample_actual=6, pipeworx_calls=6)
+        keys = [c["key"] for c in report["comparisons"]]
+        self.assertEqual(len(keys), 6)
+        self.assertEqual(keys, sorted(keys))
+        self.assertLessEqual(sum("pipeworx" in u for u in http.calls), 6)
+        self.assertTrue(all(c["differences"] == 0 for c in report["comparisons"]))
+        self.assertFalse(any("gse.com.ge" in u for u in http.calls))
+
+
+class PipeworxKey(unittest.TestCase):
+    def tearDown(self):
+        os.environ.pop(pipeworx.TOKEN_ENV, None)
+
+    def test_token_is_sent_as_bearer_and_never_reported(self):
+        os.environ[pipeworx.TOKEN_ENV] = "secret-token-123"
+        http = FakeHTTP(datetime(2026, 12, 5, 13, 57), tier="free")
+        budget = pipeworx.Budget(2)
+        record, meta = pipeworx.grid_at("2026-12-05T13:00", budget, http)
+        self.assertIsNotNone(record)
+        self.assertEqual(http.sent_headers[0]["Authorization"], "Bearer secret-token-123")
+        self.assertNotIn("secret-token-123", json.dumps([meta, budget.as_dict(), record], default=str))
+        self.assertTrue(budget.as_dict()["authenticated"])
+
+    def test_without_token_no_authorization_header(self):
+        http = FakeHTTP(datetime(2026, 12, 5, 13, 57))
+        pipeworx.grid_at("2026-12-05T13:00", pipeworx.Budget(1), http)
+        self.assertNotIn("Authorization", http.sent_headers[0])
+
+    def test_non_free_tier_or_missing_headers_stop_the_channel(self):
+        for http in (FakeHTTP(datetime(2026, 12, 5, 13, 57), tier="paid"),
+                     FakeHTTP(datetime(2026, 12, 5, 13, 57), rate_headers=False)):
+            budget = pipeworx.Budget(10)
+            pipeworx.grid_at("2026-12-05T13:00", budget, http)
+            self.assertTrue(budget.stopped)
+            _, meta = pipeworx.grid_at("2026-12-05T13:03", budget, http)
+            self.assertIn("call not made", meta["error"])
+            self.assertEqual(len(http.sent_headers), 1)
+
+    def test_error_text_is_redacted(self):
+        os.environ[pipeworx.TOKEN_ENV] = "secret-token-123"
+        self.assertEqual(pipeworx.redact("bad token secret-token-123"), "bad token ***")
+
+
+class ForecastVersions(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.store = Store(Path(self.temp.name) / "live.sqlite")
+        self.record = {"date": "2026-12-07", "rows": {"Total Consumption": [1.5] * 24}, "daily": {"Total Consumption": 36.0}}
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def test_versions_keep_source_time_and_receipt_time_apart(self):
+        meta = {"last_modified_utc": "2026-12-06T11:49:00Z", "source_url": "u", "payload_sha256": "a"}
+        self.assertEqual(self.store.put("gse", "forecast", "2026-12-07", self.record, meta), "new")
+        # same values re-uploaded later: not a new version, but the re-upload is logged
+        self.assertEqual(self.store.put("gse", "forecast", "2026-12-07", self.record,
+                                        dict(meta, last_modified_utc="2026-12-06T14:17:00Z")), "duplicate")
+        revised = json.loads(json.dumps(self.record))
+        revised["rows"]["Total Consumption"][0] = 1.25
+        self.assertEqual(self.store.put("gse", "forecast", "2026-12-07", revised,
+                                        dict(meta, last_modified_utc="2026-12-06T15:00:00Z")), "revision")
+        versions = self.store.versions("forecast", "2026-12-07")
+        self.assertEqual([(v["revision"], v["source_last_modified_utc"], v["republications"]) for v in versions],
+                         [(1, "2026-12-06T11:49:00Z", 1), (2, "2026-12-06T15:00:00Z", 0)])
+        self.assertTrue(all(v["received_utc"] for v in versions))
+        self.assertEqual(self.store.counts()["anomalies"], {"forecast_revision": 1})
+
+
+class QualityReport(unittest.TestCase):
+    def test_counts_runs_and_co_occurrence_without_values(self):
+        from src.live import quality_report
+        codes = ["SUB", "SUB", "NRE", "ACT", "SUB"]
+        selected = {}
+        for i, code in enumerate(codes):
+            slot = slot_key(datetime(2026, 12, 5, 23, 51) + timedelta(minutes=3 * i))
+            selected[slot] = {"channel": "gse", "content": {"values": [
+                {"block": "TOTAL CONSUMPTION", "b3": "", "value": 1234.5, "quality": code},
+                {"block": "TOTAL HYDRO STATIONS", "b3": "AllHPP", "value": 1.0, "quality": "ACT"}]}}
+        r = quality_report.report(selected)
+        self.assertEqual(r["target_counts"], {"SUB": 3, "NRE": 1, "ACT": 1})
+        self.assertEqual(r["longest_run_slots"], {"SUB": 2, "NRE": 1, "ACT": 1})
+        self.assertEqual(r["by_day"], {"2026-12-05": {"SUB": 2, "NRE": 1}, "2026-12-06": {"ACT": 1, "SUB": 1}})
+        self.assertEqual(r["days_with_any_act"], 1)
+        self.assertEqual(r["by_block"]["TOTAL HYDRO STATIONS / AllHPP"], {"ACT": 5})
+        self.assertEqual(r["co_occurrence"][0], {"target": "SUB", "other_blocks": ["ACT"], "slots": 3})
+        self.assertNotIn("1234.5", json.dumps(r))
 
 
 class StatusView(unittest.TestCase):

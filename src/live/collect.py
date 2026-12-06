@@ -1,28 +1,35 @@
 """Collect actual 3-minute data and day-ahead forecasts from both channels.
 
-    python -m src.live.collect probe   [--report probe.json] [--pipeworx-calls 3]
-    python -m src.live.collect collect [--days 1] [--forecast-days 7] [--pipeworx-calls 5] [--refresh]
+    python -m src.live.collect probe      [--report probe.json] [--pipeworx-calls 3]
+    python -m src.live.collect collect    [--days 30] [--forecast-days 7] [--max-fetch 2000] [--forecast-history]
+    python -m src.live.collect crosscheck [--sample-actual 30] [--sample-forecast 5] [--pipeworx-calls 40]
 
-GSE (channel A) is primary. Pipeworx (channel B) is used (1) to cross-check a few
-slots and the forecast, and (2) as fallback for slots GSE cannot serve, within the
-anonymous daily budget. Every record keeps its channel; differences become anomalies.
+GSE (channel A) is primary. Pipeworx (channel B) is used (1) to cross-check slots and
+forecasts, and (2) as fallback when GSE cannot be reached (network error or HTTP 5xx),
+within a call budget. A GSE 404 inside the retention window is a gap at the source:
+Pipeworx relays the same files, so it is recorded, not retried there.
+Every record keeps its channel; differences become anomalies; nothing is overwritten.
+Gap recovery: `collect` fetches every slot of the window that is not stored yet, oldest
+first (oldest slots leave GSE's ~30-day window first), up to --max-fetch per run.
 Outputs: data/live/live.sqlite and data/live/status.json (both ignored by Git).
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
 import sys
 
-from src.live import TBILISI, now_tbilisi, slot_key
+from src.live import now_tbilisi, slot_key
 from src.live import compare, gse, hourly, pipeworx
 from src.live.http import request
 from src.live.store import ROOT, Store, utcnow
 
 STATUS = ROOT / "data/live/status.json"
 WORKERS = 4  # polite concurrency towards admin.gse.com.ge
+BOUNDARY_MARGIN = timedelta(hours=1)  # slots this close to the retention edge may expire during a run
+FORECAST_AHEAD = 3  # files for Saturday to Monday appear on Friday
 
 
 def annotate(level, title, message):
@@ -44,78 +51,98 @@ def slots_between(start, end):
     return out
 
 
-def store_actual(store, channel, record, meta, stats):
-    outcome = store.put(channel, "actual", record["slot"], record, meta)
-    stats[outcome] = stats.get(outcome, 0) + 1
+def stored_keys(store, channel="gse", kind="actual"):
+    return {k for (k,) in store.db.execute("SELECT DISTINCT key FROM records WHERE channel=? AND kind=?", (channel, kind))}
 
 
-def fetch_gse_slots(store, moments, refresh, stats, http=request):
-    """Fetch slots from GSE; returns the slot keys GSE could not serve."""
-    existing = {k for (k,) in store.db.execute("SELECT DISTINCT key FROM records WHERE channel='gse' AND kind='actual'")}
-    todo = [m for m in moments if refresh or slot_key(m) not in existing]
+def unreachable(meta):
+    status = meta.get("http_status") or 0
+    return status == 0 or status >= 500
+
+
+def fetch_gse_slots(store, moments, refresh, stats, http=request, max_fetch=None):
+    """Fetch missing slots from GSE, oldest first. Returns (failed [(key, meta)], deferred by the cap)."""
+    existing = set() if refresh else stored_keys(store)
+    todo = sorted(m for m in moments if slot_key(m) not in existing)
+    deferred = len(todo) - max_fetch if max_fetch and len(todo) > max_fetch else 0
+    todo = todo[:max_fetch] if max_fetch else todo
     failed = []
     with ThreadPoolExecutor(WORKERS) as pool:
         for moment, (record, meta) in zip(todo, pool.map(lambda m: gse.fetch_slot(m, http), todo)):
-            store.log("gse", "actual", slot_key(moment), meta, record is not None)
+            key = slot_key(moment)
+            store.log("gse", "actual", key, meta, record is not None)
             if record is None:
-                failed.append((slot_key(moment), meta))
-            else:
-                record_meta = dict(meta)
-                record["file_lag_s"] = gse.lag_seconds(record, meta)
-                store_actual(store, "gse", record, record_meta, stats)
-    return failed
+                failed.append((key, meta))
+                continue
+            outcome = store.put("gse", "actual", key, record, meta)
+            stats[outcome] = stats.get(outcome, 0) + 1
+    return failed, deferred
 
 
-def cross_check(store, keys, budget, report, http=request):
-    for key in keys:
-        theirs, meta = pipeworx.grid_at(key, budget, http)
-        store.log("pipeworx", "actual", key, meta, theirs is not None)
-        if theirs is None:
-            report["pipeworx_errors"].append({"key": key, "error": meta.get("error"), "status": meta.get("http_status")})
-            continue
-        store.put("pipeworx", "actual", key, theirs, meta)
-        ours = store.latest("gse", "actual", key)
-        if ours is None:
-            continue
-        issues = compare.compare_actual(ours, theirs)
-        note = compare.unit_note(theirs)
-        if note:
-            store.anomaly("unit_claim", "pipeworx:actual", note)
-        for issue in issues:
-            store.anomaly("channel_mismatch", f"actual:{key}", issue)
-        report["comparisons"].append({"kind": "actual", "key": key, "differences": len(issues),
-                                      "fields": sorted({i["field"] for i in issues})})
+def compare_actual_key(store, key, budget, report, http=request):
+    theirs, meta = pipeworx.grid_at(key, budget, http)
+    store.log("pipeworx", "actual", key, meta, theirs is not None)
+    if theirs is None:
+        report["pipeworx_errors"].append({"key": key, "error": meta.get("error"), "status": meta.get("http_status")})
+        return
+    store.put("pipeworx", "actual", key, theirs, meta)
+    note = compare.unit_note(theirs)
+    if note:
+        store.anomaly("unit_claim", "pipeworx:actual", note)
+    ours = store.latest("gse", "actual", key)
+    if ours is None:
+        return
+    issues = compare.compare_actual(ours, theirs)
+    for issue in issues:
+        store.anomaly("channel_mismatch", f"actual:{key}", issue)
+    report["comparisons"].append({"kind": "actual", "key": key, "differences": len(issues),
+                                  "fields": sorted({i["field"] for i in issues})})
 
 
-def collect_forecasts(store, days, budget, compare_day, report, http=request):
-    latest = None
+def compare_forecast_day(store, day, budget, report, http=request):
+    theirs, meta = pipeworx.forecast(day, budget, http)
+    store.log("pipeworx", "forecast", day.isoformat(), meta, theirs is not None)
+    if theirs is None:
+        report["pipeworx_errors"].append({"key": f"forecast {day}", "error": meta.get("error"), "status": meta.get("http_status")})
+        return
+    store.put("pipeworx", "forecast", day.isoformat(), theirs, meta)
+    ours = store.latest("gse", "forecast", day.isoformat())
+    if ours is None:
+        report["fallback_used"].append({"kind": "forecast", "key": day.isoformat(), "channel": "pipeworx"})
+        return
+    issues = compare.compare_forecast(ours, theirs)
+    for issue in issues:
+        store.anomaly("channel_mismatch", f"forecast:{day.isoformat()}", issue)
+    report["comparisons"].append({"kind": "forecast", "key": day.isoformat(), "differences": len(issues),
+                                  "fields": sorted({i["field"] for i in issues})})
+
+
+def collect_forecasts(store, days, today, report, http=request):
+    """GSE forecasts for the given target dates; every distinct version is kept."""
+    latest, outcomes = None, {}
     for day in days:
         record, meta = gse.fetch_forecast(day, http)
         store.log("gse", "forecast", day.isoformat(), meta, record is not None)
         if record is None:
-            report["forecast_missing"].append(day.isoformat())
+            report["forecast_missing" if day <= today else "forecast_pending"].append(day.isoformat())
             continue
-        record["last_modified_utc"] = meta.get("last_modified_utc", "")
-        store.put("gse", "forecast", day.isoformat(), record, meta)
-        latest = day.isoformat()
-    if compare_day:
-        theirs, meta = pipeworx.forecast(compare_day, budget, http)
-        store.log("pipeworx", "forecast", compare_day.isoformat(), meta, theirs is not None)
-        if theirs is not None:
-            store.put("pipeworx", "forecast", compare_day.isoformat(), theirs, meta)
-            ours = store.latest("gse", "forecast", compare_day.isoformat())
-            if ours is None:
-                report["fallback_used"].append({"kind": "forecast", "key": compare_day.isoformat(), "channel": "pipeworx"})
-            else:
-                issues = compare.compare_forecast(ours, theirs)
-                for issue in issues:
-                    store.anomaly("channel_mismatch", f"forecast:{compare_day.isoformat()}", issue)
-                report["comparisons"].append({"kind": "forecast", "key": compare_day.isoformat(), "differences": len(issues),
-                                              "fields": sorted({i["field"] for i in issues})})
-        else:
-            report["pipeworx_errors"].append({"key": f"forecast {compare_day}", "error": meta.get("error"),
-                                              "status": meta.get("http_status")})
+        outcome = store.put("gse", "forecast", day.isoformat(), record, meta)
+        outcomes[outcome] = outcomes.get(outcome, 0) + 1
+        latest = max(latest or day.isoformat(), day.isoformat())
+    report["checks"]["forecast_versions_this_run"] = outcomes
     return latest
+
+
+def spread(items, n):
+    """n items evenly spaced over the sorted list (deterministic stratified sample)."""
+    items = sorted(items)
+    if n <= 0 or not items:
+        return []
+    if n >= len(items):
+        return items
+    if n == 1:
+        return [items[-1]]
+    return [items[round(i * (len(items) - 1) / (n - 1))] for i in range(n)]
 
 
 def write_status(path, channels):
@@ -133,72 +160,11 @@ def write_status(path, channels):
     return status
 
 
-def run(mode, days=1, forecast_days=7, pipeworx_calls=3, refresh=False, db=None, status_path=STATUS, http=request,
-        now=None):
-    now = now or now_tbilisi()
-    store = Store(db) if db else Store()
-    budget = pipeworx.Budget(pipeworx_calls)
-    report = {"mode": mode, "run_at_utc": utcnow(), "now_tbilisi": now.strftime("%Y-%m-%dT%H:%M"),
-              "checks": {}, "comparisons": [], "pipeworx_errors": [], "fallback_used": [], "forecast_missing": []}
-    stats = {}
-    gse_info = {"last_attempt_utc": utcnow(), "last_success_utc": "", "status": "down", "error": ""}
-    pw_info = {"last_attempt_utc": utcnow(), "last_success_utc": "", "status": "not used", "error": ""}
-
-    # 1, 5: newest slot and publication lag
-    latest = gse.latest_slot(now, http=http)
-    report["checks"]["latest_slot"] = slot_key(latest) if latest else None
-    if latest:
-        report["checks"]["lag_minutes_vs_clock"] = (now - latest).total_seconds() / 60
-    # 2: retention window
-    start, probes = gse.retention_start(now, http=http)
-    report["checks"]["retention_start"] = start.isoformat() if start else None
-    report["checks"]["retention_probes"] = probes
-
-    # 1, 4, 6: slots (probe: last two hours; collect: N days back within retention)
-    if latest:
-        first = latest - (timedelta(hours=2) if mode == "probe" else timedelta(days=days))
-        if start:
-            first = max(first, datetime.combine(start, datetime.min.time()))
-        failed = fetch_gse_slots(store, slots_between(first, latest), refresh, stats, http)
-        report["checks"]["gse_slots"] = dict(stats, failed=len(failed))
-        gse_info.update(status="ok" if not failed else "degraded", last_success_utc=utcnow(),
-                        latest_actual_slot=slot_key(latest), actual_lag_minutes=report["checks"]["lag_minutes_vs_clock"])
-        # fallback for slots GSE could not serve (non-404 failures first)
-        for key, meta in failed:
-            if not budget.allows():
-                break
-            record, pmeta = pipeworx.grid_at(key, budget, http)
-            store.log("pipeworx", "actual", key, pmeta, record is not None)
-            if record is not None:
-                store.put("pipeworx", "actual", key, record, pmeta)
-                report["fallback_used"].append({"kind": "actual", "key": key, "channel": "pipeworx",
-                                                "gse_status": meta.get("http_status")})
-    else:
-        gse_info["error"] = "no slot found in the look-back window"
-        record, pmeta = pipeworx.grid_now(budget, http)
-        store.log("pipeworx", "actual", "now", pmeta, record is not None)
-        if record is not None:
-            store.put("pipeworx", "actual", record["slot"], record, pmeta)
-            report["fallback_used"].append({"kind": "actual", "key": record["slot"], "channel": "pipeworx"})
-            pw_info["latest_actual_slot"] = record["slot"]
-
-    # 3: forecasts (yesterday-N .. tomorrow), cross-check tomorrow
-    today = now.date()
-    days_list = [today + timedelta(days=d) for d in range(-forecast_days, 2)]
-    first_forecast, fprobes = gse.forecast_history_start(today, http=http)
-    report["checks"]["forecast_history_start"] = first_forecast.isoformat() if first_forecast else None
-    report["checks"]["forecast_history_probes"] = fprobes
-    report["checks"]["forecast_latest"] = collect_forecasts(store, days_list, budget, today + timedelta(days=1), report, http)
-
-    # cross-check one recent GSE slot on Pipeworx
-    if latest:
-        cross_check(store, [slot_key(latest - timedelta(minutes=30))], budget, report, http)
-
-    # 4, 6: quality and hourly aggregation of the last complete hours
+def summarise(store, report):
+    """Counts only: values stay in the private store."""
     selected = store.selected("actual")
     for convention in ("end", "start"):
         hours = [h for h in hourly.aggregate(selected, convention) if h["complete"]]
-        # values stay in the private store; the report carries counts and quality only
         report["checks"][f"hourly_{convention}"] = [{k: v for k, v in h.items() if k != "mean"} for h in hours[-2:]]
     quality = {}
     for item in selected.values():
@@ -206,18 +172,112 @@ def run(mode, days=1, forecast_days=7, pipeworx_calls=3, refresh=False, db=None,
             if v["block"] == "TOTAL CONSUMPTION":
                 quality[v["quality"]] = quality.get(v["quality"], 0) + 1
     report["checks"]["consumption_quality"] = quality
-    lags = [i["content"].get("file_lag_s") for i in selected.values() if i["content"].get("file_lag_s") is not None]
+    lags = sorted(x for x in (gse.lag_seconds({"slot": k}, i) for k, i in selected.items()
+                              if i["channel"] == "gse" and i["last_modified_utc"]) if x is not None)
     if lags:
-        lags.sort()
         report["checks"]["file_lag_seconds"] = {"min": lags[0], "median": lags[len(lags) // 2], "max": lags[-1], "n": len(lags)}
 
-    # 7: terms as published
-    resp = http(f"{gse.BASE}/api/en/translations")
-    try:
-        report["checks"]["gse_rights_text"] = resp.json().get("data", {}).get("rights", "") if resp.ok else f"HTTP {resp.status}"
-    except ValueError:
-        report["checks"]["gse_rights_text"] = "unreadable"
 
+def run(mode, days=1, forecast_days=7, pipeworx_calls=3, refresh=False, db=None, status_path=STATUS, http=request,
+        now=None, max_fetch=None, forecast_history=None, sample_actual=0, sample_forecast=0):
+    now = now or now_tbilisi()
+    store = Store(db) if db else Store()
+    budget = pipeworx.Budget(pipeworx_calls)
+    report = {"mode": mode, "run_at_utc": utcnow(), "now_tbilisi": now.strftime("%Y-%m-%dT%H:%M"),
+              "checks": {}, "comparisons": [], "pipeworx_errors": [], "fallback_used": [],
+              "forecast_missing": [], "forecast_pending": []}
+    gse_info = {"last_attempt_utc": utcnow(), "last_success_utc": "", "status": "down", "error": ""}
+    pw_info = {"last_attempt_utc": utcnow(), "last_success_utc": "", "status": "not used", "error": ""}
+    today = now.date()
+
+    if mode == "crosscheck":
+        # stratified sample over what is stored, preferring keys not compared yet
+        compared = stored_keys(store, "pipeworx")
+        for key in spread([k for k in stored_keys(store) if k not in compared], sample_actual):
+            compare_actual_key(store, key, budget, report, http)
+        compared = stored_keys(store, "pipeworx", "forecast")
+        candidates = [k for k in stored_keys(store, "gse", "forecast") if k not in compared and k <= today.isoformat()]
+        for key in spread(candidates, sample_forecast):
+            compare_forecast_day(store, datetime.strptime(key, "%Y-%m-%d").date(), budget, report, http)
+        gse_info.update(status="not used", error="crosscheck compares GSE records already stored")
+    else:
+        # 1, 5: newest slot and publication lag
+        latest = gse.latest_slot(now, http=http)
+        report["checks"]["latest_slot"] = slot_key(latest) if latest else None
+        if latest:
+            report["checks"]["lag_minutes_vs_clock"] = (now - latest).total_seconds() / 60
+        # 2: retention window
+        start, probes = gse.retention_start(now, http=http)
+        report["checks"]["retention_start"] = start.isoformat() if start else None
+        report["checks"]["retention_probes"] = probes
+        edge = None
+        if start:
+            edge, edge_probes = gse.retention_first_slot(start, http=http)
+            report["checks"]["retention_first_slot"] = slot_key(edge)
+            report["checks"]["retention_probes"] = probes + edge_probes
+
+        if latest:
+            first = latest - (timedelta(hours=2) if mode == "probe" else timedelta(days=days))
+            if edge:
+                first = max(first, edge)
+            window = slots_between(first, latest)
+            have = stored_keys(store) | stored_keys(store, "pipeworx")
+            report["checks"]["window"] = {"first": slot_key(first), "last": slot_key(latest), "slots": len(window),
+                                          "missing_before": sum(slot_key(m) not in have for m in window)}
+            stats = {}
+            failed, deferred = fetch_gse_slots(store, window, refresh, stats, http, max_fetch)
+            # a 404 at the retention edge is expiry during the run, not a gap at the source
+            near_edge = slot_key(edge + BOUNDARY_MARGIN) if edge else ""
+            expired = [k for k, meta in failed if not unreachable(meta) and k < near_edge]
+            source_gaps = [(k, meta) for k, meta in failed if not unreachable(meta) and k >= near_edge]
+            for key, meta in source_gaps:
+                store.anomaly("source_gap", f"gse:actual:{key}", {"http_status": meta.get("http_status")})
+            report["checks"]["gse_slots"] = dict(stats, failed=len(failed), source_gaps=len(source_gaps),
+                                                 expired_at_edge=len(expired), deferred_by_cap=deferred)
+            gse_info.update(status="ok" if not failed else "degraded", last_success_utc=utcnow(),
+                            latest_actual_slot=slot_key(latest), actual_lag_minutes=report["checks"]["lag_minutes_vs_clock"])
+            # fallback only where GSE could not be reached (a 404 is a gap at the source)
+            for key, meta in failed:
+                if not unreachable(meta) or not budget.allows():
+                    continue
+                record, pmeta = pipeworx.grid_at(key, budget, http)
+                store.log("pipeworx", "actual", key, pmeta, record is not None)
+                if record is not None:
+                    store.put("pipeworx", "actual", key, record, pmeta)
+                    report["fallback_used"].append({"kind": "actual", "key": key, "channel": "pipeworx",
+                                                    "gse_status": meta.get("http_status")})
+            have = stored_keys(store) | stored_keys(store, "pipeworx")
+            report["checks"]["window"]["missing_after"] = sum(slot_key(m) not in have for m in window)
+        else:
+            gse_info["error"] = "no slot found in the look-back window"
+            record, pmeta = pipeworx.grid_now(budget, http)
+            store.log("pipeworx", "actual", "now", pmeta, record is not None)
+            if record is not None:
+                store.put("pipeworx", "actual", record["slot"], record, pmeta)
+                report["fallback_used"].append({"kind": "actual", "key": record["slot"], "channel": "pipeworx"})
+                pw_info["latest_actual_slot"] = record["slot"]
+
+        # 3: forecasts from today-N to today+FORECAST_AHEAD; every distinct version kept
+        if forecast_history if forecast_history is not None else mode == "probe":
+            first_forecast, fprobes = gse.forecast_history_start(today, http=http)
+            report["checks"]["forecast_history_start"] = first_forecast.isoformat() if first_forecast else None
+            report["checks"]["forecast_history_probes"] = fprobes
+            if first_forecast and mode == "collect":
+                forecast_days = max(forecast_days, (today - first_forecast).days)
+        days_list = [today + timedelta(days=d) for d in range(-forecast_days, FORECAST_AHEAD + 1)]
+        report["checks"]["forecast_latest"] = collect_forecasts(store, days_list, today, report, http)
+        compare_forecast_day(store, today + timedelta(days=1), budget, report, http)
+        if latest:
+            compare_actual_key(store, slot_key(latest - timedelta(minutes=30)), budget, report, http)
+
+        # 7: terms as published
+        resp = http(f"{gse.BASE}/api/en/translations")
+        try:
+            report["checks"]["gse_rights_text"] = resp.json().get("data", {}).get("rights", "") if resp.ok else f"HTTP {resp.status}"
+        except ValueError:
+            report["checks"]["gse_rights_text"] = "unreadable"
+
+    summarise(store, report)
     pw_ok = store.db.execute("SELECT COUNT(*) FROM fetch_log WHERE channel='pipeworx' AND ok=1 AND at_utc>=?",
                              (report["run_at_utc"],)).fetchone()[0]
     pw_info["budget"] = budget.as_dict()
@@ -226,47 +286,63 @@ def run(mode, days=1, forecast_days=7, pipeworx_calls=3, refresh=False, db=None,
         pw_info["last_success_utc"] = utcnow() if pw_ok else ""
         if report["pipeworx_errors"]:
             pw_info["error"] = str(report["pipeworx_errors"][0])[:200]
+    if budget.stopped:
+        pw_info["error"] = budget.stopped
     report["store"] = store.counts()
     report["pipeworx_budget"] = budget.as_dict()
-    status = write_status(status_path, {"gse": gse_info, "pipeworx": pw_info})
-    report["status"] = status
+    report["status"] = write_status(status_path, {"gse": gse_info, "pipeworx": pw_info})
     store.close()
     return report
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("mode", choices=["probe", "collect"])
+    parser.add_argument("mode", choices=["probe", "collect", "crosscheck"])
     parser.add_argument("--days", type=float, default=1)
     parser.add_argument("--forecast-days", type=int, default=7)
+    parser.add_argument("--forecast-history", action="store_true", default=None,
+                        help="scan for the first forecast file (default: probe only); in collect, fetch from there")
+    parser.add_argument("--max-fetch", type=int, help="cap on GSE slot downloads per run (oldest first)")
     parser.add_argument("--pipeworx-calls", type=int, default=3)
+    parser.add_argument("--sample-actual", type=int, default=0)
+    parser.add_argument("--sample-forecast", type=int, default=0)
     parser.add_argument("--refresh", action="store_true")
     parser.add_argument("--db", type=Path)
     parser.add_argument("--status", type=Path, default=STATUS)
     parser.add_argument("--report", type=Path)
     args = parser.parse_args(argv)
-    report = run(args.mode, args.days, args.forecast_days, args.pipeworx_calls, args.refresh, args.db, args.status)
+    report = run(args.mode, args.days, args.forecast_days, args.pipeworx_calls, args.refresh, args.db, args.status,
+                 max_fetch=args.max_fetch, forecast_history=args.forecast_history,
+                 sample_actual=args.sample_actual, sample_forecast=args.sample_forecast)
     c = report["checks"]
-    annotate("notice" if c.get("latest_slot") else "error", "GSE 3-minute actuals",
-             f"latest slot {c.get('latest_slot')}, lag vs clock {c.get('lag_minutes_vs_clock')} min, slots {c.get('gse_slots')}")
-    annotate("notice", "GSE retention", f"earliest 12:00 slot on {c.get('retention_start')} ({c.get('retention_probes')} probes)")
-    annotate("notice" if c.get("forecast_latest") else "warning", "GSE day-ahead forecast",
-             f"latest target date {c.get('forecast_latest')}; earliest found {c.get('forecast_history_start')} "
-             f"(weekly scan refined daily; gaps exist); missing in window {report['forecast_missing']}")
+    if args.mode != "crosscheck":
+        annotate("notice" if c.get("latest_slot") else "error", "GSE 3-minute actuals",
+                 f"latest slot {c.get('latest_slot')}, lag vs clock {c.get('lag_minutes_vs_clock')} min, "
+                 f"window {c.get('window')}, slots {c.get('gse_slots')}")
+        annotate("notice", "GSE retention", f"earliest slot served {c.get('retention_first_slot')} ({c.get('retention_probes')} probes)")
+        annotate("notice" if c.get("forecast_latest") else "warning", "GSE day-ahead forecast",
+                 f"latest target date {c.get('forecast_latest')}; earliest found {c.get('forecast_history_start', 'not scanned')}; "
+                 f"versions this run {c.get('forecast_versions_this_run')}; missing {report['forecast_missing']}; "
+                 f"not yet published {report['forecast_pending']}")
+        annotate("notice", "Terms", f"GSE footer: {c.get('gse_rights_text')}")
     annotate("notice", "QUALITY (TOTAL CONSUMPTION)", json.dumps(c.get("consumption_quality")))
     annotate("notice", "File lag in seconds (Last-Modified minus slot label)", json.dumps(c.get("file_lag_seconds")))
     for conv in ("end", "start"):
         h = c.get(f"hourly_{conv}") or []
         annotate("notice", f"Hourly aggregation {conv}-labelled UNCONFIRMED",
                  "; ".join(f"{x['date']} h{x['hour_label']}: n={x['slots']} ACT share={x['act_share']:.2f}" for x in h) or "none")
-    annotate("notice", "Terms", f"GSE footer: {c.get('gse_rights_text')}; Pipeworx anonymous budget {report['pipeworx_budget']}")
-    for comp in report["comparisons"]:
-        annotate("warning" if comp["differences"] else "notice", f"GSE vs Pipeworx {comp['kind']} {comp['key']}",
-                 f"{comp['differences']} differences")
-    for err in report["pipeworx_errors"]:
+    budget = report["pipeworx_budget"]
+    annotate("warning" if budget.get("stopped") else "notice", "Pipeworx budget", json.dumps(budget))
+    differing = [x for x in report["comparisons"] if x["differences"]]
+    annotate("warning" if differing else "notice", "GSE vs Pipeworx comparison",
+             f"{len(report['comparisons'])} compared, {len(differing)} with differences: "
+             + json.dumps([{k: x[k] for k in ("kind", "key", "fields")} for x in differing])[:600])
+    for err in report["pipeworx_errors"][:5]:
         annotate("warning", "Pipeworx", json.dumps(err)[:300])
     if args.report:
         args.report.write_text(json.dumps(report, indent=2, ensure_ascii=False, default=str))
+    if args.mode == "crosscheck":
+        return 0
     both_down = not c.get("latest_slot") and not report["fallback_used"]
     return 1 if both_down else 0
 

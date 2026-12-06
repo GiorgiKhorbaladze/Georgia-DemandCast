@@ -11,30 +11,31 @@ below were made from the development container and the GitHub-hosted runner on
 |---|---|---|
 | 3-minute actuals | `https://admin.gse.com.ge/storage/uploads/fact/GSE_EXPORT_NEW_PERIOD_03M_DDMMYYYY_HHMM.XML` | `POST https://gateway.pipeworx.io/v1/tools/gse_grid_at` (`{"timestamp":"YYYY-MM-DD HH:MM"}`, Tbilisi time), `gse_grid_now` |
 | Existence check | `https://admin.gse.com.ge/api/file-exists?path=uploads/fact/<name>` returns `{"exists": bool}` | - |
-| Day-ahead forecast | `https://admin.gse.com.ge/storage/consumption_files/excel/FORECAST-YYYYMMDD.xls` | `POST .../gse_demand_forecast` (`{"date":"YYYY-MM-DD"}`) |
+| Day-ahead forecast | `https://admin.gse.com.ge/storage/uploads/consumption_files/excel/FORECAST-YYYYMMDD.xls` | `POST .../gse_demand_forecast` (`{"date":"YYYY-MM-DD"}`) |
 | Upstream | itself | relays the GSE files above (its responses name the GSE URL) |
 | Unit | not stated in the XML or XLS files | asserts "MW (3-minute moving average)" and "MWh per hour": a claim, recorded, not adopted |
 | Terms | site footer: "© GSE. All rights reserved." No reuse licence found | Terms of service: no reselling or redistributing access; provided as is. Repository `pipeworx-io/mcp-georgia-energy` is MIT but holds only a gateway relay |
-| Free use | public files, no key | anonymous: 50 calls per UTC day per IP (headers `x-ratelimit-*`); a free account with key: 200 per day (not used); paid credits beyond (never enabled) |
+| Free use | public files, no key | see "Pipeworx tiers and key" below |
 
 ## Observations for the seven checks
 
 1. **3-minute actuals.** File names are Tbilisi local time (UTC+4). `TOTAL CONSUMPTION`
    is one block among generation and tie-line blocks; it looks like a derived balance
    (generation plus net flows), an inference, not a definition.
-2. **History.** Rolling retention of about 30 days: on 2026-12-06 the earliest 12:00 slot
-   was 2026-11-06. Older 3-minute data is not served by either channel; it must be
-   archived as it arrives.
+2. **History.** Rolling retention of about 30 days, measured by the hour, not by whole
+   days: on 2026-12-06 around 12:15 UTC the earliest slot served was 2026-11-06 07:30.
+   Older 3-minute data is not served by either channel; it must be archived as it arrives.
 3. **Day-ahead forecast.** One Excel 97 sheet per target date: rows Total Consumption,
    Total Supply, Thermal, Hydro, Regulated, Seasonal, Wind, Export, Import; columns Daily
    and hours 1-24 (Daily equals the sum of hours). Published on D-1 around midday GMT;
-   files for Saturday to Monday appear on Friday. Revisions overwrite the file in place,
-   so the store keeps every distinct version. First file found: 2026-04-23 (2026-04-22
-   absent); later dates have gaps (e.g. 2026-06-23). The probe finds the start by a weekly
-   scan refined day by day, because a binary search stops inside a gap.
-4. **QUALITY.** Codes seen: ACT, SUB, NRE, BLS, INV and `?-...` codes. On 2026-12-05 no
-   TOTAL CONSUMPTION slot was ACT. Meanings are not published; codes are carried through
-   unchanged and counted per hour (`act_share`).
+   files for Saturday to Monday appear on Friday. Revisions overwrite the file in place.
+   First file found: 2026-04-23 (2026-04-22 absent); later dates have gaps (e.g.
+   2026-06-23). The start is found by a weekly scan refined day by day, because a binary
+   search stops inside a gap.
+4. **QUALITY.** Codes seen: ACT, SUB, NRE, BLS, INV and `?-...` codes. Meanings are not
+   published. No code is excluded or ranked: codes travel with every value, every hourly
+   aggregate carries its code counts, and `python -m src.live.quality_report` describes
+   the distribution (by block, day, hour of day, runs, co-occurrence) in `data/live/`.
 5. **Time and delay.** The newest file trails the clock by about 3-5 minutes;
    Last-Modified minus the label was 77-198 s, which suggests the label is the END of the
    3-minute window (inference).
@@ -49,39 +50,92 @@ below were made from the development container and the GitHub-hosted runner on
 
 - **Two independent modules**: `src/live/gse.py` and `src/live/pipeworx.py`, normalised to
   one record shape. Network calls go through `src/live/http.py` (stdlib, never raises).
-- **Priority and fallback**: GSE first. Slots GSE cannot serve, or the latest slot when GSE
-  is down, are fetched from Pipeworx within a call budget that keeps a reserve of 5
-  anonymous calls. The selected view (`Store.selected`) labels every value with its channel.
-- **Comparison**: one recent slot and tomorrow's forecast are fetched from both channels and
-  compared on slot, export time, every series value (tolerance 1e-3), QUALITY, element,
-  interval, forecast hours and daily totals. Unit claims are recorded.
+- **Priority and fallback**: GSE first. Pipeworx is used where GSE cannot be reached
+  (network error or HTTP 5xx) and when GSE serves no recent slot at all. A GSE 404 inside
+  the window is a gap at the source (`source_gap` anomaly): Pipeworx relays the same files,
+  so the call is not spent. The selected view (`Store.selected`) labels every value with
+  its channel.
+- **Comparison**: each run compares one recent slot and tomorrow's forecast; the
+  `crosscheck` mode compares a deterministic, evenly spread sample of stored slots and
+  forecasts not compared before, within the call budget. Fields: slot, export time, every
+  series value (tolerance 1e-3), QUALITY, element, interval, forecast hours and daily
+  totals. Unit claims are recorded.
 - **No silent overwrite**: records are append-only, unique on
-  (channel, kind, key, content hash). A repeat is a `duplicate` (seen count and time
-  updated); a changed payload is a new `revision` and an anomaly. Cross-channel differences
-  are `channel_mismatch` anomalies; both versions stay stored and GSE stays selected.
-- **Provenance**: source URL, HTTP status, ETag, Last-Modified (UTC), payload SHA-256,
-  first and last seen, and a fetch log of every attempt.
+  (channel, kind, key, content hash). Content holds data only (no fetch times), so a hash
+  compares values. A repeat is a `duplicate`; a changed payload is a new revision
+  (`revision` anomaly for actuals; `forecast_revision` for forecasts, where new versions
+  are expected). Cross-channel differences are `channel_mismatch` anomalies; both
+  versions stay stored and GSE stays selected.
+- **Forecast versions**: every distinct version is kept with two separate times: the
+  source's `Last-Modified` (GSE file time, the closest available proxy for publication;
+  not an official stamp) and `received_utc` (when this system first got it). The same
+  values re-uploaded later are logged in `republications`, not as a new version.
+  `Store.versions("forecast", date)` lists them. Each run fetches today-7 to today+3.
+- **Originals and provenance**: every payload body (XML, XLS, Pipeworx JSON) is kept once,
+  gzip-compressed, keyed by SHA-256 (`raw_payloads`). Records carry source URL, HTTP status,
+  ETag, Last-Modified, payload hash, first and last seen; every attempt is in `fetch_log`.
+- **Gap recovery**: `collect` lists every slot from the retention edge (found to the slot)
+  to the newest one, fetches those not stored, oldest first (they expire first), up to
+  `--max-fetch`; the rest is reported as deferred and taken next run. A 404 within one
+  hour of the edge is expiry during the run, not a gap. Commits every 200 records.
 - **Status for the UI**: `data/live/status.json` (status, last successful update, latest
   slot, lag, Pipeworx budget), shown in the dashboard sidebar.
 
-Run locally: `python -m src.live.collect probe` (two hours) or
-`python -m src.live.collect collect --days 31 --forecast-days 240` (maximum available).
-The store lives in `data/live/` and is ignored by Git.
+Commands: `python -m src.live.collect probe` (two hours, plus the forecast history scan);
+`python -m src.live.collect collect --days 31 --forecast-history` (everything GSE still
+serves); `python -m src.live.collect crosscheck --sample-actual 30 --sample-forecast 5
+--pipeworx-calls 40`. The store lives in `data/live/` and is ignored by Git.
+
+## Pipeworx tiers and key
+
+From [pipeworx.io/docs/concepts/byo-keys](https://www.pipeworx.io/docs/concepts/byo-keys)
+and [rate limits](https://www.pipeworx.io/docs/guides/rate-limits), read 2026-12-06:
+anonymous 50 calls per UTC day per IP; free account 200 per day with
+`Authorization: Bearer <token>` (GitHub sign-up); paid is metered. The
+[pricing page](https://www.pipeworx.io/pricing) adds that a free account can buy credits to
+continue past the daily cap (auto-refill off by default; a daily spend ceiling applies).
+
+Mechanism (prepared; registration is the owner's):
+1. The owner signs up and copies the token from the Pipeworx account page. Do **not** add
+   credits or a payment method: then nothing can be charged.
+2. GitHub, repository Settings, Secrets and variables, Actions, New repository secret:
+   name `PIPEWORX_TOKEN`. Locally: set the environment variable, never a file in the repo.
+3. Workflows pass it as `env: PIPEWORX_TOKEN: ${{ secrets.PIPEWORX_TOKEN }}`; GitHub masks
+   it in logs. Without it the channel runs anonymously.
+4. In code (`src/live/pipeworx.py`): the token is read from the environment, sent only to
+   `gateway.pipeworx.io`, redacted from any error text, never stored or reported. The run
+   stops calling when the remaining allowance reaches 5, when a reply carries no rate-limit
+   headers (paid tiers get none) or when the tier is not `anonymous` or `free`.
+5. Rotation: create a new token, replace the secret, revoke the old one.
+
+Shared egress IPs on GitHub-hosted runners can make the anonymous quota unpredictable; the
+token removes that dependency.
 
 ## GitHub Actions
 
-`.github/workflows/source-probe.yml` runs the probe on the hosted runner (manual trigger,
-and pushes to this branch touching `src/live/`). Results appear as annotations and a job
-summary; the artifact (7 days) holds `probe.json` and `status.json` only.
+- `source-probe.yml`: manual and on pushes to this branch touching `src/live/`. Annotations,
+  job summary and a 7-day metadata artifact (`probe.json`, `status.json`; no values).
+- `ingest.yml`: batch ingestion with gap recovery, every 3 hours at :07 UTC, plus manual runs.
+  **Inert until the owner sets the repository variable `LIVE_DB`**: the scheduled job is
+  skipped, and a manual run without it is a capped 3-hour dry run that archives nothing.
+  Schedules run only from the default branch. No artifact or cache is used as an archive.
 
-Limits to note:
-- Hosted runners share egress IPs, so the anonymous Pipeworx quota may already be partly
-  used by others: the remaining count is read from response headers before each call.
-- A scheduled workflow runs only from the default branch, and a runner's disk is discarded
-  after each job. Keeping a 3-minute archive needs a decision by the owner: (a) artifacts or
-  cache (free within GitHub Free quotas: 2,000 minutes per month for private repositories;
-  every 3-minute history run adds up), (b) a private storage location, or (c) running
-  `collect` on an owner-controlled machine. No option is enabled here.
+Minutes (GitHub Free, private repository: 2,000 per month; each job rounded up to a whole
+minute; measured on 2026-12-06: probe 56-111 s, test job 27 s):
+
+| Load | Runs per month | Minutes per month |
+|---|---|---|
+| `ingest.yml` every 3 hours (≈ 1 min each) | 240 | ≈ 240 |
+| same, hourly | 720 | ≈ 720 |
+| CI on push and pull_request (≈ 1 min each, about 2 per push) | e.g. 100 pushes | ≈ 200 |
+| `source-probe.yml` on pushes touching `src/live/` | e.g. 30 | ≈ 45 |
+| **Total, 3-hour schedule** | | **≈ 500 (25 %)** |
+
+Georgia-WindCast is a public repository: standard GitHub-hosted runners are free there and
+do not draw on this allowance (GitHub billing documentation). If WindCast becomes private,
+its minutes add to the same 2,000. A self-hosted runner (see docs/Storage-Options.md) uses
+no hosted minutes at all. A first backfill of 30 days takes about 25 minutes and should
+run once on the storage host, not on a hosted runner.
 
 ## Acceptance criteria
 
@@ -89,11 +143,12 @@ Limits to note:
       under 15 minutes.
 - [ ] Pipeworx reachable from the runner, or its unavailability shown as `down` without
       failing the job while GSE works.
-- [ ] Cross-check of one slot and one forecast: zero differences, or each difference stored
-      as an anomaly.
-- [ ] Re-running the probe adds no duplicate records.
-- [ ] Sidebar shows both channels, last successful update and lag; "missing" message
-      without a status file.
+- [ ] Cross-check sample: zero differences, or each difference stored as an anomaly.
+- [ ] Re-running adds no duplicate records; a forecast re-upload with equal values adds a
+      republication, not a version; a changed forecast adds a version with both times.
+- [ ] Gap recovery: a second run fills slots deferred by the cap; edge expiry is not a gap.
+- [ ] Token never appears in logs, reports or the store; the channel stops on a non-free tier.
+- [ ] Sidebar shows both channels, last successful update and lag.
 - [ ] Unit, definition and hour convention still marked UNCONFIRMED everywhere.
-- [ ] Owner decision recorded on persistence (a/b/c) and on any schedule.
+- [ ] CENTRAL decision on data-use rights and storage before `LIVE_DB` is set.
 - [ ] Independent QA verdict on the exact HEAD before any merge.

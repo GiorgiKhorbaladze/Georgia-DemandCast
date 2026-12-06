@@ -1,14 +1,15 @@
 name: Source probe (GSE + Pipeworx)
 # Checks both live channels from the GitHub-hosted runner: reachability, latest 3-minute
 # slot and lag, retention, day-ahead forecast, QUALITY codes, file lag, hourly grouping
-# and published terms. Uses at most 3 anonymous Pipeworx calls (free tier, no key).
+# and published terms. Uses at most 3 Pipeworx calls: anonymous, or the free account
+# if the owner stores its token as the PIPEWORX_TOKEN secret (never printed).
 # Values stay inside the runner; the artifact holds metadata (counts, times, status) only.
 # A daily schedule would run only from the default branch; it is left to the owner.
 on:
   workflow_dispatch:
   push:
     branches: [claude/gse-ingestion]
-    paths: ['src/live/**', '.github/workflows/source-probe.yml']
+    paths: ['src/live/**', '.github/workflows/source-probe.yml', '.github/workflows/ingest.yml']
 permissions:
   contents: read
 concurrency:
@@ -25,6 +26,8 @@ jobs:
           python-version: '3.12'
       - run: pip install -r requirements.txt
       - name: Probe both channels
+        env:
+          PIPEWORX_TOKEN: ${{ secrets.PIPEWORX_TOKEN }}  # optional; empty means anonymous
         run: >
           python -m src.live.collect probe --pipeworx-calls 3 --forecast-days 2
           --db "$RUNNER_TEMP/live.sqlite" --status "$RUNNER_TEMP/status.json" --report "$RUNNER_TEMP/probe.json"

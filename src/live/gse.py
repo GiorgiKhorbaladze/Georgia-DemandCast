@@ -56,7 +56,7 @@ def provenance(resp):
     return {"source_url": resp.url, "http_status": resp.status, "etag": resp.headers.get("etag", ""),
             "last_modified_utc": parsedate_to_datetime(lm).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if lm else "",
             "payload_sha256": sha256(resp.body).hexdigest() if resp.ok else "", "elapsed_s": round(resp.elapsed, 3),
-            "error": resp.error}
+            "error": resp.error, **({"payload": resp.body} if resp.ok else {})}
 
 
 def exists(moment, http=request):
@@ -122,6 +122,23 @@ def retention_start(now, http=request, max_days=60):
         else:
             hi = mid
     return (today - timedelta(days=lo)).date(), probes
+
+
+def retention_first_slot(start_day, http=request):
+    """Earliest slot still served, between the 12:00 slot of the day before `start_day`
+    (absent, by retention_start) and the 12:00 slot of `start_day` (present). Retention
+    rolls by the hour, so the boundary is rarely midnight. Returns (datetime, probes)."""
+    present = datetime.combine(start_day, datetime.min.time()).replace(hour=12)
+    lo, hi, probes = -480, 0, 0  # slot offsets from `present`: lo absent, hi present
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        probes += 1
+        found, _ = exists(present + timedelta(minutes=3 * mid), http)
+        if found:
+            hi = mid
+        else:
+            lo = mid
+    return present + timedelta(minutes=3 * hi), probes
 
 
 def parse_forecast_rows(rows):
