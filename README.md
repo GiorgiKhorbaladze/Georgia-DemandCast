@@ -4,6 +4,8 @@ Private initialization package for the independent Georgian national electricity
 python -m venv .venv
 . .venv/bin/activate
 pip install -r requirements.txt
+python -m src.manifest --write   # first run only: private manifest in data/manifest/
+python -m src.manifest --check
 python src/ingest.py
 python -m unittest discover -s tests -v
 streamlit run app.py
