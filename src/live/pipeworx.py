@@ -26,6 +26,11 @@ CHANNEL = "pipeworx"
 RESERVE = 5
 TOKEN_ENV = "PIPEWORX_TOKEN"
 FREE_TIERS = {"anonymous", "free", "byo", "byo_key", "byo-key"}  # all free per the docs; anything else stops
+# Observed 2026-12-06: the gateway labels the owner's free account (GitHub sign-up, Bearer)
+# as tier "oauth" with limit 200. Accepted only with rate-limit headers present (paid tiers
+# get none) and a daily limit no higher than the documented free allowance.
+FREE_IF_LIMITED = {"oauth"}
+FREE_LIMIT_MAX = 200
 AUTH_MODES = ("bearer", "x-api-key")  # free account token, or BYO key; both 200 calls per day
 
 
@@ -84,8 +89,9 @@ class Budget:
             self.limit = int(headers.get("x-ratelimit-limit", 0) or 0)
             self.tier = headers.get("x-ratelimit-tier", "")
             self.reset = headers.get("x-ratelimit-reset", "")
-            if self.tier and self.tier not in FREE_TIERS:
-                self.stopped = f"tier '{self.tier}' is not a free tier; channel stopped"
+            free = self.tier in FREE_TIERS or (self.tier in FREE_IF_LIMITED and 0 < self.limit <= FREE_LIMIT_MAX)
+            if self.tier and not free:
+                self.stopped = f"tier '{self.tier}' (limit {self.limit}) is not a known free tier; channel stopped"
         elif status:  # a reply without rate-limit headers: possibly a metered account
             self.stopped = "no rate-limit headers in the reply (paid tiers get none); channel stopped"
 

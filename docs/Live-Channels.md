@@ -107,7 +107,9 @@ Mechanism (the owner registered and stored the key on 2026-12-06):
 3. In code (`src/live/pipeworx.py`): the token is sent only to `gateway.pipeworx.io`,
    redacted from any error text, never stored or reported. The run stops calling when the
    remaining allowance reaches 5, when a reply carries no rate-limit headers (paid tiers get
-   none) or when the tier is not a documented free tier.
+   none) or when the tier is not a known free tier. The gateway labels the owner's account
+   tier `oauth` (limit 200, observed 2026-12-06): accepted only with rate-limit headers and
+   a limit of at most 200.
 4. Do not add credits or a payment method to the Pipeworx account: then nothing can be
    charged even if a limit were misread.
 5. Rotation: create a new key, replace the secret value, revoke the old key.

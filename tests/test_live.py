@@ -427,6 +427,15 @@ class PipeworxKey(unittest.TestCase):
             self.assertIn("call not made", meta["error"])
             self.assertEqual(len(http.sent_headers), 1)
 
+    def test_oauth_tier_is_free_only_with_a_limit_of_at_most_200(self):
+        budget = pipeworx.Budget(10)
+        budget.update({"x-ratelimit-remaining": "199", "x-ratelimit-limit": "200", "x-ratelimit-tier": "oauth"})
+        self.assertEqual(budget.stopped, "")
+        self.assertTrue(budget.allows())
+        budget.update({"x-ratelimit-remaining": "999", "x-ratelimit-limit": "1000", "x-ratelimit-tier": "oauth"})
+        self.assertIn("not a known free tier", budget.stopped)
+        self.assertFalse(budget.allows())
+
     def test_error_text_is_redacted(self):
         os.environ[pipeworx.TOKEN_ENV] = "secret-token-123"
         self.assertEqual(pipeworx.redact("bad token secret-token-123"), "bad token ***")
