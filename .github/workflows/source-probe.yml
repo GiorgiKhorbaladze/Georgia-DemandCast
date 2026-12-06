@@ -1,0 +1,51 @@
+name: Source probe (GSE + Pipeworx)
+# Checks both live channels from the GitHub-hosted runner: reachability, latest 3-minute
+# slot and lag, retention, day-ahead forecast, QUALITY codes, file lag, hourly grouping
+# and published terms. Uses at most 3 anonymous Pipeworx calls (free tier, no key).
+# Values stay inside the runner; the artifact holds metadata (counts, times, status) only.
+# A daily schedule would run only from the default branch; it is left to the owner.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/gse-ingestion]
+    paths: ['src/live/**', '.github/workflows/source-probe.yml']
+permissions:
+  contents: read
+concurrency:
+  group: source-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Probe both channels
+        run: >
+          python -m src.live.collect probe --pipeworx-calls 3 --forecast-days 2
+          --db "$RUNNER_TEMP/live.sqlite" --status "$RUNNER_TEMP/status.json" --report "$RUNNER_TEMP/probe.json"
+      - name: Summary
+        if: always()
+        run: |
+          python - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json, os, pathlib
+          p = pathlib.Path(os.environ["RUNNER_TEMP"]) / "status.json"
+          s = json.loads(p.read_text()) if p.exists() else {}
+          print("| channel | status | last success (UTC) | latest slot (Tbilisi) | lag min |\n|---|---|---|---|---|")
+          for name, c in s.get("channels", {}).items():
+              print(f"| {name} | {c.get('status')} | {c.get('last_success_utc') or '-'} | "
+                    f"{c.get('latest_actual_slot') or '-'} | {c.get('actual_lag_minutes', '-')} |")
+          EOF
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: source-probe-metadata
+          path: |
+            ${{ runner.temp }}/probe.json
+            ${{ runner.temp }}/status.json
+          retention-days: 7
+          if-no-files-found: warn
