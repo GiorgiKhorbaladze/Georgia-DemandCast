@@ -4,7 +4,8 @@
 
 GSE publishes no meaning for its QUALITY codes, so nothing is excluded or ranked here:
 the report only describes how often each code occurs, by block, by day, by hour of day,
-in runs, and how the TOTAL CONSUMPTION code co-occurs with the codes of the other blocks.
+in runs, how the TOTAL CONSUMPTION code co-occurs with the codes of the other blocks, and
+whether TOTAL CONSUMPTION = TOTAL GENERATION + sum of tie lines closes per code group.
 Output goes to data/live/ (ignored by Git) unless --out says otherwise.
 """
 import argparse
@@ -25,6 +26,31 @@ def runs(sequence):
         previous = code
         longest[code] = max(longest[code], current)
     return dict(longest)
+
+
+def balance(selected, tolerance=0.01):
+    """Does TOTAL CONSUMPTION equal TOTAL GENERATION plus the sum of all tie-line values?
+    An empirical check, not a definition: shares within `tolerance` and residual quantiles
+    per TOTAL CONSUMPTION code, plus tie-line series that are zero in every slot."""
+    residuals, nonzero = defaultdict(list), Counter()
+    for item in selected.values():
+        values = item["content"]["values"]
+        target = [v for v in values if v["block"] == TARGET]
+        generation = [v for v in values if v["block"].startswith("TOTAL GENERATION")]
+        if not target or not generation:
+            continue
+        ties = [v for v in values if "TIE LINES" in v["block"]]
+        for v in ties:
+            nonzero[f"{v['block']} / {v['b3']}"] += v["value"] != 0
+        residuals[target[0]["quality"]].append(abs(target[0]["value"] - generation[0]["value"] - sum(v["value"] for v in ties)))
+    out = {}
+    for code, values in sorted(residuals.items()):
+        values.sort()
+        out[code] = {"slots": len(values), "share_within_tolerance": sum(r <= tolerance for r in values) / len(values),
+                     "median_abs_residual": values[len(values) // 2], "p95_abs_residual": values[int(0.95 * (len(values) - 1))]}
+    return {"tolerance": tolerance, "by_code": out, "always_zero_tie_series": sorted(k for k, n in nonzero.items() if n == 0),
+            "note": "Residuals are in source units (UNCONFIRMED). Closure in a code group is evidence about how "
+                    "the series is computed, not an official definition."}
 
 
 def report(selected):
@@ -60,6 +86,7 @@ def report(selected):
         "longest_run_slots": runs(target_sequence),
         "by_block": {b: dict(c) for b, c in sorted(by_block.items())},
         "co_occurrence": [{"target": t, "other_blocks": list(o), "slots": n} for (t, o), n in co_occurrence.most_common(25)],
+        "balance": balance(selected),
         "note": "Codes are reported as published. Meanings are not documented by GSE; none is excluded.",
     }
 
@@ -76,6 +103,8 @@ def main(argv=None):
     args.out.write_text(json.dumps(result, indent=2, ensure_ascii=False))
     print(json.dumps({k: result[k] for k in ("slots", "first_slot", "last_slot", "target_counts", "days_with_any_act",
                                               "days", "longest_run_slots")}, ensure_ascii=False))
+    print(json.dumps({code: {k: round(v, 4) if isinstance(v, float) else v for k, v in row.items()}
+                      for code, row in result["balance"]["by_code"].items()}))
     return 0
 
 

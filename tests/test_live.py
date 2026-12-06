@@ -488,6 +488,39 @@ class QualityReport(unittest.TestCase):
         self.assertNotIn("1234.5", json.dumps(r))
 
 
+class Balance(unittest.TestCase):
+    def test_closure_is_reported_per_code_and_zero_ties_are_listed(self):
+        from src.live import quality_report
+        def slot(consumption, code):
+            return {"channel": "gse", "content": {"values": [
+                {"block": "TOTAL CONSUMPTION", "b3": "", "value": consumption, "quality": code},
+                {"block": "TOTAL GENERATION (HYDRO+TERMAL+WIND+SUN)", "b3": "", "value": 1000.0, "quality": code},
+                {"block": "TOTAL TURKEY TIE LINES", "b3": "Turkey", "value": -100.0, "quality": "ACT"},
+                {"block": "TOTAL ARMENIA TIE LINES", "b3": "Armenia", "value": 0.0, "quality": "SUB"}]}}
+        selected = {"a": slot(900.0, "SUB"), "b": slot(900.004, "SUB"), "c": slot(910.0, "NRE")}
+        result = quality_report.balance(selected)
+        self.assertEqual(result["by_code"]["SUB"]["share_within_tolerance"], 1.0)
+        self.assertEqual(result["by_code"]["NRE"]["share_within_tolerance"], 0.0)
+        self.assertAlmostEqual(result["by_code"]["NRE"]["median_abs_residual"], 10.0)
+        self.assertEqual(result["always_zero_tie_series"], ["TOTAL ARMENIA TIE LINES / Armenia"])
+
+
+class ForecastTiming(unittest.TestCase):
+    def test_files_rewritten_after_the_target_day_began_are_counted(self):
+        from src.live.collect import forecast_timing
+        with TemporaryDirectory() as temp:
+            store = Store(Path(temp) / "live.sqlite")
+            record = {"rows": {"Total Consumption": [1.0] * 24}, "daily": {"Total Consumption": 24.0}}
+            store.put("gse", "forecast", "2026-12-07", dict(record, date="2026-12-07"),
+                      {"last_modified_utc": "2026-12-06T09:43:17Z"})  # D-1 13:43 Tbilisi
+            store.put("gse", "forecast", "2026-11-01", dict(record, date="2026-11-01"),
+                      {"last_modified_utc": "2026-10-31T20:30:00Z"})  # 00:30 Tbilisi on the target day
+            result = forecast_timing(store)
+            store.close()
+        self.assertEqual((result["modified_before_target_day"], result["modified_after_target_day_began"]), (1, 1))
+        self.assertEqual(result["late_examples"], ["2026-11-01"])
+
+
 class StatusView(unittest.TestCase):
     def test_rows_show_lag_last_success_and_budget(self):
         status = {"priority": ["gse", "pipeworx"], "channels": {

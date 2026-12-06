@@ -20,20 +20,40 @@ below were made from the development container and the GitHub-hosted runner on
 ## Observations for the seven checks
 
 1. **3-minute actuals.** File names are Tbilisi local time (UTC+4). `TOTAL CONSUMPTION`
-   is one block among generation and tie-line blocks; it looks like a derived balance
-   (generation plus net flows), an inference, not a definition.
+   is one block among generation and tie-line blocks. Empirical check over the 30-day
+   backfill (14,075 slots): in slots coded SUB, TOTAL CONSUMPTION equals TOTAL GENERATION
+   plus the sum of all tie-line values within 0.01 in 99.6 % of cases; in NRE and INV slots
+   the balance does not close (median residual about 5 source units). So the series behaves
+   like a computed balance (generation plus net interchange, imports positive), not a metered
+   demand. This is evidence, not a definition: whether it includes losses, own use or any
+   region is still UNCONFIRMED. The Armenia and Russia total lines are zero in every slot;
+   the Russia flow is carried by its sub-lines.
 2. **History.** Rolling retention of about 30 days, measured by the hour, not by whole
    days: on 2026-12-06 around 12:15 UTC the earliest slot served was 2026-11-06 07:30.
    Older 3-minute data is not served by either channel; it must be archived as it arrives.
+   In that window 500 of 14,575 slots (3.4 %) were never published: GSE's own `file-exists`
+   says false, and Pipeworx answers "GSE published no 3-minute export". 447 of them fall on
+   2026-11-08 and 2026-11-09. They stay gaps (`source_gap` anomalies), never filled.
 3. **Day-ahead forecast.** One Excel 97 sheet per target date: rows Total Consumption,
    Total Supply, Thermal, Hydro, Regulated, Seasonal, Wind, Export, Import; columns Daily
    and hours 1-24 (Daily equals the sum of hours). Published on D-1 around midday GMT;
    files for Saturday to Monday appear on Friday. Revisions overwrite the file in place.
-   First file found: 2026-04-23 (2026-04-22 absent); later dates have gaps (e.g.
-   2026-06-23). The start is found by a weekly scan refined day by day, because a binary
-   search stops inside a gap.
+   First file found: 2026-04-23 (2026-04-22 absent); 195 of 229 target dates up to
+   2026-12-07 exist, with a block missing from 2026-05-22 to 2026-06-23. The start is found
+   by a weekly scan refined day by day, because a binary search stops inside a gap. Lead:
+   Monday files appear three days before, Sunday files two, other days one (Last-Modified).
+   **Look-ahead risk:** 30 of the 195 files were last modified after their target day had
+   begun (clustered at the start of the archive), so they may not be the version available
+   at D-1. `forecast_timing` counts them in every run; a benchmark may only use versions with
+   a Last-Modified, or better our own receipt time, before the forecast cutoff.
 4. **QUALITY.** Codes seen: ACT, SUB, NRE, BLS, INV and `?-...` codes. Meanings are not
-   published. No code is excluded or ranked: codes travel with every value, every hourly
+   published. Over the 30-day backfill, TOTAL CONSUMPTION is SUB in 54 %, NRE in 44 %, INV
+   in 1.5 % of slots and never ACT (no day with any ACT); NRE once lasted 3.6 days without a
+   break (2026-11-21 to 11-23 entirely). Its code follows the codes of the other blocks:
+   INV if any block is INV, else NRE if any is NRE, else SUB, in 14,074 of 14,075 slots. It is
+   never ACT because some components (Armenia line, solar, mostly thermal) are always SUB.
+   So SUB on TOTAL CONSUMPTION does not by itself mean the value was substituted; NRE and INV
+   coincide with the balance not closing. These are inferences. No code is excluded or ranked: codes travel with every value, every hourly
    aggregate carries its code counts, and `python -m src.live.quality_report` describes
    the distribution (by block, day, hour of day, runs, co-occurrence) in `data/live/`.
 5. **Time and delay.** The newest file trails the clock by about 3-5 minutes;

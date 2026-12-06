@@ -15,13 +15,13 @@ Outputs: data/live/live.sqlite and data/live/status.json (both ignored by Git).
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
 import sys
 
-from src.live import now_tbilisi, slot_key
+from src.live import TBILISI, now_tbilisi, slot_key
 from src.live import compare, gse, hourly, pipeworx
 from src.live.http import request
 from src.live.store import ROOT, Store, utcnow
@@ -160,8 +160,32 @@ def write_status(path, channels):
     return status
 
 
+def forecast_timing(store):
+    """Per GSE forecast version: was the file's Last-Modified before the target day began
+    (Tbilisi 00:00)? A later stamp means the file was rewritten after delivery, so it may not
+    be what was available at D-1: such versions must not be used as a benchmark without a
+    receipt time of our own before the cutoff."""
+    on_time, late, unknown, late_keys = 0, 0, 0, []
+    for v in store.versions("forecast"):
+        if v["channel"] != "gse":
+            continue
+        if not v["source_last_modified_utc"]:
+            unknown += 1
+            continue
+        modified = datetime.strptime(v["source_last_modified_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        start = datetime.strptime(v["key"], "%Y-%m-%d").replace(tzinfo=TBILISI)
+        if modified < start:
+            on_time += 1
+        else:
+            late += 1
+            late_keys.append(v["key"])
+    return {"modified_before_target_day": on_time, "modified_after_target_day_began": late, "unknown": unknown,
+            "late_examples": late_keys[:10]}
+
+
 def summarise(store, report):
     """Counts only: values stay in the private store."""
+    report["checks"]["forecast_timing"] = forecast_timing(store)
     selected = store.selected("actual")
     for convention in ("end", "start"):
         hours = [h for h in hourly.aggregate(selected, convention) if h["complete"]]
@@ -324,6 +348,9 @@ def main(argv=None):
                  f"latest target date {c.get('forecast_latest')}; earliest found {c.get('forecast_history_start', 'not scanned')}; "
                  f"versions this run {c.get('forecast_versions_this_run')}; missing {report['forecast_missing']}; "
                  f"not yet published {report['forecast_pending']}")
+        timing = c.get("forecast_timing", {})
+        annotate("warning" if timing.get("modified_after_target_day_began") else "notice", "Forecast file timing",
+                 f"{json.dumps(timing)}; a file modified after its target day began may not be the D-1 version")
         annotate("notice", "Terms", f"GSE footer: {c.get('gse_rights_text')}")
     annotate("notice", "QUALITY (TOTAL CONSUMPTION)", json.dumps(c.get("consumption_quality")))
     annotate("notice", "File lag in seconds (Last-Modified minus slot label)", json.dumps(c.get("file_lag_seconds")))
