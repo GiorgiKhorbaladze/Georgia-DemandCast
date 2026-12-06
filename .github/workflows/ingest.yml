@@ -1,0 +1,95 @@
+name: Live ingestion (batch, gap recovery)
+# Batch run: newest slots, every slot of the ~30-day GSE window still missing (oldest
+# first, capped), forecasts today-7 .. today+3 with every distinct version kept,
+# Pipeworx only for cross-checks and when GSE cannot be reached.
+#
+# Persistent storage is NOT activated (CENTRAL decision 11). GitHub artifacts and cache
+# are never used as the archive.
+# - Schedule: runs only when BOTH repository variables LIVE_DB and LIVE_RUNNER are set.
+# - With LIVE_DB, the step "Storage guard" runs BEFORE anything is written and fails the
+#   job unless src.live.storage.guard allows the path: self-hosted runner, not a workspace
+#   or temp folder, and a marker file the owner created on storage they confirmed as
+#   persistent. A GitHub-hosted runner is always blocked.
+# - Without LIVE_DB, only a manual run is possible: a capped dry run on a throw-away file,
+#   labelled as such and discarded with the runner.
+# - Optional LIVE_BACKUP_DIR (same guard): a versioned, verified backup after each run.
+# Schedules run only from the default branch, i.e. after a reviewed merge.
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: 'Look-back window in days (GSE keeps about 30)'
+        default: '30'
+      max_fetch:
+        description: 'Cap on GSE slot downloads in this run'
+        default: '3000'
+  schedule:
+    - cron: '7 */3 * * *'  # every 3 hours at :07 UTC; see docs/Live-Channels.md for the budget
+permissions:
+  contents: read
+concurrency:
+  group: live-ingestion
+  cancel-in-progress: false
+jobs:
+  ingest:
+    if: github.event_name == 'workflow_dispatch' || (vars.LIVE_DB != '' && vars.LIVE_RUNNER != '')
+    runs-on: ${{ vars.LIVE_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    env:
+      PIPEWORX_TOKEN: ${{ secrets.PEPEWORK_KEY }}  # repository secret; masked in logs
+      LIVE_DB: ${{ vars.LIVE_DB }}
+      LIVE_BACKUP_DIR: ${{ vars.LIVE_BACKUP_DIR }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Storage guard (before any write)
+        env:
+          RUNNER_KIND: ${{ runner.environment }}  # the runner context is not available at job level
+        run: |
+          if [ -z "$LIVE_DB" ]; then
+            echo "STORAGE_MODE=dry run (not archived)" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          if ! python -m src.live.storage guard --db "$LIVE_DB" > "$RUNNER_TEMP/guard.txt"; then
+            echo "STORAGE_MODE=$(cat "$RUNNER_TEMP/guard.txt")" >> "$GITHUB_ENV"
+            echo "::error title=Storage guard::$(cat "$RUNNER_TEMP/guard.txt")"
+            exit 1
+          fi
+          if [ -n "$LIVE_BACKUP_DIR" ] && ! python -m src.live.storage guard --db "$LIVE_BACKUP_DIR/x.sqlite" > "$RUNNER_TEMP/guard-backup.txt"; then
+            echo "STORAGE_MODE=backup folder $(cat "$RUNNER_TEMP/guard-backup.txt")" >> "$GITHUB_ENV"
+            echo "::error title=Backup guard::$(cat "$RUNNER_TEMP/guard-backup.txt")"
+            exit 1
+          fi
+          echo "STORAGE_MODE=$(cat "$RUNNER_TEMP/guard.txt")" >> "$GITHUB_ENV"
+      - name: Collect
+        env:
+          DAYS: ${{ inputs.days || '30' }}
+          MAX_FETCH: ${{ inputs.max_fetch || '3000' }}
+        run: |
+          case "$DAYS$MAX_FETCH" in *[!0-9.]*) echo "::error::days and max_fetch must be numbers"; exit 1;; esac
+          DB="${LIVE_DB:-$RUNNER_TEMP/dry-run.sqlite}"
+          if [ -z "$LIVE_DB" ]; then
+            echo "::warning title=Dry run::No persistent storage configured (LIVE_DB unset); nothing is archived. Window capped at 3 hours."
+            DAYS=0.125; MAX_FETCH=100
+          fi
+          python -m src.live.collect collect --days "$DAYS" --max-fetch "$MAX_FETCH" \
+            --forecast-days 7 --pipeworx-calls 3 --db "$DB" --status "$RUNNER_TEMP/status.json" --report "$RUNNER_TEMP/report.json"
+      - name: Backup (versioned, verified)
+        if: env.LIVE_DB != '' && env.LIVE_BACKUP_DIR != ''
+        run: python -m src.live.storage backup --db "$LIVE_DB" --dest "$LIVE_BACKUP_DIR" > "$RUNNER_TEMP/backup.json"
+      - name: Summary
+        if: always()
+        run: |
+          python - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json, os, pathlib
+          p = pathlib.Path(os.environ["RUNNER_TEMP"]) / "report.json"
+          r = json.loads(p.read_text()) if p.exists() else {}
+          c = r.get("checks", {})
+          print(f"Storage: {os.environ.get('STORAGE_MODE', 'not checked')}\n")
+          print(f"Window: {c.get('window')}\n\nGSE slots: {c.get('gse_slots')}\n")
+          print(f"Forecast versions this run: {c.get('forecast_versions_this_run')}; pending: {r.get('forecast_pending')}\n")
+          print(f"Pipeworx: {r.get('pipeworx_budget')}\n\nStore: {r.get('store')}")
+          EOF
