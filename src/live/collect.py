@@ -354,10 +354,10 @@ def main(argv=None):
         annotate("notice", "Terms", f"GSE footer: {c.get('gse_rights_text')}")
     annotate("notice", "QUALITY (TOTAL CONSUMPTION)", json.dumps(c.get("consumption_quality")))
     annotate("notice", "File lag in seconds (Last-Modified minus slot label)", json.dumps(c.get("file_lag_seconds")))
-    for conv in ("end", "start"):
-        h = c.get(f"hourly_{conv}") or []
-        annotate("notice", f"Hourly aggregation {conv}-labelled UNCONFIRMED",
-                 "; ".join(f"{x['date']} h{x['hour_label']}: n={x['slots']} ACT share={x['act_share']:.2f}" for x in h) or "none")
+    # GitHub shows at most 10 notices per step: keep the total at or below that
+    annotate("notice", "Hourly aggregation (both conventions UNCONFIRMED)", " | ".join(
+        f"{conv}-labelled: " + ("; ".join(f"{x['date']} h{x['hour_label']}: n={x['slots']} ACT share={x['act_share']:.2f}"
+                                          for x in c.get(f"hourly_{conv}") or []) or "none") for conv in ("end", "start")))
     budget = report["pipeworx_budget"]
     annotate("warning" if budget.get("stopped") else "notice", "Pipeworx budget", json.dumps(budget))
     differing = [x for x in report["comparisons"] if x["differences"]]
