@@ -4,7 +4,7 @@ Branch `claude/historical-analytics`, built on PR #3 (which contains PR #2). Exp
 no UI page and no model yet. Outputs are private derived observations and are written to
 `data/analytics/` (ignored by Git). This file contains no data values.
 
-Run: `python -m src.analytics` (reads `data/processed/demand.csv`). Writes ten CSV tables,
+Run: `python -m src.analytics` (reads `data/processed/demand.csv`). Writes thirteen CSV tables,
 `duration_curves.csv` and a self-contained Plotly `report.html`.
 
 ## Methodological status
@@ -30,6 +30,8 @@ Run: `python -m src.analytics` (reads `data/processed/demand.csv`). Writes ten C
 | Working vs rest days | `day_types` (by hour label, with weekend/weekday ratio), `day_types_by_year` |
 | Load duration curve | `duration_curves` (full, per year), `duration_summary` (P0.1 ... P100) |
 | Data quality context | `precision_profile` |
+| Daily peak and minimum timing | `peak_timing`, `minimum_timing`: days per month on which the daily peak (minimum) falls on each hour label |
+| Days for review | `unusual_days`: daily mean against the same weekday in the surrounding four weeks, robust score (median and MAD), listed at abs(score) >= 3.5; no cause assumed |
 
 ## Observations for review (qualitative; values in the private report)
 
@@ -43,6 +45,19 @@ Run: `python -m src.analytics` (reads `data/processed/demand.csv`). Writes ten C
 - Some annual minima fall in daytime hours on single days; they may be events, data
   substitutions or holidays, and need checking against operational records.
 
+- The most frequent daily-peak hour label moves from the evening in winter to the afternoon
+  in July-August, consistent with the summer annual peaks above (labels only; interval
+  convention UNCONFIRMED). Peak timing becomes a forecast metric later, so this is the
+  baseline to beat.
+- About 30 days in five years are flagged as unusual; they include 1 January and dates in
+  the Orthodox Easter period. They are review candidates, not exclusions: a verified holiday
+  list would explain part of them.
+- No overlap yet between this archive (ends 2025-12-31) and the live GSE 3-minute data
+  (rolling 30 days, 2026-11 onwards): the hour convention cannot be tested by
+  reconciliation until a 2026 workbook covering the live period is available.
+- Holidays: matsne.gov.ge refused automated access on 2026-12-06, so the Labour Code list
+  and the yearly decrees could not be read and are not applied.
+
 ## Acceptance criteria for this stage
 
 - [x] All requested views computed from the validated archive, in one reproducible command.
@@ -52,7 +67,9 @@ Run: `python -m src.analytics` (reads `data/processed/demand.csv`). Writes ten C
   peak/minimum labels, weekly and day-type profiles, seasonal index, duration curve,
   holiday separation and precision (tests/test_analytics.py); CI needs no private data.
 - [x] Outputs written only under `data/` (ignored); a test checks this.
-- [ ] Verified public-holiday list (blocked: needs a documented source per year).
+- [x] Daily peak and minimum timing, and days for review, with synthetic tests.
+- [ ] Verified public-holiday list (blocked: needs a documented source per year; matsne.gov.ge
+  refuses automated access, so the owner or CENTRAL should supply the official texts).
 - [ ] Unit and interval convention confirmed (blocked: Q2, Q3).
 - [ ] Owner review of the observations above before any of them is used in a model or
   shown in the dashboard.

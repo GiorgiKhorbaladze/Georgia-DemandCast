@@ -111,6 +111,36 @@ class Precision(unittest.TestCase):
         self.assertEqual(analytics.annual(data).loc[2025, "peak"], 1618.9720416300001)
 
 
+class DailyViews(unittest.TestCase):
+    def test_daily_peak_and_minimum_labels(self):
+        days = analytics.daily(analytics.prepare(archive("2024-01-01", 3, lambda d, h: h if h != 19 else 50)))
+        self.assertEqual(list(days.peak_hour_label), [19, 19, 19])
+        self.assertEqual(list(days.min_hour_label), [1, 1, 1])
+        self.assertEqual(list(days.hours), [24, 24, 24])
+        self.assertEqual(days["sum"].iloc[0], sum(range(1, 25)) - 19 + 50)
+
+    def test_peak_timing_counts_days_per_month_and_hour_label(self):
+        days = analytics.daily(analytics.prepare(archive("2024-01-30", 3, lambda d, h: h if d.month == 1 else 25 - h)))
+        table = analytics.peak_timing(days)
+        self.assertEqual(table.loc[1, 24], 2)
+        self.assertEqual(table.loc[2, 1], 1)
+
+    def test_unusual_day_is_flagged_against_the_same_weekday(self):
+        def value(d, h):
+            if d == pd.Timestamp("2024-03-13"):
+                return 50.0
+            return 100.0 + d.day_of_year % 5  # small, irregular variation
+        days = analytics.daily(analytics.prepare(archive("2024-01-01", 120, value)))
+        flagged = analytics.unusual_days(days)
+        self.assertEqual([str(d) for d in flagged.index], ["2024-03-13"])
+        self.assertEqual(flagged.iloc[0].weekday, "Wed")
+        self.assertLess(flagged.iloc[0].robust_score, -3.5)
+
+    def test_flat_neighbours_do_not_raise(self):
+        days = analytics.daily(analytics.prepare(archive("2024-01-01", 60, lambda d, h: 100)))
+        self.assertTrue(analytics.unusual_days(days).empty)
+
+
 class Outputs(unittest.TestCase):
     def test_build_writes_tables_with_status_line_and_report(self):
         with TemporaryDirectory() as temp:

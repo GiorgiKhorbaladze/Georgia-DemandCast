@@ -134,6 +134,50 @@ def precision_profile(data):
     return data.groupby(["year", "month"]).fractional.agg(hours="size", fractional="sum")
 
 
+def daily(data):
+    """One row per date: hours, sum, mean, peak and minimum with their hour labels."""
+    grouped = data.groupby("source_date")
+    table = grouped.source_value.agg(hours="size", sum="sum", mean="mean", peak="max", minimum="min")
+    table["peak_hour_label"] = data.loc[grouped.source_value.idxmax(), "source_hour"].to_numpy()
+    table["min_hour_label"] = data.loc[grouped.source_value.idxmin(), "source_hour"].to_numpy()
+    first = grouped.first()
+    for column in ("year", "month", "weekday", "season", "day_type"):
+        table[column] = first[column]
+    return table
+
+
+def peak_timing(days, column="peak_hour_label"):
+    """How often the daily peak (or minimum) falls on each hour label, by month.
+    Ties take the first hour label in the day. Interval convention UNCONFIRMED."""
+    return days.pivot_table(index="month", columns=column, values="sum", aggfunc="size", fill_value=0)
+
+
+def unusual_days(days, weeks=4, threshold=3.5):
+    """Days whose mean departs from the same weekday in the surrounding +/- `weeks` weeks.
+
+    Robust score: (mean - median of the neighbours) / (1.4826 * their MAD). Neighbours are
+    the same weekday only, the day itself excluded. |score| >= threshold is listed for
+    review; no cause is assumed (event, substitution, holiday, data issue)."""
+    means = days["mean"]
+    rows = []
+    for day, value in means.items():
+        neighbours = [means.get(day + pd.Timedelta(weeks=k)) for k in range(-weeks, weeks + 1) if k]
+        neighbours = pd.Series([v for v in neighbours if v is not None and pd.notna(v)])
+        if len(neighbours) < weeks:
+            continue
+        median = neighbours.median()
+        mad = (neighbours - median).abs().median()
+        if mad == 0:
+            continue
+        score = (value - median) / (1.4826 * mad)
+        if abs(score) >= threshold:
+            rows.append({"date": day.date(), "weekday": WEEKDAYS[day.day_of_week], "mean": value,
+                         "neighbour_median": median, "ratio": value / median, "robust_score": score,
+                         "neighbours": len(neighbours)})
+    return pd.DataFrame(rows, columns=["date", "weekday", "mean", "neighbour_median", "ratio", "robust_score",
+                                       "neighbours"]).set_index("date")
+
+
 def build(archive, out, holidays=()):
     data = prepare(load(archive), holidays)
     out = Path(out)
@@ -146,6 +190,9 @@ def build(archive, out, holidays=()):
         "day_types_by_year": day_types_by_year(data), "duration_summary": duration_summary(curves),
         "precision_profile": precision_profile(data),
     }
+    days = daily(data)
+    tables.update({"peak_timing": peak_timing(days), "minimum_timing": peak_timing(days, "min_hour_label"),
+                   "unusual_days": unusual_days(days)})
     for name, table in tables.items():
         with open(out / f"{name}.csv", "w", newline="") as handle:
             handle.write(f"# {STATUS}\n")
