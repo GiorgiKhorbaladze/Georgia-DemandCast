@@ -8,7 +8,7 @@ name: Source probe (GSE + Pipeworx)
 on:
   workflow_dispatch:
   push:
-    branches: [claude/gse-ingestion]
+    branches: [claude/gse-ingestion, claude/live-ingestion-clean]
     paths: ['src/live/**', '.github/workflows/source-probe.yml', '.github/workflows/ingest.yml']
 permissions:
   contents: read
