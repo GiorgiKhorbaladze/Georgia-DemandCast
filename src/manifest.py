@@ -1,6 +1,7 @@
 """Register raw source files by size and SHA-256, and detect silent changes.
 
-The manifest is committed; the raw files are not. A changed hash means the
+The manifest is private: it lives in data/manifest/ (ignored by Git) next to
+the raw files it describes, and is never committed. CI uses synthetic files. A changed hash means the
 source was revised or replaced and must be reviewed before ingest is rerun.
 A file absent from the manifest (for example a 2026 workbook) must be
 registered explicitly, once its use is authorized.
@@ -17,7 +18,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW = ROOT / "data/raw/gse"
-MANIFEST = ROOT / "metadata/raw_gse_manifest.csv"
+MANIFEST = ROOT / "data/manifest/raw_gse_manifest.csv"
 FIELDS = ["file", "bytes", "sha256"]
 PATTERN = "[0-9][0-9][0-9][0-9].xlsx"
 
@@ -75,6 +76,9 @@ def main(argv=None):
         write(current, args.manifest)
         print(f"Registered {len(current)} workbook(s) in {args.manifest}")
         return 0
+    if not args.manifest.exists():
+        print(f"No manifest at {args.manifest}; register files with --write", file=sys.stderr)
+        return 2
     result = compare(current, read(args.manifest))
     for kind, names in result.items():
         for name in names:
