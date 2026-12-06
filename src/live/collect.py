@@ -28,7 +28,10 @@ WORKERS = 4  # polite concurrency towards admin.gse.com.ge
 def annotate(level, title, message):
     """GitHub Actions annotation when running in Actions; plain line otherwise."""
     if os.environ.get("GITHUB_ACTIONS") == "true":
-        print(f"::{level} title={title}::{message}")
+        def esc(text, prop=False):
+            text = str(text).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+            return text.replace(":", "%3A").replace(",", "%2C") if prop else text
+        print(f"::{level} title={esc(title, True)}::{esc(message)}")
     else:
         print(f"[{level}] {title}: {message}")
 
@@ -249,12 +252,12 @@ def main(argv=None):
     annotate("notice", "GSE retention", f"earliest 12:00 slot on {c.get('retention_start')} ({c.get('retention_probes')} probes)")
     annotate("notice" if c.get("forecast_latest") else "warning", "GSE day-ahead forecast",
              f"latest target date {c.get('forecast_latest')}; earliest found {c.get('forecast_history_start')} "
-             f"(binary search, gaps exist); missing in window {report['forecast_missing']}")
+             f"(weekly scan refined daily; gaps exist); missing in window {report['forecast_missing']}")
     annotate("notice", "QUALITY (TOTAL CONSUMPTION)", json.dumps(c.get("consumption_quality")))
-    annotate("notice", "File lag (Last-Modified minus slot label, s)", json.dumps(c.get("file_lag_seconds")))
+    annotate("notice", "File lag in seconds (Last-Modified minus slot label)", json.dumps(c.get("file_lag_seconds")))
     for conv in ("end", "start"):
         h = c.get(f"hourly_{conv}") or []
-        annotate("notice", f"Hourly aggregation ({conv}-labelled, UNCONFIRMED)",
+        annotate("notice", f"Hourly aggregation {conv}-labelled UNCONFIRMED",
                  "; ".join(f"{x['date']} h{x['hour_label']}: n={x['slots']} ACT share={x['act_share']:.2f}" for x in h) or "none")
     annotate("notice", "Terms", f"GSE footer: {c.get('gse_rights_text')}; Pipeworx anonymous budget {report['pipeworx_budget']}")
     for comp in report["comparisons"]:

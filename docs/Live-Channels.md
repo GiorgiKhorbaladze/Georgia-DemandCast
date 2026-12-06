@@ -29,7 +29,9 @@ below were made from the development container and the GitHub-hosted runner on
    Total Supply, Thermal, Hydro, Regulated, Seasonal, Wind, Export, Import; columns Daily
    and hours 1-24 (Daily equals the sum of hours). Published on D-1 around midday GMT;
    files for Saturday to Monday appear on Friday. Revisions overwrite the file in place,
-   so the store keeps every distinct version. History found from 2026-04-23, with gaps.
+   so the store keeps every distinct version. First file found: 2026-04-23 (2026-04-22
+   absent); later dates have gaps (e.g. 2026-06-23). The probe finds the start by a weekly
+   scan refined day by day, because a binary search stops inside a gap.
 4. **QUALITY.** Codes seen: ACT, SUB, NRE, BLS, INV and `?-...` codes. On 2026-12-05 no
    TOTAL CONSUMPTION slot was ACT. Meanings are not published; codes are carried through
    unchanged and counted per hour (`act_share`).

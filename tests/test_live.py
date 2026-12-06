@@ -122,6 +122,30 @@ class Parsing(unittest.TestCase):
         self.assertEqual(gse.lag_seconds(record, {"last_modified_utc": "2026-12-05T08:02:17Z"}), 137)
 
 
+    def test_forecast_history_start_is_not_fooled_by_gaps(self):
+        today = date(2026, 12, 6)
+        first = date(2026, 4, 23)
+        gaps = {date(2026, 6, 23), date(2026, 8, 15), today - timedelta(days=112)}
+        days = {first + timedelta(days=i) for i in range((today - first).days + 1)} - gaps
+        found, probes = gse.forecast_history_start(today, http=FakeHTTP(datetime(2026, 12, 6), forecast_days=days))
+        self.assertEqual(found, first)
+        self.assertLess(probes, 120)
+
+    def test_annotation_properties_are_escaped(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from os import environ
+        from src.live.collect import annotate
+        environ["GITHUB_ACTIONS"] = "true"
+        try:
+            out = StringIO()
+            with redirect_stdout(out):
+                annotate("notice", "File lag (s, median): x", "a,b\n100%")
+        finally:
+            environ.pop("GITHUB_ACTIONS")
+        self.assertEqual(out.getvalue().strip(), "::notice title=File lag (s%2C median)%3A x::a,b%0A100%25")
+
+
 class Comparison(unittest.TestCase):
     def test_value_quality_and_time_differences_are_reported(self):
         moment = datetime(2026, 12, 5, 12, 0)

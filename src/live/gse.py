@@ -18,7 +18,6 @@ BASE = "https://admin.gse.com.ge"
 FACT = f"{BASE}/storage/uploads/fact"
 FORECAST = f"{BASE}/storage/uploads/consumption_files/excel"
 CHANNEL = "gse"
-KNOWN_QUALITY = {"ACT": "actual telemetry", "SUB": "substituted by operator", "NRE": "not received"}
 
 
 def slot_name(moment):
@@ -175,25 +174,26 @@ def lag_seconds(record, meta):
     return (written - label).total_seconds()
 
 
-def forecast_history_start(today, http=request, max_days=730):
-    """Earliest forecast file found by binary search over [today-max_days, today],
-    assuming contiguity (gaps exist, so this is a lower-bound estimate)."""
+def forecast_history_start(today, http=request, max_days=730, step=7):
+    """Earliest forecast file found by a weekly scan back to today-max_days, refined
+    day by day before the earliest hit. Files have gaps, so a binary search would stop
+    in a gap; a gap longer than `step` days before the true start can still hide it."""
     probes = 0
 
-    def ok(days):
+    def ok(day):
         nonlocal probes
         probes += 1
-        resp = http(forecast_url(today - timedelta(days=days)))
+        resp = http(forecast_url(day))
         return resp.ok and resp.body.startswith(b"\xd0\xcf\x11\xe0")
-    if not ok(0):
+    earliest = None
+    for back in range(0, max_days + 1, step):
+        day = today - timedelta(days=back)
+        if ok(day):
+            earliest = day
+    if earliest is None:
         return None, probes
-    lo, hi = 0, max_days
-    if ok(hi):
-        return today - timedelta(days=hi), probes
-    while hi - lo > 1:
-        mid = (lo + hi) // 2
-        if ok(mid):
-            lo = mid
-        else:
-            hi = mid
-    return today - timedelta(days=lo), probes
+    for back in range(step - 1, 0, -1):
+        day = earliest - timedelta(days=back)
+        if ok(day):
+            return day, probes
+    return earliest, probes
