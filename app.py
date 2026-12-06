@@ -3,11 +3,13 @@ from pathlib import Path
 import streamlit as st
 
 from src.archive import ArchiveError, load, year_lines
+from src.live import status_view
 
 st.set_page_config(page_title="Georgia DemandCast", layout="wide")
 ka = st.sidebar.radio("Language / ენა", ["ქართული", "English"]) == "ქართული"
 st.title("Georgia DemandCast")
 st.caption("ისტორიული საათური არქივი • პირადი სამუშაო ვერსია" if ka else "Historical hourly archive • private working version")
+status_view.render(st, environ.get("DEMANDCAST_LIVE_STATUS", Path(__file__).parent / "data/live/status.json"), ka)
 source = Path(environ.get("DEMANDCAST_ARCHIVE", Path(__file__).parent / "data/processed/demand.csv"))
 if not source.exists():
     st.info("ჯერ გაუშვი python src/ingest.py" if ka else "Run python src/ingest.py first.")
