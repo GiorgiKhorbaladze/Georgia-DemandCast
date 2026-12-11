@@ -171,9 +171,11 @@ class ViewerGate(unittest.TestCase):
             owner.session_state["uploaded_archive"] = VALID
             owner.run()
             self.assertFalse(owner.exception, owner.exception)
-            self.assertTrue(owner.metric)
+            missing = datasource.message("missing", True)
+            shown = lambda app: " ".join(i.value for i in app.info)
+            self.assertNotIn(missing, shown(owner), "the owner's session renders its upload")
             other = AppTest.from_file(APP, default_timeout=30).run()
-            self.assertFalse(other.metric, "a second session must not see the first session's upload")
+            self.assertIn(missing, shown(other), "a second session must not see the first session's upload")
             self.assertNotIn("uploaded_archive", other.session_state)
         finally:
             os.environ.pop("DEMANDCAST_ALLOW_LOCAL_UNGATED", None)
