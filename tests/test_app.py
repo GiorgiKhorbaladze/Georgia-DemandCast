@@ -37,8 +37,8 @@ class Dashboard(unittest.TestCase):
         return app
 
     def test_missing_archive_shows_bilingual_info(self):
-        self.assertIn("ingest.py", self.run_app().info[0].value)
-        self.assertIn("Run python src/ingest.py", self.run_app(english=True).info[0].value)
+        self.assertIn("ისტორიული მონაცემები ჯერ დაკავშირებული არ არის", self.run_app().info[0].value)
+        self.assertIn("Historical data is not connected yet", self.run_app(english=True).info[0].value)
 
     def test_header_only_archive_shows_empty_status(self):
         self.path.write_text(HEADER)
@@ -59,6 +59,32 @@ class Dashboard(unittest.TestCase):
         app = self.run_app()
         self.assertFalse(app.error)
         self.assertEqual(app.metric[0].value, "48")
+
+
+class OwnerUploadPanel(unittest.TestCase):
+    def setUp(self):
+        os.environ["DEMANDCAST_ARCHIVE"] = "/nonexistent/demand.csv"
+
+    def tearDown(self):
+        os.environ.pop("DEMANDCAST_ARCHIVE", None)
+
+    def test_upload_is_off_without_an_owner_passphrase(self):
+        app = AppTest.from_file(APP, default_timeout=30).run()
+        self.assertFalse(app.exception, app.exception)
+        self.assertEqual(len(app.sidebar.text_input), 0)
+        self.assertTrue(any("ატვირთვა გამორთულია" in c.value for c in app.sidebar.caption))
+
+    def test_wrong_passphrase_never_shows_the_uploader(self):
+        import hashlib
+        app = AppTest.from_file(APP, default_timeout=30)
+        app.secrets["owner_upload"] = {"passphrase_sha256": hashlib.sha256(b"right").hexdigest()}
+        app.run()
+        app.sidebar.text_input(key="owner_passphrase").set_value("wrong").run()
+        self.assertFalse(app.exception, app.exception)
+        self.assertTrue(any("არასწორია" in e.value for e in app.sidebar.error))
+        self.assertEqual(len(app.get("file_uploader")), 0)
+        app.sidebar.text_input(key="owner_passphrase").set_value("right").run()
+        self.assertEqual(len(app.get("file_uploader")), 1)
 
 
 class Loader(unittest.TestCase):

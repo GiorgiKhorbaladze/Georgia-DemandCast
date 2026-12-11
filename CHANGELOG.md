@@ -1,2 +1,3 @@
 # Initial private bootstrap: historical workbook validation and Streamlit archive.
 # Audit fixes for PR #2: reject Excel booleans and unexpected rows after the calendar; bilingual empty and invalid archive states; byte-exact CSV download; wider .gitignore with a tracked-file guard in CI.
+# Data access: owner upload (passphrase, session only), private S3-compatible or HTTPS store with SigV4 and SHA-256 pin, local file; bilingual not-connected state.

@@ -1,0 +1,81 @@
+"""Streamlit glue for src/datasource.py: owner upload panel, cached store reads, bilingual states."""
+import streamlit as st
+
+from src import datasource
+
+STORE_TTL = 3600  # seconds; the archive changes rarely
+
+
+def _secrets():
+    try:
+        return st.secrets
+    except Exception:
+        return {}
+
+
+@st.cache_data(ttl=STORE_TTL, show_spinner=False)
+def _cached_resolve(config_items, local_marker):
+    # config_items: the private-store config as a sorted tuple (hashable); secrets stay in memory
+    archive, problems = datasource.resolve({"private_store": dict(config_items)} if config_items else {})
+    return archive, problems
+
+
+def upload_panel(ka):
+    """Owner-only upload in the sidebar. Parsed in memory; kept in this session only."""
+    secrets = _secrets()
+    with st.sidebar.expander("მონაცემების ატვირთვა (მფლობელი)" if ka else "Upload data (owner)"):
+        if not datasource.upload_allowed(secrets):
+            st.caption("ატვირთვა გამორთულია: მფლობელის საიდუმლო ფრაზა არ არის დაყენებული."
+                       if ka else "Upload is off: no owner passphrase is configured.")
+            return
+        passphrase = st.text_input("საიდუმლო ფრაზა" if ka else "Passphrase", type="password", key="owner_passphrase")
+        if not datasource.check_passphrase(secrets, passphrase):
+            if passphrase:
+                st.error("ფრაზა არასწორია." if ka else "Wrong passphrase.")
+            return
+        files = st.file_uploader("Excel (YYYY.xlsx)", type=["xlsx"], accept_multiple_files=True, key="owner_files")
+        if files and st.button("დამუშავება" if ka else "Process", key="owner_process"):
+            try:
+                text = datasource.archive_from_workbooks([(f.name, f.getvalue()) for f in files])
+                datasource.from_text(text, "upload", "check")  # validate before keeping
+            except (datasource.SourceError, datasource.ArchiveError) as exc:
+                st.error(datasource.message(exc.reason, ka) + (f" ({exc.detail})" if getattr(exc, "detail", "") else ""))
+                return
+            st.session_state["uploaded_archive"] = text
+            st.success("მონაცემები დამუშავდა. ისინი ინახება მხოლოდ ამ სესიაში." if ka
+                       else "Processed. The data is kept in this session only.")
+        if st.session_state.get("uploaded_archive"):
+            st.download_button("demand.csv", st.session_state["uploaded_archive"], file_name="demand.csv",
+                               mime="text/csv", key="owner_csv",
+                               help="შეინახე კერძო საცავში; GitHub-ში არ ატვირთო." if ka
+                               else "Keep it in private storage; never commit it to GitHub.")
+            if st.button("სესიიდან წაშლა" if ka else "Remove from session", key="owner_clear"):
+                st.session_state.pop("uploaded_archive", None)
+                st.rerun()
+
+
+def get_archive(ka):
+    """The archive for this session, or None after showing a bilingual state."""
+    uploaded = st.session_state.get("uploaded_archive")
+    if uploaded:
+        archive, problems = datasource.resolve(uploaded=uploaded, secrets={}, env={"DEMANDCAST_ARCHIVE": "/nonexistent"})
+    else:
+        config = datasource.store_config(_secrets())
+        path = datasource.local_path()
+        marker = (str(path), path.stat().st_mtime if path.exists() else 0)
+        archive, problems = _cached_resolve(tuple(sorted(config.items())), marker)
+    if archive is None:
+        reasons = [reason for _, reason, _ in problems]
+        shown = next((r for r in reasons if r != "missing"), "missing")
+        (st.info if shown == "missing" else st.error)(datasource.message(shown, ka))
+        return None
+    return archive
+
+
+def source_caption(archive, ka):
+    origin = {"upload": ("ატვირთული (მხოლოდ ეს სესია)", "uploaded (this session only)"),
+              "private_store": ("კერძო საცავი", "private store"), "local": ("ლოკალური ფაილი", "local file")}
+    name = origin[archive.origin][0 if ka else 1]
+    stamp = f" · {archive.source_time}" if archive.source_time else ""
+    return (f"წყარო: {name}{stamp} · SHA-256 {archive.sha256[:12]}" if ka
+            else f"Source: {name}{stamp} · SHA-256 {archive.sha256[:12]}")
