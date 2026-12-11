@@ -24,7 +24,9 @@ from os import environ
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import parse_qsl, quote, urlparse
-from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+import zipfile
 
 from src.archive import ArchiveError, load
 from src import ingest
@@ -32,6 +34,23 @@ from src import ingest
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL_DEFAULT = ROOT / "data/processed/demand.csv"
 MAX_BYTES = 64 * 1024 * 1024  # the 2021-2025 archive is about 4 MB
+MAX_FILES = 10                       # workbooks per upload (one per year)
+MAX_WORKBOOK_BYTES = 20 * 1024 * 1024  # one year is well under 1 MB
+MAX_UNZIPPED_BYTES = 100 * 1024 * 1024  # an .xlsx is a ZIP: bound what openpyxl would expand
+MAX_ZIP_ENTRIES = 2000
+MAX_ZIP_RATIO = 200                   # per entry; real worksheets compress far less
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    """A redirect could carry the Authorization header to another host or downgrade to
+    HTTP: the private store must answer the exact URL, so every 3xx is refused."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise HTTPError(req.full_url, code, "redirect refused", headers, fp)
+
+
+def urlopen(request, timeout=None):
+    return build_opener(_NoRedirect).open(request, timeout=timeout)
 TIMEOUT = 30
 HEADER = ["source_date", "source_hour", "source_value", "workbook_sha256"]
 
@@ -88,6 +107,8 @@ def archive_from_workbooks(files):
     temporary folder that is deleted at once. Returns the CSV text ingest.build would write."""
     if not files:
         raise SourceError("no_files")
+    if len(files) > MAX_FILES:
+        raise SourceError("too_many_files", str(len(files)))
     names = [name for name, _ in files]
     if len(set(names)) != len(names):
         raise SourceError("duplicate_year")
@@ -95,8 +116,9 @@ def archive_from_workbooks(files):
         stem = Path(name).stem
         if Path(name).suffix.lower() != ".xlsx" or not (len(stem) == 4 and stem.isdigit()):
             raise SourceError("bad_name", name)
-        if len(data) > MAX_BYTES:
+        if len(data) > MAX_WORKBOOK_BYTES:
             raise SourceError("too_large", name)
+        check_zip(name, data)
     out = io.StringIO(newline="")
     writer = csv.writer(out)
     writer.writerow(HEADER)
@@ -111,6 +133,38 @@ def archive_from_workbooks(files):
             except Exception:  # not a readable xlsx
                 raise SourceError("unreadable_workbook", name) from None
     return out.getvalue()
+
+
+def check_zip(name, data):
+    """Bound an .xlsx before it is opened: a valid ZIP, few entries, limited expanded size
+    and no extreme compression ratio (a ZIP bomb would exhaust memory)."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            entries = archive.infolist()
+    except zipfile.BadZipFile:
+        raise SourceError("unreadable_workbook", name) from None
+    if len(entries) > MAX_ZIP_ENTRIES or sum(e.file_size for e in entries) > MAX_UNZIPPED_BYTES:
+        raise SourceError("too_large", name)
+    for e in entries:
+        if e.file_size > MAX_ZIP_RATIO * max(e.compress_size, 1) and e.file_size > 1024 * 1024:
+            raise SourceError("too_large", name)
+
+
+# ---------- viewer access (before any real data is loaded) ----------
+
+def viewer_gate_configured(secrets):
+    section = _section(secrets, "viewer_access")
+    return bool(section.get("allowed_emails") or section.get("passphrase_sha256"))
+
+
+def viewer_allowed(secrets, email=None, passphrase=None):
+    """True only for an invited e-mail (from the platform's login) or the viewer passphrase."""
+    section = _section(secrets, "viewer_access")
+    allowed = {str(e).strip().lower() for e in section.get("allowed_emails", []) if str(e).strip()}
+    if email and str(email).strip().lower() in allowed:
+        return True
+    expected = str(section.get("passphrase_sha256", "")).lower()
+    return bool(expected and passphrase) and hmac.compare_digest(digest(passphrase.encode("utf-8")), expected)
 
 
 # ---------- 2. private store ----------
@@ -194,7 +248,9 @@ def fetch_store(config, opener=urlopen, now=None):
             modified = resp.headers.get("Last-Modified", "") if getattr(resp, "headers", None) else ""
     except Exception as exc:  # never echo the request: it can carry credentials
         status = getattr(exc, "code", None)
-        raise SourceError("store_unreachable", f"HTTP {status}" if status else type(exc).__name__) from None
+        detail = f"HTTP {status}" + (" (redirect refused)" if status and 300 <= status < 400 else "") if status \
+            else type(exc).__name__
+        raise SourceError("store_unreachable", detail) from None
     if len(data) > MAX_BYTES:
         raise SourceError("too_large", describe_store(config))
     pinned = str(config.get("sha256", "")).lower()
@@ -265,6 +321,11 @@ MESSAGES = {
     "hash_mismatch": ("კერძო საცავის ფაილი არ ემთხვევა დადასტურებულ SHA-256-ს; მონაცემები არ გამოჩნდება.",
                       "The private store file does not match the pinned SHA-256; it is not shown."),
     "too_large": ("ფაილი ზედმეტად დიდია.", "The file is too large."),
+    "too_many_files": ("ზედმეტად ბევრი ფაილია (მაქსიმუმ 10).", "Too many files (at most 10)."),
+    "access_required": ("მონაცემები ხელმისაწვდომია მხოლოდ მოწვეული მომხმარებლებისთვის. შედი სისტემაში ან შეიყვანე წვდომის ფრაზა.",
+                        "Data is available to invited viewers only. Sign in or enter the access passphrase."),
+    "gate_not_configured": ("მონაცემები არ ჩაიტვირთება: წვდომის კონტროლი (viewer_access) არ არის დაყენებული.",
+                            "Data is not loaded: viewer access control (viewer_access) is not configured."),
     "no_files": ("ფაილები არ არის არჩეული.", "No files selected."),
     "duplicate_year": ("ერთი წელი ორჯერ არის ატვირთული.", "The same year was uploaded twice."),
     "bad_name": ("ფაილის სახელი უნდა იყოს წელი, მაგ. 2024.xlsx.", "File names must be the year, e.g. 2024.xlsx."),

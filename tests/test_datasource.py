@@ -150,3 +150,66 @@ class OwnerUpload(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Hardening(unittest.TestCase):
+    """Independent QA on #9 (2026-12-11): redirects, bounded uploads, viewer gate."""
+    def test_redirect_is_refused_and_credentials_never_follow(self):
+        import http.server, threading
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append((self.path, self.headers.get("Authorization")))
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/elsewhere")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.handle_request, daemon=True).start()
+        try:
+            request = datasource.Request(f"http://127.0.0.1:{server.server_port}/a", headers={"Authorization": "secret"})
+            with self.assertRaises(HTTPError) as caught:
+                datasource.urlopen(request, timeout=5)
+            self.assertEqual(caught.exception.code, 302)
+        finally:
+            server.server_close()
+        self.assertEqual([path for path, _ in seen], ["/a"], "the redirect target must never be requested")
+
+    def test_too_many_files_is_refused(self):
+        files = [(f"{2000 + i}.xlsx", b"x") for i in range(datasource.MAX_FILES + 1)]
+        with self.assertRaises(datasource.SourceError) as caught:
+            datasource.archive_from_workbooks(files)
+        self.assertEqual(caught.exception.reason, "too_many_files")
+
+    def test_oversized_workbook_is_refused_before_parsing(self):
+        with self.assertRaises(datasource.SourceError) as caught:
+            datasource.archive_from_workbooks([("2025.xlsx", b"\0" * (datasource.MAX_WORKBOOK_BYTES + 1))])
+        self.assertEqual(caught.exception.reason, "too_large")
+
+    def test_zip_bomb_is_refused_without_expanding_it(self):
+        import zipfile
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("xl/worksheets/sheet1.xml", b"\0" * (50 * 1024 * 1024))
+        with self.assertRaises(datasource.SourceError) as caught:
+            datasource.archive_from_workbooks([("2025.xlsx", buffer.getvalue())])
+        self.assertEqual(caught.exception.reason, "too_large")
+
+    def test_not_a_zip_is_unreadable(self):
+        with self.assertRaises(datasource.SourceError) as caught:
+            datasource.check_zip("2025.xlsx", b"not a zip")
+        self.assertEqual(caught.exception.reason, "unreadable_workbook")
+
+    def test_viewer_gate(self):
+        self.assertFalse(datasource.viewer_gate_configured({}))
+        secrets = {"viewer_access": {"allowed_emails": ["A@x.ge"], "passphrase_sha256": datasource.digest(b"p")}}
+        self.assertTrue(datasource.viewer_gate_configured(secrets))
+        self.assertTrue(datasource.viewer_allowed(secrets, email="a@x.ge"))
+        self.assertFalse(datasource.viewer_allowed(secrets, email="b@x.ge"))
+        self.assertTrue(datasource.viewer_allowed(secrets, passphrase="p"))
+        self.assertFalse(datasource.viewer_allowed(secrets, passphrase="q"))
+        self.assertFalse(datasource.viewer_allowed(secrets))

@@ -1,4 +1,6 @@
 """Streamlit glue for src/datasource.py: owner upload panel, cached store reads, bilingual states."""
+import os
+
 import streamlit as st
 
 from src import datasource
@@ -54,13 +56,39 @@ def upload_panel(ka):
                 st.rerun()
 
 
+def _viewer_email():
+    try:
+        user = st.user
+        return user.get("email") if user.get("is_logged_in") else None
+    except Exception:  # no platform login configured
+        return None
+
+
+def viewer_gate(ka):
+    """'ok', 'local_only', 'gate_not_configured' or 'access_required'. Real data is loaded only
+    after this passes; without a configured gate nothing but a local development file is read,
+    and only when DEMANDCAST_ALLOW_LOCAL_UNGATED=1."""
+    secrets = _secrets()
+    if not datasource.viewer_gate_configured(secrets):
+        return "local_only" if os.environ.get("DEMANDCAST_ALLOW_LOCAL_UNGATED") == "1" else "gate_not_configured"
+    if datasource.viewer_allowed(secrets, email=_viewer_email()):
+        return "ok"
+    passphrase = st.sidebar.text_input("წვდომის ფრაზა" if ka else "Access passphrase", type="password",
+                                       key="viewer_passphrase")
+    return "ok" if datasource.viewer_allowed(secrets, passphrase=passphrase) else "access_required"
+
+
 def get_archive(ka):
     """The archive for this session, or None after showing a bilingual state."""
     uploaded = st.session_state.get("uploaded_archive")
-    if uploaded:
+    if uploaded:  # the owner's own upload, kept in this session only; never in the shared cache
         archive, problems = datasource.resolve(uploaded=uploaded, secrets={}, env={"DEMANDCAST_ARCHIVE": "/nonexistent"})
     else:
-        config = datasource.store_config(_secrets())
+        gate = viewer_gate(ka)
+        if gate not in ("ok", "local_only"):
+            st.info(datasource.message(gate, ka))
+            return None
+        config = datasource.store_config(_secrets()) if gate == "ok" else {}
         path = datasource.local_path()
         marker = (str(path), path.stat().st_mtime if path.exists() else 0)
         archive, problems = _cached_resolve(tuple(sorted(config.items())), marker)
