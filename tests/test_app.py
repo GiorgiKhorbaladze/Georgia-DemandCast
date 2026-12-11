@@ -6,6 +6,7 @@ import unittest
 
 from streamlit.testing.v1 import AppTest
 
+from src import datasource
 from src.archive import ArchiveError, load, year_lines
 
 APP = str(Path(__file__).resolve().parents[1] / "app.py")
@@ -24,9 +25,11 @@ class Dashboard(unittest.TestCase):
         self.temp = TemporaryDirectory()
         self.path = Path(self.temp.name) / "demand.csv"
         os.environ["DEMANDCAST_ARCHIVE"] = str(self.path)
+        os.environ["DEMANDCAST_ALLOW_LOCAL_UNGATED"] = "1"
 
     def tearDown(self):
         os.environ.pop("DEMANDCAST_ARCHIVE", None)
+        os.environ.pop("DEMANDCAST_ALLOW_LOCAL_UNGATED", None)
         self.temp.cleanup()
 
     def run_app(self, english=False):
@@ -66,9 +69,11 @@ class Dashboard(unittest.TestCase):
 class OwnerUploadPanel(unittest.TestCase):
     def setUp(self):
         os.environ["DEMANDCAST_ARCHIVE"] = "/nonexistent/demand.csv"
+        os.environ["DEMANDCAST_ALLOW_LOCAL_UNGATED"] = "1"
 
     def tearDown(self):
         os.environ.pop("DEMANDCAST_ARCHIVE", None)
+        os.environ.pop("DEMANDCAST_ALLOW_LOCAL_UNGATED", None)
 
     def test_upload_is_off_without_an_owner_passphrase(self):
         app = AppTest.from_file(APP, default_timeout=30).run()
@@ -129,3 +134,48 @@ class Loader(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ViewerGate(unittest.TestCase):
+    """Real data never renders without a configured gate; sessions do not share uploads."""
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.path = Path(self.temp.name) / "demand.csv"
+        self.path.write_text(VALID, encoding="utf-8")
+        os.environ["DEMANDCAST_ARCHIVE"] = str(self.path)
+        os.environ.pop("DEMANDCAST_ALLOW_LOCAL_UNGATED", None)
+
+    def tearDown(self):
+        os.environ.pop("DEMANDCAST_ARCHIVE", None)
+        self.temp.cleanup()
+
+    def test_ungated_deployment_fails_closed_even_with_a_local_file(self):
+        app = AppTest.from_file(APP, default_timeout=30).run()
+        self.assertFalse(app.exception, app.exception)
+        text = " ".join(i.value for i in app.info)
+        self.assertIn(datasource.message("gate_not_configured", True), text)
+        self.assertFalse(app.metric, "no figures may render before the gate")
+
+    def test_wrong_viewer_passphrase_shows_nothing(self):
+        app = AppTest.from_file(APP, default_timeout=30)
+        app.secrets["viewer_access"] = {"passphrase_sha256": datasource.digest(b"right")}
+        app.run()
+        box = next(t for t in app.sidebar.text_input if t.key == "viewer_passphrase")
+        app = box.set_value("wrong").run()
+        self.assertFalse(app.metric)
+        self.assertIn(datasource.message("access_required", True), " ".join(i.value for i in app.info))
+
+    def test_upload_in_one_session_is_invisible_to_another(self):
+        os.environ["DEMANDCAST_ALLOW_LOCAL_UNGATED"] = "1"
+        os.environ["DEMANDCAST_ARCHIVE"] = "/nonexistent/demand.csv"
+        try:
+            owner = AppTest.from_file(APP, default_timeout=30)
+            owner.session_state["uploaded_archive"] = VALID
+            owner.run()
+            self.assertFalse(owner.exception, owner.exception)
+            self.assertTrue(owner.metric)
+            other = AppTest.from_file(APP, default_timeout=30).run()
+            self.assertFalse(other.metric, "a second session must not see the first session's upload")
+            self.assertNotIn("uploaded_archive", other.session_state)
+        finally:
+            os.environ.pop("DEMANDCAST_ALLOW_LOCAL_UNGATED", None)
