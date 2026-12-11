@@ -144,6 +144,51 @@ class Metrics(unittest.TestCase):
         self.assertAlmostEqual(cover["0.95"]["coverage"], 0.95, delta=0.02)
 
 
+class Intervals(unittest.TestCase):
+    def test_calibration_uses_validation_only_and_scores_test(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        rng = np.random.default_rng(1)
+        with tempfile.TemporaryDirectory() as folder:
+            for period, scale in (("validation", 10.0), ("test", 30.0)):
+                n = 24 * 200
+                actual = 1000 + rng.normal(0, scale, n)
+                pd.DataFrame({"cutoff": 0, "target": np.arange(n), "actual": actual, "m": 1000.0}).to_csv(
+                    Path(folder) / f"forecasts_{period}_day_ahead.csv.gz", index=False)
+            report = T.calibrate_intervals(folder, horizons=("day_ahead",))
+            saved = json.loads((Path(folder) / "intervals.json").read_text())
+        cov = report["day_ahead"]["m"]
+        self.assertAlmostEqual(cov["validation"]["0.8"]["coverage"], 0.8, delta=0.03)
+        # widths come from validation residuals, so a noisier test period is under-covered
+        self.assertLess(cov["test"]["0.8"]["coverage"], 0.5)
+        self.assertEqual(saved["day_ahead"]["m"]["test"]["0.8"]["mean_width"], cov["test"]["0.8"]["mean_width"])
+
+
+class Registry(unittest.TestCase):
+    def test_issue_is_append_only_rejects_targets_before_cutoff_and_scores_first_issue(self):
+        import tempfile
+        from pathlib import Path
+        from src.forecast import registry as R
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "registry.jsonl"
+            version = R.model_version("ridge", {"alpha": 1}, "0123456789abcdef")
+            self.assertTrue(version.startswith("ridge@0123456789ab+"))
+            with self.assertRaises(ValueError):
+                R.issue(path, "ridge", version, ("2026-01-01", 12), [("2026-01-01", 12)], [1.0], "day_ahead")
+            self.assertFalse(path.exists())
+            R.issue(path, "ridge", version, ("2026-01-01", 12), [("2026-01-02", 1), ("2026-01-02", 2)], [110.0, 90.0],
+                    "day_ahead", issued_at="2026-01-01T09:00:00Z")
+            R.issue(path, "ridge", version, ("2026-01-01", 20), [("2026-01-02", 1)], [100.0], "day_ahead",
+                    issued_at="2026-01-01T17:00:00Z")
+            self.assertEqual(len(R.read(path)), 3)
+            frame = pd.DataFrame({"source_date": pd.to_datetime(["2026-01-02", "2026-01-02"]), "source_hour": [1, 2],
+                                  "source_value": [100.0, 100.0]})
+            scores = R.evaluate(path, frame)
+        self.assertEqual(int(scores.loc[("ridge", "day_ahead"), "n"]), 2)
+        self.assertAlmostEqual(scores.loc[("ridge", "day_ahead"), "mae"], 10.0)  # first issue kept, re-issue ignored
+
+
 class Monthly(unittest.TestCase):
     def test_seasonal_naive_repeats_the_same_month_last_year(self):
         history = pd.Series(np.arange(24.0), index=pd.period_range("2022-01", periods=24, freq="M"))

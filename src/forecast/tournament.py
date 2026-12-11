@@ -304,6 +304,26 @@ def run(archive, period, horizons=None, latency=0, out=None, use_weather=True, o
     return report, store
 
 
+def calibrate_intervals(folder, horizons=("rolling24", "day_ahead", "d7", "d30"), levels=(0.8, 0.95)):
+    """Residual-quantile intervals per hour label, calibrated on the validation forecasts and
+    scored on the test forecasts (both written by run). Writes intervals.json."""
+    folder = Path(folder)
+    report = {}
+    for h in horizons:
+        val, test = (folder / f"forecasts_{p}_{h}.csv.gz" for p in ("validation", "test"))
+        if not (val.exists() and test.exists()):
+            continue
+        v, t = pd.read_csv(val), pd.read_csv(test)
+        report[h] = {}
+        for name in [c for c in v.columns if c not in ("cutoff", "target", "actual") and c in t.columns]:
+            table = interval_table(v.actual.to_numpy(), v[name].to_numpy(), v.target.to_numpy(), levels)
+            report[h][name] = {
+                "validation": interval_coverage(table, v.actual.to_numpy(), v[name].to_numpy(), v.target.to_numpy()),
+                "test": interval_coverage(table, t.actual.to_numpy(), t[name].to_numpy(), t.target.to_numpy())}
+    (folder / "intervals.json").write_text(json.dumps(report, indent=2))
+    return report
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Historical forecast tournament (research)")
     parser.add_argument("--archive", type=Path, default=ROOT / "data/processed/demand.csv")
@@ -312,7 +332,12 @@ def main(argv=None):
     parser.add_argument("--latency", type=int, default=0)
     parser.add_argument("--no-weather", action="store_true")
     parser.add_argument("--out", type=Path, default=ROOT / "data/forecasts/tournament")
+    parser.add_argument("--intervals", action="store_true",
+                        help="only calibrate intervals on validation forecasts and score them on test forecasts in --out")
     args = parser.parse_args(argv)
+    if args.intervals:
+        print(json.dumps(calibrate_intervals(args.out), indent=1)[:2000])
+        return
     run(args.archive, args.period, args.horizons, args.latency, args.out, not args.no_weather)
 
 
