@@ -2,3 +2,4 @@
 # Audit fixes for PR #2: reject Excel booleans and unexpected rows after the calendar; bilingual empty and invalid archive states; byte-exact CSV download; wider .gitignore with a tracked-file guard in CI.
 # Data access: owner upload (passphrase, session only), private S3-compatible or HTTPS store with SigV4 and SHA-256 pin, local file; bilingual not-connected state.
 # Historical analytics (experimental branch): annual, monthly, weekly, hourly and day-type profiles, seasonality, peaks and minima, duration curves, growth rates; GSE public-source findings.
+# Weather: Open-Meteo client for ten Georgian points (archive, historical forecast, previous runs), degree days, temperature sensitivity and regional weighting (research).
