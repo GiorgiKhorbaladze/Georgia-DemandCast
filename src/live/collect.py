@@ -447,6 +447,11 @@ def main(argv=None):
                  sample_actual=args.sample_actual, sample_forecast=args.sample_forecast)
     c = report["checks"]
     if args.mode != "crosscheck":
+        # first, so GitHub's limit of 10 notices per step never hides it
+        accepted = report["acceptance"]
+        annotate("notice" if accepted["passed"] else "error", "Acceptance gates",
+                 ("PASSED " if accepted["passed"] else "FAILED ")
+                 + json.dumps({n: [g["ok"], g["detail"]] for n, g in accepted["gates"].items()})[:900])
         annotate("notice" if c.get("latest_slot") else "error", "GSE 3-minute actuals",
                  f"latest slot {c.get('latest_slot')}, lag vs clock {c.get('lag_minutes_vs_clock')} min, "
                  f"window {c.get('window')}, slots {c.get('gse_slots')}")
@@ -457,8 +462,8 @@ def main(argv=None):
                  f"not yet published {report['forecast_pending']}; failed {report['forecast_failed'][:5]}")
         timing = c.get("forecast_timing", {})
         annotate("warning" if timing.get("modified_after_target_day_began") else "notice", "Forecast file timing",
-                 f"{json.dumps(timing)}; a file modified after its target day began may not be the D-1 version")
-        annotate("notice", "Terms", f"GSE footer: {c.get('gse_rights_text')}")
+                 f"{json.dumps(timing)}; a file modified after its target day began may not be the D-1 version. "
+                 f"GSE footer: {c.get('gse_rights_text')}")
     annotate("notice", "QUALITY (TOTAL CONSUMPTION)", json.dumps(c.get("consumption_quality")))
     annotate("notice", "File lag in seconds (Last-Modified minus slot label)", json.dumps(c.get("file_lag_seconds")))
     # GitHub shows at most 10 notices per step: keep the total at or below that
@@ -477,10 +482,7 @@ def main(argv=None):
         args.report.write_text(json.dumps(report, indent=2, ensure_ascii=False, default=str))
     if args.mode == "crosscheck":
         return 0
-    accepted = report["acceptance"]
-    annotate("notice" if accepted["passed"] else "error", "Acceptance gates",
-             json.dumps({n: [g["ok"], g["detail"]] for n, g in accepted["gates"].items()})[:900])
-    return 0 if accepted["passed"] else 1
+    return 0 if report["acceptance"]["passed"] else 1
 
 
 if __name__ == "__main__":

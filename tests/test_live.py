@@ -844,6 +844,18 @@ class AuditDecember11(unittest.TestCase):
         self.assertTrue(report["acceptance"]["passed"], report["acceptance"])
         self.assertEqual(report["status"]["channels"]["gse"]["status"], "down")
 
+    def test_acceptance_gates_are_the_first_annotation(self):
+        import contextlib
+        import io
+        report = self.go(FakeHTTP(self.latest))
+        out = io.StringIO()
+        with mock.patch("src.live.collect.run", return_value=report), contextlib.redirect_stdout(out):
+            from src.live import collect
+            self.assertEqual(collect.main(["probe"]), 0)
+        lines = out.getvalue().splitlines()
+        self.assertTrue(lines[0].startswith("[notice] Acceptance gates: PASSED"), lines[0])
+        self.assertLessEqual(sum(line.startswith("[notice]") for line in lines), 10)
+
     # P2 store: legacy mislabelled records are quarantined, not selected, not migrated
     def test_legacy_mislabelled_forecast_is_quarantined_without_deletion(self):
         path = self.dir / "legacy.sqlite"
