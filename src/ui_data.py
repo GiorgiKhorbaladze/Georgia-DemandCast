@@ -79,3 +79,19 @@ def source_caption(archive, ka):
     stamp = f" · {archive.source_time}" if archive.source_time else ""
     return (f"წყარო: {name}{stamp} · SHA-256 {archive.sha256[:12]}" if ka
             else f"Source: {name}{stamp} · SHA-256 {archive.sha256[:12]}")
+
+
+@st.cache_data(ttl=STORE_TTL, show_spinner=False)
+def _cached_results(config_items, local_marker):
+    from src import results
+    return results.load({"private_store": dict(config_items)} if config_items else {})
+
+
+def get_results():
+    """Aggregate results (tournament metrics, backtest forecasts, weather sensitivity), if any."""
+    from src import results
+    config = datasource.store_config(_secrets())
+    folder = results.local_dir()
+    marker = (str(folder), max((p.stat().st_mtime for p in folder.glob("*")), default=0) if folder.exists() else 0)
+    loaded, _ = _cached_results(tuple(sorted(config.items())), marker)
+    return loaded
