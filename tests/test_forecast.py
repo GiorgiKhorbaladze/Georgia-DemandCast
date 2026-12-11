@@ -1,0 +1,154 @@
+"""Forecast tournament on synthetic series: no leakage, correct cutoffs, hand-checked metrics."""
+import unittest
+
+import numpy as np
+import pandas as pd
+
+from src.archive import COLUMNS
+from src.forecast import data as D
+from src.forecast import models as M
+from src.forecast import tournament as T
+
+
+def synthetic_frame(days=900, start="2021-01-01", seed=0):
+    rng = np.random.default_rng(seed)
+    dates = pd.date_range(start, periods=days, freq="D")
+    rows = []
+    for d in dates:
+        for h in range(1, 25):
+            value = 1500 + 300 * np.sin(np.pi * h / 24) + (80 if d.day_of_week < 5 else 0) + rng.normal(0, 10)
+            rows.append((d, h, value, "x"))
+    return pd.DataFrame(rows, columns=COLUMNS)
+
+
+class Data(unittest.TestCase):
+    def setUp(self):
+        self.series = D.from_frame(synthetic_frame())
+
+    def test_features_never_read_after_the_cutoff(self):
+        cutoff = 600 * 24 + 11
+        targets = np.arange(cutoff + 1, cutoff + 200)
+        cutoffs = np.full(len(targets), cutoff)
+        before = D.features(self.series, cutoffs, targets)
+        poisoned = D.Series(self.series.dates, self.series.values.copy())
+        poisoned.values[cutoff + 1:] = 1e9
+        after = D.features(poisoned, cutoffs, targets)
+        pd.testing.assert_frame_equal(before, after)
+        self.assertTrue((before.day_lag_0 < 1e8).all())
+
+    def test_target_at_or_before_cutoff_is_refused(self):
+        with self.assertRaises(ValueError):
+            D.features(self.series, np.array([100]), np.array([100]))
+
+    def test_gaps_and_missing_hours_are_refused(self):
+        frame = synthetic_frame(3)
+        with self.assertRaises(ValueError):
+            D.from_frame(frame.drop(index=5))
+        with self.assertRaises(ValueError):
+            D.from_frame(frame[frame.source_date != frame.source_date.iloc[30]])
+
+
+class Plans(unittest.TestCase):
+    def setUp(self):
+        self.series = D.from_frame(synthetic_frame())
+
+    def test_day_ahead_cutoff_is_hour_label_12_of_the_previous_day(self):
+        cut, tgt = T.plan(self.series, "day_ahead", "2022-06-01", "2022-06-02")
+        day = self.series.dates.get_loc(pd.Timestamp("2022-06-01"))
+        self.assertEqual(cut[0], (day - 1) * 24 + 11)
+        self.assertEqual(list(tgt[:24]), list(range(day * 24, day * 24 + 24)))
+        late, _ = T.plan(self.series, "day_ahead", "2022-06-01", "2022-06-01", latency=2)
+        self.assertEqual(late[0], (day - 1) * 24 + 9)
+
+    def test_every_target_is_after_its_cutoff_and_inside_the_period(self):
+        lo, hi = self.series.position("2022-06-01", 1), self.series.position("2022-06-30", 24)
+        for horizon in ("rolling24", "day_ahead", "d7", "d30"):
+            cut, tgt = T.plan(self.series, horizon, "2022-06-01", "2022-06-30", latency=1)
+            self.assertTrue((tgt > cut).all(), horizon)
+            self.assertTrue(((tgt >= lo) & (tgt <= hi)).all(), horizon)
+
+    def test_direct_models_train_only_on_targets_known_at_each_refit(self):
+        seen = []
+
+        class Spy(M.Ridge):
+            def fit(self, series, cutoffs, targets, weather=None):
+                seen.append(("fit", int(targets.max())))
+                return super().fit(series, cutoffs, targets, weather)
+
+            def predict(self, series, cutoffs, targets, weather=None):
+                seen.append(("predict", int(cutoffs.min())))
+                return super().predict(series, cutoffs, targets, weather)
+        original = M.HOURLY["ridge"]
+        M.HOURLY["ridge"] = Spy
+        try:
+            cut, tgt = T.plan(self.series, "day_ahead", "2022-05-01", "2022-07-31")
+            T.run_model(self.series, "day_ahead", "ridge", cut, tgt)
+        finally:
+            M.HOURLY["ridge"] = original
+        fits = [v for k, v in seen if k == "fit"]
+        predicts = [v for k, v in seen if k == "predict"]
+        self.assertGreaterEqual(len(fits), 3)
+        for trained_until, first_cutoff in zip(fits, predicts):
+            self.assertLessEqual(trained_until, first_cutoff)
+
+
+class Models(unittest.TestCase):
+    def test_naive_models_and_a_fitted_model_beat_nothing_on_a_regular_series(self):
+        series = D.from_frame(synthetic_frame())
+        cut, tgt = T.plan(series, "day_ahead", "2023-02-01", "2023-03-31")
+        actual = series.values[tgt]
+        daily = T.run_model(series, "day_ahead", "daily_naive", cut, tgt)
+        weekly = T.run_model(series, "day_ahead", "weekly_naive", cut, tgt)
+        ridge = T.run_model(series, "day_ahead", "ridge", cut, tgt)
+        mae = {k: T.metrics(actual, v)["mae"] for k, v in (("daily", daily), ("weekly", weekly), ("ridge", ridge))}
+        self.assertLess(mae["weekly"], mae["daily"])   # weekday effect: same weekday wins
+        self.assertLess(mae["ridge"], mae["daily"])
+        # D-1 noon cutoff: hour labels 1-12 come from D-1 (known), 13-24 from D-2
+        self.assertEqual(daily[0], series.values[tgt[0] - 24])
+        self.assertEqual(daily[11], series.values[tgt[11] - 24])
+        self.assertEqual(daily[12], series.values[tgt[12] - 48])
+
+    def test_daily_statistical_model_spreads_over_hours(self):
+        series = D.from_frame(synthetic_frame(400))
+        cut, tgt = T.plan(series, "day_ahead", "2022-01-20", "2022-01-21")
+        fc = M.ETS().predict(series, cut, tgt)
+        self.assertEqual(len(fc), 48)
+        self.assertFalse(np.isnan(fc).any())
+        self.assertLess(T.metrics(series.values[tgt], fc)["wape_pct"], 5)
+
+
+class Metrics(unittest.TestCase):
+    def test_hand_checked_values_and_peak_timing(self):
+        actual = np.array([100.0] * 24)
+        actual[18] = 150.0
+        forecast = actual.copy()
+        forecast[18], forecast[20] = 140.0, 160.0
+        cutoffs, targets = np.zeros(24, int) - 1, np.arange(24)
+        m = T.metrics(actual, forecast, cutoffs + 0, targets)
+        self.assertAlmostEqual(m["mae"], 70 / 24)
+        self.assertAlmostEqual(m["bias"], 50 / 24)
+        self.assertAlmostEqual(m["wape_pct"], 70 / 2450 * 100)
+        self.assertEqual((m["peak_mae"], m["peak_timing_mae_hours"]), (10.0, 2.0))
+
+    def test_missing_forecasts_reduce_coverage_not_error(self):
+        m = T.metrics(np.array([1.0, 2.0]), np.array([1.0, np.nan]))
+        self.assertEqual((m["n"], m["coverage"], m["mae"]), (1, 0.5, 0.0))
+
+    def test_intervals_calibrated_on_one_period_cover_a_similar_one(self):
+        rng = np.random.default_rng(5)
+        targets = np.arange(24 * 400)
+        actual = rng.normal(0, 10, len(targets))
+        table = T.interval_table(actual[:4800], np.zeros(4800), targets[:4800])
+        cover = T.interval_coverage(table, actual[4800:], np.zeros(len(targets) - 4800), targets[4800:])
+        self.assertAlmostEqual(cover["0.8"]["coverage"], 0.8, delta=0.03)
+        self.assertAlmostEqual(cover["0.95"]["coverage"], 0.95, delta=0.02)
+
+
+class Monthly(unittest.TestCase):
+    def test_seasonal_naive_repeats_the_same_month_last_year(self):
+        history = pd.Series(np.arange(24.0), index=pd.period_range("2022-01", periods=24, freq="M"))
+        self.assertEqual(list(T.monthly_forecast("seasonal_naive", history, 3)), [12.0, 13.0, 14.0])
+
+
+if __name__ == "__main__":
+    unittest.main()
