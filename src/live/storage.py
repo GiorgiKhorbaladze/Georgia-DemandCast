@@ -73,11 +73,21 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
+REQUIRED_TABLES = {"records", "events", "raw_payloads", "fetch_log", "republications", "anomalies"}
+
+
 def verify(path):
-    """SQLite integrity check, every original re-hashed, every content re-hashed, no orphan events."""
+    """SQLite integrity check, supported schema, every original and content re-hashed, and
+    referential checks: no orphan events or republications, every event agrees with its
+    record on channel, kind and key, and every payload hash a record or event names is held
+    in raw_payloads (no dangling reference to an original)."""
     db = sqlite3.connect(f"file:{Path(path)}?mode=ro", uri=True)
     try:
         integrity = db.execute("PRAGMA integrity_check").fetchone()[0]
+        tables = {n for (n,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        missing_tables = sorted(REQUIRED_TABLES - tables)
+        if missing_tables:
+            return {"ok": False, "integrity": integrity, "schema": f"unsupported: missing {missing_tables}"}
         raw_bad = [d for d, body in db.execute("SELECT payload_sha256, body FROM raw_payloads")
                    if sha256(gzip.decompress(body)).hexdigest() != d]
         raw_n = db.execute("SELECT COUNT(*) FROM raw_payloads").fetchone()[0]
@@ -86,11 +96,22 @@ def verify(path):
         rec_n = db.execute("SELECT COUNT(*) FROM records").fetchone()[0]
         orphans = db.execute("SELECT COUNT(*) FROM events e LEFT JOIN records r ON r.id=e.record_id "
                              "WHERE r.id IS NULL").fetchone()[0]
+        orphan_republications = db.execute("SELECT COUNT(*) FROM republications p LEFT JOIN records r "
+                                           "ON r.id=p.record_id WHERE r.id IS NULL").fetchone()[0]
+        event_mismatch = db.execute("SELECT COUNT(*) FROM events e JOIN records r ON r.id=e.record_id WHERE "
+                                    "e.channel<>r.channel OR e.kind<>r.kind OR e.key<>r.key").fetchone()[0]
+        dangling = db.execute(
+            "SELECT COUNT(*) FROM (SELECT payload_sha256 h FROM records UNION SELECT payload_sha256 FROM events "
+            "UNION SELECT payload_sha256 FROM republications) refs WHERE COALESCE(h, '')<>'' "
+            "AND h NOT IN (SELECT payload_sha256 FROM raw_payloads)").fetchone()[0]
     finally:
         db.close()
-    ok = integrity == "ok" and not raw_bad and not rec_bad and not orphans
-    return {"ok": ok, "integrity": integrity, "raw_checked": raw_n, "raw_bad": len(raw_bad),
-            "records_checked": rec_n, "records_bad": len(rec_bad), "orphan_events": orphans}
+    ok = (integrity == "ok" and not raw_bad and not rec_bad and not orphans and not orphan_republications
+          and not event_mismatch and not dangling)
+    return {"ok": ok, "integrity": integrity, "schema": "supported", "raw_checked": raw_n, "raw_bad": len(raw_bad),
+            "records_checked": rec_n, "records_bad": len(rec_bad), "orphan_events": orphans,
+            "orphan_republications": orphan_republications, "event_record_mismatch": event_mismatch,
+            "dangling_payload_refs": dangling}
 
 
 def _copy(source, target):
@@ -122,15 +143,23 @@ def backup(db, dest, now=None):
 
 
 def restore(backup_file, target):
-    """Check the manifest hash and the backup itself, copy to a NEW target, verify the copy."""
+    """Require the manifest, check its file name, size and SHA-256 and the backup itself,
+    copy to a NEW target, verify the copy."""
     backup_file, target = Path(backup_file), Path(target)
     if target.exists():
         raise FileExistsError("target exists; restore never overwrites a store")
     manifest_path = Path(str(backup_file) + ".json")
-    if manifest_path.exists():
-        expected = json.loads(manifest_path.read_text())["sha256"]
-        if file_sha256(backup_file) != expected:
-            raise ValueError("backup file does not match its manifest SHA-256")
+    if not manifest_path.exists():
+        raise ValueError("backup manifest is missing; a backup without its manifest is not restored")
+    try:
+        manifest = json.loads(manifest_path.read_text())
+        expected, name, size = manifest["sha256"], manifest["file"], int(manifest["size"])
+    except (ValueError, KeyError, TypeError):
+        raise ValueError("backup manifest is unreadable or incomplete") from None
+    if name != backup_file.name:
+        raise ValueError("backup manifest names another file")
+    if backup_file.stat().st_size != size or file_sha256(backup_file) != expected:
+        raise ValueError("backup file does not match its manifest size and SHA-256")
     before = verify(backup_file)
     if not before["ok"]:
         raise ValueError(f"backup failed verification: {before}")

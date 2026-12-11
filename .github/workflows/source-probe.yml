@@ -28,6 +28,7 @@ jobs:
       - name: Probe both channels
         env:
           PIPEWORX_TOKEN: ${{ secrets.PEPEWORK_KEY }}  # owner-registered free account; masked by GitHub; empty means anonymous
+          PIPEWORX_FREE_ACCOUNT_CONFIRMED: ${{ vars.PIPEWORX_FREE_ACCOUNT_CONFIRMED }}  # owner sets 'yes' only for a non-metered account; otherwise anonymous
         run: >
           python -m src.live.collect probe --pipeworx-calls 3 --forecast-days 2
           --db "$RUNNER_TEMP/live.sqlite" --status "$RUNNER_TEMP/status.json" --report "$RUNNER_TEMP/probe.json"
@@ -61,6 +62,7 @@ jobs:
     timeout-minutes: 20
     env:
       PIPEWORX_TOKEN: ${{ secrets.PEPEWORK_KEY }}  # masked by GitHub; never printed by the code
+      PIPEWORX_FREE_ACCOUNT_CONFIRMED: ${{ vars.PIPEWORX_FREE_ACCOUNT_CONFIRMED }}  # owner sets 'yes' only for a non-metered account; otherwise anonymous
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

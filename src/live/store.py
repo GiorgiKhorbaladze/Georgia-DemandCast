@@ -23,6 +23,12 @@ A re-upload with identical content is not a new version; its new Last-Modified i
 logged in `republications`. Content never includes fetch metadata, so hashes compare data.
 Originals: every payload body is kept once, gzip-compressed, in `raw_payloads`, keyed by
 its SHA-256, so any record can be re-parsed from the bytes the source served.
+
+Identity quarantine (nondestructive): a record whose content states another slot or date
+than its key, or (in stores written before identity checks) states none, is listed in
+`quarantine` and is never selected, compared or given a migration event. Nothing is
+deleted; `quarantined()` lists them with the reason. New records are refused at `put`
+when their content states another key.
 """
 from datetime import datetime, timezone
 import gzip
@@ -65,6 +71,10 @@ CREATE TABLE IF NOT EXISTS raw_payloads (
   payload_sha256 TEXT PRIMARY KEY, first_seen_utc TEXT NOT NULL, source_url TEXT,
   encoding TEXT NOT NULL, size INTEGER NOT NULL, body BLOB NOT NULL
 );
+CREATE TABLE IF NOT EXISTS quarantine (
+  record_id INTEGER PRIMARY KEY REFERENCES records(id), reason TEXT NOT NULL, stated_key TEXT, at_utc TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS store_meta (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS anomalies (
   id INTEGER PRIMARY KEY, at_utc TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL,
   detail TEXT NOT NULL, UNIQUE(kind, key, detail)
@@ -74,6 +84,32 @@ CREATE TABLE IF NOT EXISTS anomalies (
 
 def utcnow():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+EXCEL_EPOCH = datetime(1899, 12, 30)
+IDENTITY_CHECK = "identity_check_v1"
+
+
+def stated_key(kind, content):
+    """The key a stored content states about itself, or None if it states none.
+    actual: 'slot', else the export 'Time'; forecast: 'date', else the Excel serial of cell A1."""
+    if not isinstance(content, dict):
+        return None
+    try:
+        if kind == "actual":
+            if content.get("slot"):
+                return str(content["slot"])
+            if content.get("export_time"):
+                return datetime.strptime(content["export_time"], "%d.%m.%Y %H:%M:%S").strftime("%Y-%m-%dT%H:%M")
+        if kind == "forecast":
+            if content.get("date"):
+                return str(content["date"])
+            if content.get("target_serial") not in (None, ""):
+                from datetime import timedelta
+                return (EXCEL_EPOCH + timedelta(days=int(float(content["target_serial"])))).strftime("%Y-%m-%d")
+    except (ValueError, TypeError):
+        return "unparsable"
+    return None
 
 
 def canonical(content):
@@ -86,17 +122,42 @@ class Store:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.path)
         self.db.executescript(SCHEMA)
+        self._revalidate()
         self._migrate()
         self.pending = 0
+
+    def _revalidate(self):
+        """Once per store: quarantine records whose content states another key, or none
+        (records written before identity checks). Records are kept; only eligibility changes."""
+        if self.db.execute("SELECT 1 FROM store_meta WHERE name=?", (IDENTITY_CHECK,)).fetchone():
+            return
+        now = utcnow()
+        for rid, kind, key, text in self.db.execute("SELECT id, kind, key, content FROM records").fetchall():
+            stated = stated_key(kind, json.loads(text))
+            if stated == key:
+                continue
+            reason = "identity_unverifiable" if stated is None else "identity_mismatch"
+            self.db.execute("INSERT OR IGNORE INTO quarantine(record_id, reason, stated_key, at_utc) VALUES (?,?,?,?)",
+                            (rid, reason, stated or "", now))
+            self.anomaly(f"quarantined_{reason}", f"record:{rid}", {"key": key, "stated_key": stated or ""})
+        self.db.execute("INSERT INTO store_meta(name, value) VALUES (?,?)", (IDENTITY_CHECK, now))
+        self.db.commit()
+
+    def quarantined(self):
+        sql = ("SELECT r.id, r.channel, r.kind, r.key, q.stated_key, q.reason, q.at_utc FROM quarantine q "
+               "JOIN records r ON r.id=q.record_id ORDER BY r.kind, r.key, r.id")
+        names = ("record_id", "channel", "kind", "key", "stated_key", "reason", "at_utc")
+        return [dict(zip(names, row)) for row in self.db.execute(sql)]
 
     def _migrate(self):
         """Stores written before `events` existed: one event per stored revision, in order,
         at its first receipt. Returns to an earlier content were not recorded then and
-        cannot be recovered."""
+        cannot be recovered. Quarantined records get no event, so they can never be selected."""
         if self.db.execute("SELECT 1 FROM events LIMIT 1").fetchone():
             return
         rows = self.db.execute("SELECT id, channel, kind, key, revision, first_seen_utc, last_modified_utc, etag, "
-                               "payload_sha256 FROM records ORDER BY channel, kind, key, revision").fetchall()
+                               "payload_sha256 FROM records WHERE id NOT IN (SELECT record_id FROM quarantine) "
+                               "ORDER BY channel, kind, key, revision").fetchall()
         for rid, channel, kind, key, revision, seen, modified, etag, payload in rows:
             self.db.execute("INSERT INTO events(record_id, channel, kind, key, event, received_utc, last_modified_utc, "
                             "etag, payload_sha256) VALUES (?,?,?,?,?,?,?,?,?)",
@@ -152,7 +213,11 @@ class Store:
         'new'       first content for the key;
         'revision'  a content not seen before for the key;
         'reverted'  a content seen before, but not the one observed last (e.g. A -> B -> A);
-        'duplicate' the same content as observed last (a new Last-Modified is a republication)."""
+        'duplicate' the same content as observed last (a new Last-Modified is a republication).
+        Raises ValueError if the content states another key than `key`."""
+        stated = stated_key(kind, content)
+        if stated is not None and stated != key:
+            raise ValueError(f"content states {stated}, not {key}: not stored")
         self.keep_raw(meta)
         text = canonical(content)
         digest = sha256(text.encode()).hexdigest()
@@ -196,14 +261,16 @@ class Store:
     def latest(self, channel, kind, key):
         """The content observed last for the key (not the highest revision)."""
         row = self.db.execute("SELECT r.content FROM events e JOIN records r ON r.id=e.record_id WHERE e.channel=? "
-                              "AND e.kind=? AND e.key=? ORDER BY e.id DESC LIMIT 1", (channel, kind, key)).fetchone()
+                              "AND e.kind=? AND e.key=? AND r.id NOT IN (SELECT record_id FROM quarantine) "
+                              "ORDER BY e.id DESC LIMIT 1", (channel, kind, key)).fetchone()
         return json.loads(row[0]) if row else None
 
     def selected(self, kind, cutoff=None):
         """Per key, the version current at `cutoff` (our receipt time, 'YYYY-MM-DDTHH:MM:SSZ'; None means
         now) from the highest-priority channel that had one by then. Source Last-Modified is not used."""
         sql = ("SELECT e.channel, e.key, e.id, e.received_utc, r.content, r.revision, r.first_seen_utc, "
-               "e.last_modified_utc FROM events e JOIN records r ON r.id=e.record_id WHERE e.kind=?")
+               "e.last_modified_utc FROM events e JOIN records r ON r.id=e.record_id WHERE e.kind=? "
+               "AND r.id NOT IN (SELECT record_id FROM quarantine)")
         args = (kind,)
         if cutoff:
             sql += " AND e.received_utc<=?"
@@ -232,13 +299,15 @@ class Store:
     def versions(self, kind, key=None):
         """Every stored version with its source time and our receipt time, oldest first."""
         sql = ("SELECT r.channel, r.key, r.revision, r.last_modified_utc, r.first_seen_utc, r.last_seen_utc, r.seen_count, "
-               "r.content_sha256, r.payload_sha256, r.source_url, (SELECT COUNT(*) FROM republications p WHERE p.record_id=r.id) "
+               "r.content_sha256, r.payload_sha256, r.source_url, (SELECT COUNT(*) FROM republications p WHERE p.record_id=r.id), "
+               "EXISTS(SELECT 1 FROM quarantine q WHERE q.record_id=r.id) "
                "FROM records r WHERE r.kind=?" + (" AND r.key=?" if key else "") + " ORDER BY r.key, r.channel, r.revision")
         names = ("channel", "key", "revision", "source_last_modified_utc", "received_utc", "last_seen_utc", "seen_count",
-                 "content_sha256", "payload_sha256", "source_url", "republications")
+                 "content_sha256", "payload_sha256", "source_url", "republications", "quarantined")
         return [dict(zip(names, row)) for row in self.db.execute(sql, (kind, key) if key else (kind,))]
 
     def counts(self):
         return {"records": dict(self.db.execute("SELECT channel || ':' || kind, COUNT(*) FROM records GROUP BY 1").fetchall()),
                 "events": dict(self.db.execute("SELECT event, COUNT(*) FROM events GROUP BY 1").fetchall()),
-                "anomalies": dict(self.db.execute("SELECT kind, COUNT(*) FROM anomalies GROUP BY 1").fetchall())}
+                "anomalies": dict(self.db.execute("SELECT kind, COUNT(*) FROM anomalies GROUP BY 1").fetchall()),
+                "quarantined": self.db.execute("SELECT COUNT(*) FROM quarantine").fetchone()[0]}

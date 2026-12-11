@@ -239,3 +239,35 @@ run once on the storage host, not on a hosted runner.
 - [ ] Unit, definition and hour convention still marked UNCONFIRMED everywhere.
 - [ ] CENTRAL decision on data-use rights and storage before `LIVE_DB` is set.
 - [ ] Independent QA verdict on the exact HEAD before any merge.
+
+## Re-audit fixes (2026-12-11)
+- **Acceptance gates** (`src/live/collect.py`): a probe or collect run passes only if GSE names a newest slot
+  (or a labelled Pipeworx fallback is stored), that slot is actually stored (not only seen by the existence
+  probe), it is at most 15 minutes behind the clock, and not every attempted slot download failed. A missing
+  GSE vs Pipeworx comparison is reported as a warning only: Pipeworx downtime alone never fails a run whose
+  GSE data validated. The GSE channel status is `ok` only when every fatal gate passed (`stale`, `degraded`
+  or `down` otherwise, with the failed gates listed); `last_success_utc` moves only on a passing run; the
+  exit code is 1 when a fatal gate fails.
+- **Identity quarantine** (`src/live/store.py`): on first open, every stored record is re-checked against the
+  key it states (`slot` / export Time; `date` / cell A1 serial). Mismatching records, and records that state
+  no identity, are listed in `quarantine` and are never selected, compared or given a migration event.
+  Nothing is deleted. New records stating another key are refused. The six forecast files reported earlier
+  as mislabelled are therefore excluded from any benchmark once the private store is opened with this code
+  (not verified here: the private store was not accessed).
+- **Pipeworx budget** (`src/live/pipeworx.py`): every reply must carry remaining, limit and a known free tier,
+  with 1 <= limit <= 200 and 0 <= remaining <= limit; anything missing, malformed or unknown stops the channel
+  for the run. The token is sent only when the owner sets the repository variable
+  `PIPEWORX_FREE_ACCOUNT_CONFIRMED=yes` after confirming the account is not metered; otherwise calls are
+  anonymous (50/day per IP), which cannot be billed. The first call necessarily precedes header checks, so
+  only that confirmation rules out a paid call on a metered account.
+- **Parsers**: GSE exports and Pipeworx grids need at least one value, finite values and each series once;
+  forecast rows (both channels) need a unique label, 24 finite hourly values and a finite daily total.
+  Checked against real GSE files on 2026-12-11 (6 recent slots, 5 forecast files): all accepted.
+- **Backup and restore** (`src/live/storage.py`): restore refuses a backup without its manifest or whose
+  manifest names another file, size or SHA-256. `verify` also requires the supported tables and checks that
+  every event agrees with its record on channel, kind and key, that no republication is orphaned, and that
+  every payload hash a record, event or republication names is held in `raw_payloads`.
+- **Status view** (`src/live/status_view.py`): a status file older than 30 minutes, without a time stamp, or
+  whose newest slot is older than 15 minutes is shown as `stale`, never green. In the workflows `status.json`
+  is written under `RUNNER_TEMP` and is discarded with the runner: it is not a dashboard input. A persistent,
+  authorised status handoff needs the owner's storage decision before any deployment.

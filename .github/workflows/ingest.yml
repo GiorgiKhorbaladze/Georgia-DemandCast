@@ -37,6 +37,7 @@ jobs:
     timeout-minutes: 30
     env:
       PIPEWORX_TOKEN: ${{ secrets.PEPEWORK_KEY }}  # repository secret; masked in logs
+      PIPEWORX_FREE_ACCOUNT_CONFIRMED: ${{ vars.PIPEWORX_FREE_ACCOUNT_CONFIRMED }}  # owner sets 'yes' only for a non-metered account; otherwise anonymous
       LIVE_DB: ${{ vars.LIVE_DB }}
       LIVE_BACKUP_DIR: ${{ vars.LIVE_BACKUP_DIR }}
     steps:

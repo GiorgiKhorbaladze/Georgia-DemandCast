@@ -8,6 +8,7 @@ Endpoints (verified 2026-12-06):
 from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from hashlib import sha256
+import math
 import re
 from urllib.parse import quote
 
@@ -48,6 +49,10 @@ def parse_export(body):
                            "value": float(a["VALUE"]), "quality": a.get("QUALITY", "").strip()})
     if not values:
         raise ValueError("No telemetry values")
+    from src.live.pipeworx import check_values
+    check_values(values)
+    if any(not math.isfinite(v["value"]) for v in values):
+        raise ValueError("telemetry value is not a finite number")
     return {"export_time": attrs.get("Time", ""), "period": attrs.get("Period", ""), "values": values}
 
 
@@ -171,9 +176,14 @@ def parse_forecast_rows(rows):
         label = str(row[0]).strip()
         if not label:
             continue
-        values = [float(v) for v in row[2:26]]
-        out[label] = values
+        if label in out:
+            raise ValueError(f"forecast row {label} is repeated")
+        if len(row) < 26 or any(v in ("", None) for v in row[1:26]):
+            raise ValueError(f"forecast row {label} is incomplete: needs a daily total and 24 hourly values")
+        out[label] = [float(v) for v in row[2:26]]
         daily[label] = float(row[1])
+    from src.live.pipeworx import check_forecast
+    check_forecast(out, daily)
     return {"rows": out, "daily": daily}
 
 

@@ -20,6 +20,16 @@ Every record keeps its channel; differences become anomalies; nothing is overwri
 Gap recovery: `collect` fetches every slot of the window that is not stored yet, oldest
 first (oldest slots leave GSE's ~30-day window first), up to --max-fetch per run.
 Outputs: data/live/live.sqlite and data/live/status.json (both ignored by Git).
+
+Acceptance gates (probe and collect; the run fails, exit 1, if a fatal gate fails):
+- fatal  latest_slot_found     GSE names a newest slot (or a labelled Pipeworx fallback was stored);
+- fatal  latest_slot_stored    that slot was downloaded, parsed and stored, not only seen to exist;
+- fatal  lag_within_limit      newest slot is at most MAX_LAG_MINUTES behind the clock;
+- fatal  slot_downloads        not every attempted slot download failed;
+- warn   comparison_made       at least one GSE vs Pipeworx comparison (Pipeworx is optional:
+                               its downtime alone never fails a run whose GSE data validated).
+The channel status says 'ok' only when every fatal gate passed; otherwise 'stale', 'degraded'
+or 'down', with the failed gates listed. last_success_utc moves only on a passing run.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -38,6 +48,7 @@ STATUS = ROOT / "data/live/status.json"
 WORKERS = 4  # polite concurrency towards admin.gse.com.ge
 BOUNDARY_MARGIN = timedelta(hours=1)  # slots this close to the retention edge may expire during a run
 FORECAST_AHEAD = 3  # files for Saturday to Monday appear on Friday
+MAX_LAG_MINUTES = 15  # newest 3-minute slot older than this is stale
 
 
 def annotate(level, title, message):
@@ -183,6 +194,43 @@ def spread(items, n):
     return [items[round(i * (len(items) - 1) / (n - 1))] for i in range(n)]
 
 
+def acceptance(report, store):
+    """Evaluate the gates in the module docstring. Returns {gate: {"ok", "fatal", "detail"}}."""
+    c, gates = report["checks"], {}
+
+    def gate(name, ok, fatal, detail):
+        gates[name] = {"ok": bool(ok), "fatal": fatal, "detail": detail}
+    latest = c.get("latest_slot")
+    fallback_actual = [x for x in report["fallback_used"] if x["kind"] == "actual"]
+    gate("latest_slot_found", latest or fallback_actual, True,
+         latest or (f"GSE none; Pipeworx fallback {fallback_actual[0]['key']}" if fallback_actual else "no slot found"))
+    stored = bool(latest) and store.latest("gse", "actual", latest) is not None
+    stored_any = stored or any(store.latest("pipeworx", "actual", x["key"]) is not None for x in fallback_actual)
+    gate("latest_slot_stored", stored_any, True,
+         "stored from GSE" if stored else ("stored from Pipeworx (fallback)" if stored_any else "not stored"))
+    lag = c.get("lag_minutes_vs_clock", c.get("fallback_lag_minutes"))
+    gate("lag_within_limit", lag is not None and lag <= MAX_LAG_MINUTES, True,
+         f"{lag:.1f} min (limit {MAX_LAG_MINUTES})" if lag is not None else "unknown")
+    slots = c.get("gse_slots") or {}
+    attempted = sum(slots.get(k, 0) for k in ("new", "revision", "reverted", "duplicate")) + slots.get("failed", 0)
+    succeeded = attempted - slots.get("failed", 0)
+    gate("slot_downloads", attempted == 0 or succeeded > 0, True, f"{succeeded}/{attempted} succeeded")
+    gate("comparison_made", report["comparisons"], False, f"{len(report['comparisons'])} comparisons")
+    return gates
+
+
+def gse_state(gates, report):
+    """State of channel A; the run itself may still pass on a fresh labelled Pipeworx fallback."""
+    failed = [n for n, g in gates.items() if g["fatal"] and not g["ok"]]
+    if not report["checks"].get("latest_slot") or not gates["latest_slot_stored"]["ok"]:
+        return "down", failed
+    if not failed:
+        return "ok", failed
+    if failed == ["lag_within_limit"]:
+        return "stale", failed
+    return "degraded", failed
+
+
 def write_status(path, channels):
     path = Path(path)
     previous = json.loads(path.read_text()) if path.exists() else {}
@@ -205,7 +253,7 @@ def forecast_timing(store):
     receipt time of our own before the cutoff."""
     on_time, late, unknown, late_keys = 0, 0, 0, []
     for v in store.versions("forecast"):
-        if v["channel"] != "gse":
+        if v["channel"] != "gse" or v["quarantined"]:
             continue
         if not v["source_last_modified_utc"]:
             unknown += 1
@@ -301,8 +349,8 @@ def run(mode, days=1, forecast_days=7, pipeworx_calls=3, refresh=False, db=None,
             counts = {c: sum(v == c for v in classes.values()) for c in ("unreachable", "malformed", "identity_mismatch")}
             report["checks"]["gse_slots"] = dict(stats, failed=len(failed), source_gaps=len(source_gaps),
                                                  expired_at_edge=len(expired), deferred_by_cap=deferred, **counts)
-            gse_info.update(status="ok" if not failed else "degraded", last_success_utc=utcnow(),
-                            latest_actual_slot=slot_key(latest), actual_lag_minutes=report["checks"]["lag_minutes_vs_clock"])
+            gse_info.update(latest_actual_slot=slot_key(latest), actual_lag_minutes=report["checks"]["lag_minutes_vs_clock"],
+                            slot_failures=len(failed))
             # labelled fallback where GSE was unreachable or its reply unusable; not for a 404
             for key, meta in failed:
                 if classes[key] not in FALLBACK or not budget.allows():
@@ -325,6 +373,8 @@ def run(mode, days=1, forecast_days=7, pipeworx_calls=3, refresh=False, db=None,
                 store.put("pipeworx", "actual", record["slot"], record, pmeta)
                 report["fallback_used"].append({"kind": "actual", "key": record["slot"], "channel": "pipeworx"})
                 pw_info["latest_actual_slot"] = record["slot"]
+                slot = datetime.strptime(record["slot"], "%Y-%m-%dT%H:%M")
+                report["checks"]["fallback_lag_minutes"] = (now - slot).total_seconds() / 60
 
         # 3: forecasts from today-N to today+FORECAST_AHEAD; every distinct version kept
         if forecast_history if forecast_history is not None else mode == "probe":
@@ -347,6 +397,18 @@ def run(mode, days=1, forecast_days=7, pipeworx_calls=3, refresh=False, db=None,
             report["checks"]["gse_rights_text"] = "unreadable"
 
     summarise(store, report)
+    if mode != "crosscheck":
+        gates = acceptance(report, store)
+        state, failed_gates = gse_state(gates, report)
+        report["acceptance"] = {"passed": not failed_gates, "failed": failed_gates, "gates": gates}
+        gse_info["status"] = state
+        gse_info["failed_gates"] = failed_gates
+        if state == "ok":
+            gse_info["last_success_utc"] = utcnow()
+            if gse_info.get("slot_failures"):
+                gse_info["status"] = "degraded"  # passed the gates, but some slots in the window failed
+        elif not gse_info["error"]:
+            gse_info["error"] = "failed gates: " + ", ".join(failed_gates)
     pw_ok = store.db.execute("SELECT COUNT(*) FROM fetch_log WHERE channel='pipeworx' AND ok=1 AND at_utc>=?",
                              (report["run_at_utc"],)).fetchone()[0]
     pw_info["budget"] = budget.as_dict()
@@ -415,8 +477,10 @@ def main(argv=None):
         args.report.write_text(json.dumps(report, indent=2, ensure_ascii=False, default=str))
     if args.mode == "crosscheck":
         return 0
-    both_down = not c.get("latest_slot") and not report["fallback_used"]
-    return 1 if both_down else 0
+    accepted = report["acceptance"]
+    annotate("notice" if accepted["passed"] else "error", "Acceptance gates",
+             json.dumps({n: [g["ok"], g["detail"]] for n, g in accepted["gates"].items()})[:900])
+    return 0 if accepted["passed"] else 1
 
 
 if __name__ == "__main__":

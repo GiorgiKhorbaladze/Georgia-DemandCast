@@ -205,30 +205,32 @@ class StoreBehaviour(unittest.TestCase):
         self.temp.cleanup()
 
     def test_duplicates_are_not_stored_twice_and_revisions_are_kept_and_flagged(self):
-        self.assertEqual(self.store.put("gse", "actual", "k", self.record, {}), "new")
-        self.assertEqual(self.store.put("gse", "actual", "k", self.record, {}), "duplicate")
+        self.assertEqual(self.store.put("gse", "actual", "2026-12-05T12:00", self.record, {}), "new")
+        self.assertEqual(self.store.put("gse", "actual", "2026-12-05T12:00", self.record, {}), "duplicate")
         changed = json.loads(json.dumps(self.record))
         changed["values"][0]["value"] = 2.0
-        self.assertEqual(self.store.put("gse", "actual", "k", changed, {}), "revision")
+        self.assertEqual(self.store.put("gse", "actual", "2026-12-05T12:00", changed, {}), "revision")
         rows = self.store.db.execute("SELECT revision, seen_count FROM records ORDER BY revision").fetchall()
         self.assertEqual(rows, [(1, 2), (2, 1)])
         self.assertEqual(self.store.counts()["anomalies"], {"revision": 1})
-        self.assertEqual(self.store.latest("gse", "actual", "k")["values"][0]["value"], 2.0)
+        self.assertEqual(self.store.latest("gse", "actual", "2026-12-05T12:00")["values"][0]["value"], 2.0)
 
     def test_original_payload_is_kept_once_and_restorable(self):
         body = export_xml(datetime(2026, 12, 5, 12, 0), 2000.0)
         meta = {"payload": body, "payload_sha256": __import__("hashlib").sha256(body).hexdigest(), "source_url": "u"}
-        self.store.put("gse", "actual", "k", self.record, meta)
-        self.store.put("gse", "actual", "k", self.record, meta)
+        self.store.put("gse", "actual", "2026-12-05T12:00", self.record, meta)
+        self.store.put("gse", "actual", "2026-12-05T12:00", self.record, meta)
         self.assertEqual(self.store.raw(meta["payload_sha256"]), body)
         self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM raw_payloads").fetchone()[0], 1)
 
     def test_selected_prefers_gse_and_falls_back_to_pipeworx_with_label(self):
-        self.store.put("pipeworx", "actual", "a", self.record, {})
-        self.store.put("gse", "actual", "a", self.record, {})
-        self.store.put("pipeworx", "actual", "b", self.record, {})
+        other = dict(self.record, slot="2026-12-05T12:03")
+        self.store.put("pipeworx", "actual", "2026-12-05T12:00", self.record, {})
+        self.store.put("gse", "actual", "2026-12-05T12:00", self.record, {})
+        self.store.put("pipeworx", "actual", "2026-12-05T12:03", other, {})
         selected = self.store.selected("actual")
-        self.assertEqual({k: v["channel"] for k, v in selected.items()}, {"a": "gse", "b": "pipeworx"})
+        self.assertEqual({k: v["channel"] for k, v in selected.items()},
+                         {"2026-12-05T12:00": "gse", "2026-12-05T12:03": "pipeworx"})
 
 
 class Hourly(unittest.TestCase):
@@ -387,8 +389,12 @@ class SourceGapsAndRecovery(unittest.TestCase):
 
 
 class PipeworxKey(unittest.TestCase):
+    def setUp(self):
+        os.environ[pipeworx.CONFIRM_ENV] = "yes"  # owner confirmed a non-metered account
+
     def tearDown(self):
         os.environ.pop(pipeworx.TOKEN_ENV, None)
+        os.environ.pop(pipeworx.CONFIRM_ENV, None)
 
     def test_token_is_sent_as_bearer_and_never_reported(self):
         os.environ[pipeworx.TOKEN_ENV] = "secret-token-123"
@@ -446,7 +452,7 @@ class PipeworxKey(unittest.TestCase):
         self.assertEqual(budget.stopped, "")
         self.assertTrue(budget.allows())
         budget.update({"x-ratelimit-remaining": "999", "x-ratelimit-limit": "1000", "x-ratelimit-tier": "oauth"})
-        self.assertIn("not a known free tier", budget.stopped)
+        self.assertIn("outside the free allowance", budget.stopped)
         self.assertFalse(budget.allows())
 
     def test_error_text_is_redacted(self):
@@ -536,7 +542,7 @@ class ForecastTiming(unittest.TestCase):
 
 class StatusView(unittest.TestCase):
     def test_rows_show_lag_last_success_and_budget(self):
-        status = {"priority": ["gse", "pipeworx"], "channels": {
+        status = {"updated_utc": "2026-12-05T10:05:00Z", "priority": ["gse", "pipeworx"], "channels": {
             "gse": {"status": "ok", "last_success_utc": "2026-12-05T10:00:00Z", "latest_actual_slot": "2026-12-05T13:57"},
             "pipeworx": {"status": "down", "last_success_utc": "", "budget": {"remaining": 40, "limit": 50}}}}
         now = datetime(2026, 12, 5, 10, 7, tzinfo=timezone.utc)  # 14:07 Tbilisi
@@ -548,9 +554,6 @@ class StatusView(unittest.TestCase):
         ka = status_view.rows(status, ka=True, now_utc=now)
         self.assertEqual(ka[1]["status"], "მიუწვდომელია")
 
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class Chronology(unittest.TestCase):
@@ -787,3 +790,201 @@ class StorageGuardAndBackup(unittest.TestCase):
             handle.write(b"\x00\x01\x02")
         with self.assertRaises(ValueError):
             storage.restore(target, self.dir / "x" / "live.sqlite")
+
+
+class AuditDecember11(unittest.TestCase):
+    """Regression tests for the 2026-12-11 re-audit of PR #8 (P2 x5, P3)."""
+
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.dir = Path(self.temp.name)
+        self.now = datetime(2026, 12, 5, 14, 1)
+        self.latest = datetime(2026, 12, 5, 13, 57)
+
+    def tearDown(self):
+        os.environ.pop(pipeworx.TOKEN_ENV, None)
+        os.environ.pop(pipeworx.CONFIRM_ENV, None)
+        self.temp.cleanup()
+
+    def go(self, http, now=None, **kw):
+        return run("probe", db=self.dir / "live.sqlite", status_path=self.dir / "status.json", http=http,
+                   now=now or self.now, forecast_days=0, **kw)
+
+    # P2 collect: acceptance gates
+    def test_fresh_probe_passes_every_gate(self):
+        report = self.go(FakeHTTP(self.latest))
+        self.assertTrue(report["acceptance"]["passed"], report["acceptance"])
+        self.assertEqual(report["status"]["channels"]["gse"]["status"], "ok")
+
+    def test_stale_lag_fails_and_status_is_not_ok(self):
+        report = self.go(FakeHTTP(self.latest), now=self.latest + timedelta(minutes=40))
+        self.assertIn("lag_within_limit", report["acceptance"]["failed"])
+        self.assertEqual(report["status"]["channels"]["gse"]["status"], "stale")
+        self.assertEqual(report["status"]["channels"]["gse"]["last_success_utc"], "")
+        with mock.patch("src.live.collect.run", return_value=report):
+            from src.live import collect
+            self.assertEqual(collect.main(["probe"]), 1)
+
+    def test_existence_only_latest_slot_with_all_downloads_failed_fails(self):
+        window = {slot_key(self.latest - timedelta(minutes=3 * k)) for k in range(41)}
+        report = self.go(FakeHTTP(self.latest, missing=window), pipeworx_calls=0)
+        failed = report["acceptance"]["failed"]
+        self.assertIn("latest_slot_stored", failed)
+        self.assertIn("slot_downloads", failed)
+        self.assertEqual(report["status"]["channels"]["gse"]["status"], "down")
+
+    def test_pipeworx_down_alone_is_not_fatal_but_is_reported(self):
+        http = FakeHTTP(self.latest, rate_headers=False)  # gateway stops after its first reply
+        report = self.go(http)
+        self.assertTrue(report["acceptance"]["passed"])
+        self.assertFalse(report["acceptance"]["gates"]["comparison_made"]["ok"])
+
+    def test_gse_down_with_fresh_pipeworx_fallback_passes_with_gse_down(self):
+        report = self.go(FakeHTTP(self.latest, gse_up=False))
+        self.assertTrue(report["acceptance"]["passed"], report["acceptance"])
+        self.assertEqual(report["status"]["channels"]["gse"]["status"], "down")
+
+    # P2 store: legacy mislabelled records are quarantined, not selected, not migrated
+    def test_legacy_mislabelled_forecast_is_quarantined_without_deletion(self):
+        path = self.dir / "legacy.sqlite"
+        store = Store(path)
+        good = {"date": "2026-12-06", "rows": {"T": [1.0] * 24}}
+        store.put("gse", "forecast", "2026-12-06", good, {})
+        # simulate a store from before identity checks: a file for 12-07 stored under 12-08, one without identity
+        for key, content in (("2026-12-08", {"date": "2026-12-07", "rows": {"T": [9.0] * 24}}),
+                             ("2026-12-09", {"rows": {"T": [8.0] * 24}})):
+            store.db.execute("INSERT INTO records(channel, kind, key, content_sha256, content, first_seen_utc, "
+                             "last_seen_utc, revision) VALUES ('gse','forecast',?,?,?,'t','t',1)",
+                             (key, key, json.dumps(content)))
+        store.db.execute("DELETE FROM events")
+        store.db.execute("DELETE FROM store_meta")
+        store.close()
+        store = Store(path)
+        reasons = {q["key"]: (q["reason"], q["stated_key"]) for q in store.quarantined()}
+        self.assertEqual(reasons, {"2026-12-08": ("identity_mismatch", "2026-12-07"),
+                                   "2026-12-09": ("identity_unverifiable", "")})
+        self.assertEqual(set(store.selected("forecast")), {"2026-12-06"})
+        self.assertIsNone(store.latest("gse", "forecast", "2026-12-08"))
+        self.assertEqual({e["key"] for e in store.events("forecast")}, {"2026-12-06"})
+        self.assertEqual(store.db.execute("SELECT COUNT(*) FROM records").fetchone()[0], 3)  # nothing deleted
+        store.close()
+
+    def test_put_refuses_content_stating_another_key(self):
+        store = Store(self.dir / "s.sqlite")
+        with self.assertRaises(ValueError):
+            store.put("gse", "forecast", "2026-12-08", {"date": "2026-12-07", "rows": {}}, {})
+        with self.assertRaises(ValueError):
+            store.put("gse", "forecast", "2026-12-08", {"target_serial": 46363.0, "rows": {}}, {})  # 2026-12-07
+        store.close()
+
+    # P2 pipeworx: strict, fail-closed budget headers and owner confirmation before a token is sent
+    def test_incomplete_or_malformed_rate_headers_stop_the_channel(self):
+        cases = [{"x-ratelimit-remaining": "40", "x-ratelimit-limit": "50"},                       # no tier
+                 {"x-ratelimit-remaining": "40", "x-ratelimit-tier": "free"},                      # no limit
+                 {"x-ratelimit-remaining": "forty", "x-ratelimit-limit": "50", "x-ratelimit-tier": "free"},
+                 {"x-ratelimit-remaining": "40", "x-ratelimit-limit": "5000", "x-ratelimit-tier": "free"},
+                 {"x-ratelimit-remaining": "40", "x-ratelimit-limit": "0", "x-ratelimit-tier": "anonymous"},
+                 {"x-ratelimit-remaining": "90", "x-ratelimit-limit": "50", "x-ratelimit-tier": "free"},
+                 {"x-ratelimit-remaining": "40", "x-ratelimit-limit": "50", "x-ratelimit-tier": "pro"}]
+        for headers in cases:
+            budget = pipeworx.Budget(10)
+            budget.update(headers)
+            self.assertTrue(budget.stopped, headers)
+            self.assertFalse(budget.allows(), headers)
+        budget = pipeworx.Budget(10)
+        budget.update({"x-ratelimit-remaining": "40", "x-ratelimit-limit": "50", "x-ratelimit-tier": "anonymous"})
+        self.assertEqual(budget.stopped, "")
+
+    def test_token_is_not_sent_without_owner_confirmation(self):
+        os.environ[pipeworx.TOKEN_ENV] = "secret-token-123"
+        http = FakeHTTP(self.latest, accept="bearer")
+        budget = pipeworx.Budget(2)
+        pipeworx.grid_at("2026-12-05T13:00", budget, http)
+        self.assertNotIn("Authorization", http.sent_headers[0])
+        self.assertNotIn("X-API-Key", http.sent_headers[0])
+        self.assertEqual((budget.as_dict()["account_confirmed_free"], budget.auth_mode), (False, "none"))
+
+    # P2 parsers: empty, incomplete, non-finite or duplicate data is refused before storage
+    def test_malformed_pipeworx_and_gse_payloads_are_refused(self):
+        grid = pipeworx_grid(self.latest, 1500.0)
+        empty = dict(grid, blocks=[])
+        nan = json.loads(json.dumps(grid))
+        nan["blocks"][1]["values"][0]["value"] = "nan"
+        dup = json.loads(json.dumps(grid))
+        dup["blocks"][1]["values"].append(dup["blocks"][1]["values"][0])
+        for payload in (empty, nan, dup):
+            with self.assertRaises(ValueError):
+                pipeworx.normalise_grid(payload)
+        fc = forecast_payload(date(2026, 12, 6))
+        inf = json.loads(json.dumps(fc))
+        inf["rows"][0]["hourly"][3]["mwh"] = "inf"
+        repeated = json.loads(json.dumps(fc))
+        repeated["rows"].append(repeated["rows"][0])
+        for payload in (dict(fc, rows=[]), inf, repeated):
+            with self.assertRaises(ValueError):
+                pipeworx.normalise_forecast(payload)
+        header = [["46362"], ["Organization", "Daily"] + [str(h) for h in range(1, 25)]]
+        short = header + [["Total", 100.0] + [1.0] * 23]
+        blank = header + [["Total", 100.0] + [1.0] * 23 + [""]]
+        twice = header + [["Total", 24.0] + [1.0] * 24] * 2
+        nan_row = header + [["Total", 24.0] + [float("nan")] + [1.0] * 23]
+        for rows in (short, blank, twice, nan_row, header):
+            with self.assertRaises(ValueError):
+                gse.parse_forecast_rows(rows)
+        self.assertEqual(len(gse.parse_forecast_rows(header + [["Total", 24.0] + [1.0] * 24])["rows"]["Total"]), 24)
+        bad_xml = export_xml(self.latest, 1500.0).replace(b"VALUE='1500", b"VALUE='nan")
+        with self.assertRaises(ValueError):
+            gse.parse_export(bad_xml)
+
+    # P2 storage: manifest required, referential integrity checked
+    def make_store(self):
+        path = self.dir / "live.sqlite"
+        store = Store(path)
+        body = export_xml(datetime(2026, 12, 5, 12, 0), 2000.0)
+        meta = {"payload": body, "payload_sha256": __import__("hashlib").sha256(body).hexdigest(), "source_url": "u"}
+        store.put("gse", "actual", "2026-12-05T12:00", gse.parse_export(body), meta)
+        store.close()
+        return path
+
+    def test_restore_requires_the_manifest(self):
+        target, _ = storage.backup(self.make_store(), self.dir / "backups")
+        Path(str(target) + ".json").unlink()
+        with self.assertRaises(ValueError):
+            storage.restore(target, self.dir / "r" / "live.sqlite")
+        self.assertFalse((self.dir / "r" / "live.sqlite").exists())
+
+    def test_dangling_payload_and_event_key_mismatch_fail_verification(self):
+        path = self.make_store()
+        self.assertTrue(storage.verify(path)["ok"])
+        db = __import__("sqlite3").connect(path)
+        db.execute("DELETE FROM raw_payloads")
+        db.commit()
+        result = storage.verify(path)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["dangling_payload_refs"], 1)
+        path2 = self.dir / "two.sqlite"
+        Store(path2).close()
+        store = Store(path2)
+        store.put("gse", "forecast", "2026-12-06", {"date": "2026-12-06", "rows": {}}, {})
+        store.db.execute("UPDATE events SET key='2026-12-07'")
+        store.close()
+        self.assertEqual(storage.verify(path2)["event_record_mismatch"], 1)
+        db.execute("DROP TABLE events")
+        db.commit()
+        db.close()
+        self.assertIn("unsupported", storage.verify(path)["schema"])
+
+    # P3 status view: a cached OK goes stale
+    def test_old_status_or_old_data_is_shown_as_stale_not_ok(self):
+        status = {"updated_utc": "2026-12-05T08:00:00Z", "priority": ["gse"], "channels": {
+            "gse": {"status": "ok", "last_success_utc": "2026-12-05T08:00:00Z", "latest_actual_slot": "2026-12-05T11:57"}}}
+        now = datetime(2026, 12, 5, 10, 0, tzinfo=timezone.utc)
+        self.assertEqual(status_view.rows(status, False, now)[0]["state"], "stale")
+        fresh = dict(status, updated_utc="2026-12-05T09:58:00Z")
+        self.assertEqual(status_view.rows(fresh, False, now)[0]["state"], "stale")  # data 2 h old
+        fresh["channels"]["gse"]["latest_actual_slot"] = "2026-12-05T13:57"
+        self.assertEqual(status_view.rows(fresh, False, now)[0]["state"], "ok")
+
+
+if __name__ == "__main__":
+    unittest.main()
