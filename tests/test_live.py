@@ -849,7 +849,9 @@ class AuditDecember11(unittest.TestCase):
         import io
         report = self.go(FakeHTTP(self.latest))
         out = io.StringIO()
-        with mock.patch("src.live.collect.run", return_value=report), contextlib.redirect_stdout(out):
+        env = {k: v for k, v in os.environ.items() if k != "GITHUB_ACTIONS"}  # same output locally and in CI
+        with mock.patch("src.live.collect.run", return_value=report), mock.patch.dict(os.environ, env, clear=True), \
+                contextlib.redirect_stdout(out):
             from src.live import collect
             self.assertEqual(collect.main(["probe"]), 0)
         lines = out.getvalue().splitlines()
