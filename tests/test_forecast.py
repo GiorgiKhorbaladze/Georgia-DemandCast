@@ -166,27 +166,98 @@ class Intervals(unittest.TestCase):
 
 
 class Registry(unittest.TestCase):
-    def test_issue_is_append_only_rejects_targets_before_cutoff_and_scores_first_issue(self):
+    """QA 2026-12-12 (#13 P2): no silent truncation, no retroactive or post-decision issues."""
+    DAY = [("2026-01-02", h) for h in range(1, 25)]
+    CUTOFF = ("2026-01-01", 11)  # ends 11:00 local = 07:00 UTC; Day-Ahead decision 12:00 local = 08:00 UTC
+
+    def setUp(self):
         import tempfile
         from pathlib import Path
-        from src.forecast import registry as R
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "registry.jsonl"
-            version = R.model_version("ridge", {"alpha": 1}, "0123456789abcdef")
-            self.assertTrue(version.startswith("ridge@0123456789ab+"))
-            with self.assertRaises(ValueError):
-                R.issue(path, "ridge", version, ("2026-01-01", 12), [("2026-01-01", 12)], [1.0], "day_ahead")
-            self.assertFalse(path.exists())
-            R.issue(path, "ridge", version, ("2026-01-01", 12), [("2026-01-02", 1), ("2026-01-02", 2)], [110.0, 90.0],
-                    "day_ahead", issued_at="2026-01-01T09:00:00Z")
-            R.issue(path, "ridge", version, ("2026-01-01", 20), [("2026-01-02", 1)], [100.0], "day_ahead",
-                    issued_at="2026-01-01T17:00:00Z")
-            self.assertEqual(len(R.read(path)), 3)
-            frame = pd.DataFrame({"source_date": pd.to_datetime(["2026-01-02", "2026-01-02"]), "source_hour": [1, 2],
-                                  "source_value": [100.0, 100.0]})
-            scores = R.evaluate(path, frame)
-        self.assertEqual(int(scores.loc[("ridge", "day_ahead"), "n"]), 2)
-        self.assertAlmostEqual(scores.loc[("ridge", "day_ahead"), "mae"], 10.0)  # first issue kept, re-issue ignored
+        from src.forecast import registry
+        self.R = registry
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp.name) / "registry.jsonl"
+        self.version = registry.model_version("ridge", {"alpha": 1}, "0123456789abcdef")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def clock(self, stamp):
+        return lambda: pd.Timestamp(stamp)
+
+    def issue(self, targets, values, at="2026-01-01T07:30:00Z", cutoff=None, horizon="day_ahead"):
+        return self.R.issue(self.path, "ridge", self.version, cutoff or self.CUTOFF, targets, values, horizon,
+                            clock=self.clock(at))
+
+    def assertRefused(self, text, **kw):
+        with self.assertRaises(ValueError) as caught:
+            self.issue(**kw)
+        self.assertIn(text, str(caught.exception))
+        self.assertFalse(self.path.exists(), "nothing may be written for a refused batch")
+
+    def test_qa_reproduction_two_targets_one_value_is_refused_not_truncated(self):
+        self.assertRefused("2 targets but 1 values", targets=self.DAY[:2], values=[1.0])
+
+    def test_incomplete_or_duplicate_batches_are_refused(self):
+        self.assertRefused("complete batch of 24", targets=self.DAY[:23], values=[1.0] * 23)
+        self.assertRefused("duplicate", targets=self.DAY[:23] + self.DAY[:1], values=[1.0] * 24)
+        self.assertRefused("finite", targets=self.DAY, values=[1.0] * 23 + [float("nan")])
+
+    def test_qa_reproduction_issue_on_jan_2_for_jan_1_is_refused(self):
+        day1 = [("2026-01-01", h) for h in range(1, 25)]
+        self.assertRefused("issued_after_target_start", targets=day1, values=[1.0] * 24,
+                           at="2026-01-02T06:00:00Z", cutoff=("2025-12-31", 11))
+
+    def test_after_decision_time_or_before_the_input_exists_is_refused(self):
+        self.assertRefused("issued_after_decision_time", targets=self.DAY, values=[1.0] * 24, at="2026-01-01T09:00:00Z")
+        self.assertRefused("cutoff_after_issue", targets=self.DAY, values=[1.0] * 24, at="2026-01-01T06:30:00Z")
+
+    def test_hand_written_retroactive_lines_are_not_scored(self):
+        import json
+        line = {"issued_at": "2026-01-03T00:00:00Z", "model": "ridge", "model_version": self.version,
+                "input_cutoff_date": "2026-01-01", "input_cutoff_hour_label": 11, "weather_vintage": "none",
+                "target_date": "2026-01-02", "target_hour_label": 1, "horizon": "day_ahead", "value": 0.0}
+        self.path.write_text(json.dumps(line) + "\n")
+        frame = pd.DataFrame({"source_date": pd.to_datetime(["2026-01-02"]), "source_hour": [1], "source_value": [100.0]})
+        self.assertTrue(self.R.evaluate(self.path, frame).empty)
+
+    def test_valid_batches_are_appended_and_the_first_issue_is_scored(self):
+        self.assertEqual(self.issue(self.DAY, [110.0] * 24), 24)
+        self.assertEqual(self.issue(self.DAY, [100.0] * 24, at="2026-01-01T07:50:00Z"), 24)
+        self.assertEqual(len(self.R.read(self.path)), 48)
+        frame = pd.DataFrame({"source_date": pd.to_datetime(["2026-01-02"] * 24), "source_hour": range(1, 25),
+                              "source_value": [100.0] * 24})
+        scores = self.R.evaluate(self.path, frame)
+        self.assertEqual(int(scores.loc[("ridge", "day_ahead"), "n"]), 24)
+        self.assertAlmostEqual(scores.loc[("ridge", "day_ahead"), "mae"], 10.0)  # first issue kept
+        self.assertTrue(self.R.model_version("ridge", {"alpha": 1}, "0123456789abcdef").startswith("ridge@0123456789ab+"))
+
+
+class RollingPeaks(unittest.TestCase):
+    def test_every_rolling_origin_gets_a_peak_window_across_midnight(self):
+        # origins at positions 5..10 (not day-aligned), each forecasting its next 24 positions
+        cutoffs = np.repeat(np.arange(5, 11), 24)
+        targets = np.concatenate([np.arange(c + 1, c + 25) for c in range(5, 11)])
+        actual = np.sin(targets / 3.0) * 100 + 1000
+        forecast = actual + 5.0
+        by_day = T.metrics(actual, forecast, cutoffs, targets, peak_by="day")
+        by_origin = T.metrics(actual, forecast, cutoffs, targets, peak_by="origin")
+        self.assertEqual(by_day["peak_windows"], 0)  # QA reproduction: day grouping scored nothing
+        self.assertEqual(by_origin["peak_windows"], 6)
+        self.assertEqual(by_origin["peak_windows_total"], 6)
+        self.assertAlmostEqual(by_origin["peak_coverage"], 1.0)
+        self.assertAlmostEqual(by_origin["peak_mae"], 5.0)
+        self.assertAlmostEqual(by_origin["peak_timing_mae_hours"], 0.0)
+
+    def test_partial_origin_windows_are_counted_but_not_scored(self):
+        cutoffs = np.repeat(np.arange(5, 7), 24)
+        targets = np.concatenate([np.arange(c + 1, c + 25) for c in (5, 6)])
+        actual = targets.astype(float)
+        forecast = actual.copy()
+        forecast[30] = np.nan
+        result = T.metrics(actual, forecast, cutoffs, targets, peak_by="origin")
+        self.assertEqual((result["peak_windows"], result["peak_windows_total"]), (1, 2))
+        self.assertAlmostEqual(result["peak_coverage"], 0.5)
 
 
 class Monthly(unittest.TestCase):

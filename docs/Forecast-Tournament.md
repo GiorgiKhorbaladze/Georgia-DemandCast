@@ -240,11 +240,50 @@ Label 12 is the experimental D-1 cutoff; labels 10 and 14 move it via `latency` 
 | ridge_weather | 55.0 | 53.7 | 52.1 |
 | ensemble_ml_mean | 53.9 | 52.5 | 50.7 |
 
+## Rolling 24h peak metrics per origin (corrected 2026-12-12, QA #13 P2)
+
+The rolling 24h peak columns in the tables above came from (origin, calendar day) groups with all
+24 labels, which kept only the day-aligned origins: 365 of 8,783 in 2025 (about 4 %). Peaks are now
+scored per origin over its own 24 targets, whatever days they span, with window coverage reported.
+**These figures replace the rolling 24h peak columns above.** Common pairs; computed from the stored
+private forecasts of the same run (models not refitted). Point metrics (MAE) are unchanged.
+
+| Period | Model | MAE | Peak MAE | Peak bias | Peak timing h | Windows scored | Old day-groups |
+|---|---|---|---|---|---|---|---|
+| validation | catboost | 46.6 | 47.1 | -21.9 | 2.58 | 8,761/8,807 (0.995) | 366 |
+| validation | ensemble_ml_mean | 45.7 | 47.3 | -21.8 | 2.47 | 8,761/8,807 (0.995) | 366 |
+| validation | daily_naive | 53.5 | 48.3 | 0.0 | 3.12 | 8,761/8,807 (0.995) | 366 |
+| validation | xgboost | 47.8 | 48.3 | -18.6 | 2.59 | 8,761/8,807 (0.995) | 366 |
+| validation | lightgbm | 47.5 | 48.7 | -22.0 | 2.51 | 8,761/8,807 (0.995) | 366 |
+| validation | ridge | 47.8 | 49.3 | -19.9 | 2.62 | 8,761/8,807 (0.995) | 366 |
+| validation | naive_blend | 60.5 | 61.5 | -7.4 | 2.75 | 8,761/8,807 (0.995) | 366 |
+| validation | weekly_naive | 91.5 | 96.0 | 0.7 | 3.26 | 8,761/8,807 (0.995) | 366 |
+| test | daily_naive | 54.5 | 45.9 | -0.7 | 2.67 | 8,737/8,783 (0.995) | 365 |
+| test | ridge | 49.2 | 48.4 | -22.1 | 2.09 | 8,737/8,783 (0.995) | 365 |
+| test | ensemble_ml_mean | 49.6 | 54.4 | -30.2 | 2.17 | 8,737/8,783 (0.995) | 365 |
+| test | lightgbm | 51.5 | 56.0 | -29.1 | 2.43 | 8,737/8,783 (0.995) | 365 |
+| test | catboost | 50.8 | 57.1 | -33.2 | 2.54 | 8,737/8,783 (0.995) | 365 |
+| test | xgboost | 52.7 | 58.7 | -30.0 | 2.58 | 8,737/8,783 (0.995) | 365 |
+| test | naive_blend | 69.0 | 67.5 | -9.2 | 2.35 | 8,737/8,783 (0.995) | 365 |
+| test | weekly_naive | 108.9 | 110.7 | -6.0 | 3.13 | 8,737/8,783 (0.995) | 365 |
+
+Reading: on rolling peaks the daily seasonal naive is best in 2025 (45.9 vs ridge 48.4); the ML
+models under-forecast the peak (bias about -22 to -33). The point-MAE ranking does not carry over to
+peaks; any selection for peak use needs this metric (CENTRAL decision). Peak timing within a 24 h
+window is measured in hours between the window positions of the two maxima.
+
 ## Prospective registry
 
 `src/forecast/registry.py` is append-only JSONL: `issued_at`, input cutoff, weather vintage, model
-version, target and values; the first issue per target is the one scored. It is kept apart from the
-backtest above; no prospective forecast has been issued (no scheduling is enabled).
+version, target and values. Rules (QA #13 P2, 2026-12-12):
+- a batch is written whole or not at all: equal target and value counts, the horizon's full size
+  (24, 24, 168, 720), unique targets, finite values;
+- `issued_at` is the clock at the call (no back-dating);
+- refused if the stated input cutoff had not ended (Tbilisi UTC+4), if any target had already begun
+  (conservative label start: local midnight + label - 1 h), or, for Day-Ahead, after D-1 12:00 local;
+- `evaluate` re-checks every line and scores only the first eligible issue per target.
+The hour convention is UNCONFIRMED; the label bounds are the strict (earlier) choice. No prospective
+forecast has been issued; nothing is scheduled.
 
 ## Not done / limitations
 

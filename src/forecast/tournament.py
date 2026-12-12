@@ -115,24 +115,43 @@ def run_model(series, horizon, name, cutoffs, targets, latency=0, weather=None):
     return out
 
 
-def metrics(actual, forecast, cutoffs=None, targets=None):
+PEAK_WINDOW = 24  # hours in a peak window: a calendar day, or one rolling origin's 24 targets
+
+
+def metrics(actual, forecast, cutoffs=None, targets=None, peak_by="day"):
+    """Point metrics plus peak metrics. peak_by="day": per (origin, calendar day) with all 24
+    labels forecast (fixed horizons). peak_by="origin": per rolling origin over its own 24 targets,
+    whatever calendar days they span (QA #13: day grouping dropped every non-aligned rolling
+    window). peak_windows / peak_windows_total / peak_coverage report how many were scored."""
     ok = ~np.isnan(forecast)
     a, f = actual[ok], forecast[ok]
     err = f - a
     result = {"n": int(ok.sum()), "coverage": float(ok.mean()) if len(ok) else 0.0,
               "mae": float(np.abs(err).mean()), "rmse": float(np.sqrt((err ** 2).mean())),
               "wape_pct": float(np.abs(err).sum() / np.abs(a).sum() * 100), "bias": float(err.mean())}
-    if cutoffs is not None:
-        frame = pd.DataFrame({"c": cutoffs[ok], "day": targets[ok] // 24, "h": targets[ok] % 24, "a": a, "f": f})
-        full = frame.groupby(["c", "day"]).filter(lambda g: len(g) == 24) if len(frame) < 300000 else \
-            frame[frame.groupby(["c", "day"]).h.transform("size") == 24]
-        if len(full):
-            g = full.groupby(["c", "day"])
-            peak_a, peak_f = g.a.max(), g.f.max()
-            idx_a = full.loc[g.a.idxmax(), "h"].to_numpy()
-            idx_f = full.loc[g.f.idxmax(), "h"].to_numpy()
-            result.update(peak_mae=float((peak_f - peak_a).abs().mean()), peak_bias=float((peak_f - peak_a).mean()),
-                          peak_timing_mae_hours=float(np.abs(idx_f - idx_a).mean()), days=int(len(peak_a)))
+    if cutoffs is None:
+        return result
+    if peak_by == "origin":
+        keys_all = [cutoffs]
+        frame = pd.DataFrame({"c": cutoffs[ok], "pos": targets[ok], "a": a, "f": f})
+        group = ["c"]
+    elif peak_by == "day":
+        keys_all = [cutoffs, targets // 24]
+        frame = pd.DataFrame({"c": cutoffs[ok], "day": targets[ok] // 24, "pos": targets[ok] % 24, "a": a, "f": f})
+        group = ["c", "day"]
+    else:
+        raise ValueError(f"peak_by must be 'day' or 'origin', not {peak_by!r}")
+    total = int(len(pd.DataFrame(dict(zip(group, keys_all))).drop_duplicates()))
+    full = frame[frame.groupby(group).pos.transform("size") == PEAK_WINDOW]
+    result.update(peak_windows=0, peak_windows_total=total, peak_coverage=0.0)
+    if len(full):
+        g = full.groupby(group)
+        peak_a, peak_f = g.a.max(), g.f.max()
+        idx_a = full.loc[g.a.idxmax(), "pos"].to_numpy()
+        idx_f = full.loc[g.f.idxmax(), "pos"].to_numpy()
+        result.update(peak_mae=float((peak_f - peak_a).abs().mean()), peak_bias=float((peak_f - peak_a).mean()),
+                      peak_timing_mae_hours=float(np.abs(idx_f - idx_a).mean()), days=int(len(peak_a)),
+                      peak_windows=int(len(peak_a)), peak_coverage=float(len(peak_a) / total) if total else 0.0)
     return result
 
 
@@ -263,6 +282,7 @@ def run(archive, period, horizons=None, latency=0, out=None, use_weather=True, o
         h = HORIZONS[hname]
         cutoffs, targets = plan(series, hname, first, last, latency, h.eval_stride)
         actual = series.values[targets]
+        peak_by = "origin" if hname == "rolling24" else "day"
         forecasts, results = {}, {}
         for name in h.models:
             if only and name not in only:
@@ -277,20 +297,21 @@ def run(archive, period, horizons=None, latency=0, out=None, use_weather=True, o
                 results[name] = {"status": f"not run: {exc}"}
                 continue
             forecasts[name] = fc
-            results[name] = dict(metrics(actual, fc, cutoffs, targets), cpu_seconds=round(time.process_time() - started, 1),
+            results[name] = dict(metrics(actual, fc, cutoffs, targets, peak_by), cpu_seconds=round(time.process_time() - started, 1),
                                  wall_seconds=round(time.time() - wall, 1))
             print(f"{period} {hname} {name}: MAE {results[name]['mae']:.1f} ({results[name]['cpu_seconds']} s CPU)", flush=True)
         for name, fc in ensembles(forecasts).items():
             forecasts[name] = fc
-            results[name] = metrics(actual, fc, cutoffs, targets)
+            results[name] = metrics(actual, fc, cutoffs, targets, peak_by)
         if forecasts:  # fair comparison: the pairs every model forecast
             common = ~np.isnan(np.vstack(list(forecasts.values()))).any(axis=0)
             for name, fc in forecasts.items():
                 masked = np.where(common, fc, np.nan)
-                results[name]["common_pairs"] = {k: v for k, v in metrics(actual, masked, cutoffs, targets).items()
+                results[name]["common_pairs"] = {k: v for k, v in metrics(actual, masked, cutoffs, targets, peak_by).items()
                                                  if k in ("n", "mae", "rmse", "wape_pct", "bias", "peak_mae",
-                                                          "peak_timing_mae_hours")}
-        report["horizons"][hname] = {"pairs": int(len(targets)), "origins": int(len(np.unique(cutoffs))), "models": results}
+                                                          "peak_timing_mae_hours", "peak_windows", "peak_coverage")}
+        report["horizons"][hname] = {"pairs": int(len(targets)), "origins": int(len(np.unique(cutoffs))),
+                                     "peak_by": peak_by, "models": results}
         store[hname] = (cutoffs, targets, actual, forecasts)
     if not only or "monthly" in only:
         report["horizons"]["m12"] = {"models": run_monthly(series, period)}
