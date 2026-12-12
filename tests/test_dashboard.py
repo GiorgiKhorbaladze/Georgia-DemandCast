@@ -1,11 +1,13 @@
 """Ten-page dashboard: every page in both languages, with and without data and results.
 Synthetic archives and results only."""
 import gzip
+import hashlib
 import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -66,10 +68,12 @@ class Pages(unittest.TestCase):
         self.folder = Path(self.temp.name)
         os.environ["DEMANDCAST_ARCHIVE"] = str(self.folder / "demand.csv")
         os.environ["DEMANDCAST_RESULTS"] = str(self.folder / "results")
+        os.environ["DEMANDCAST_ALLOW_LOCAL_UNGATED"] = "1"  # local development mode for page rendering tests
 
     def tearDown(self):
         os.environ.pop("DEMANDCAST_ARCHIVE", None)
         os.environ.pop("DEMANDCAST_RESULTS", None)
+        os.environ.pop("DEMANDCAST_ALLOW_LOCAL_UNGATED", None)
         self.temp.cleanup()
 
     def open(self, page, english=False):
@@ -121,13 +125,74 @@ class Pages(unittest.TestCase):
         self.assertEqual(app.sidebar.radio(key="page").value, "quality")
 
 
+class PrivacyGate(unittest.TestCase):
+    """QA 2026-12-12 (#12 P2): with a populated archive AND populated results, no page in either
+    language - opened directly by ?page= - reads, displays or offers either data class unless the
+    viewer gate passed; revoked access hides both again."""
+    VIEWER = {"passphrase_sha256": hashlib.sha256(b"viewer").hexdigest()}
+
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.folder = Path(self.temp.name)
+        (self.folder / "demand.csv").write_text(synthetic_archive(), newline="")
+        (self.folder / "results").mkdir()
+        synthetic_results(self.folder / "results")
+        os.environ["DEMANDCAST_ARCHIVE"] = str(self.folder / "demand.csv")
+        os.environ["DEMANDCAST_RESULTS"] = str(self.folder / "results")
+        os.environ.pop("DEMANDCAST_ALLOW_LOCAL_UNGATED", None)
+
+    def tearDown(self):
+        for name in ("DEMANDCAST_ARCHIVE", "DEMANDCAST_RESULTS"):
+            os.environ.pop(name, None)
+        self.temp.cleanup()
+
+    @staticmethod
+    def visible(app):
+        return bool(app.metric or app.dataframe or app.get("plotly_chart") or app.get("download_button")
+                    or app.get("arrow_line_chart"))
+
+    def open(self, page, english, configure, passphrase=None):
+        app = AppTest.from_file(APP, default_timeout=60)
+        if configure:
+            app.secrets["viewer_access"] = self.VIEWER
+        app.query_params["page"] = page
+        app.run()
+        if english:
+            app = app.sidebar.radio[0].set_value("English").run()
+        if passphrase is not None:
+            app = app.sidebar.text_input(key="viewer_passphrase").set_value(passphrase).run()
+        self.assertFalse(app.exception, f"{page}: {app.exception}")
+        return app
+
+    def test_no_page_in_either_language_shows_data_without_access(self):
+        from src import results as results_module
+        reads = []
+        original = results_module.local_dir
+        with mock.patch.object(results_module, "local_dir", side_effect=lambda *a, **k: reads.append(1) or original(*a, **k)):
+            for key, _, _ in PAGES:
+                for english in (False, True):
+                    for label, configure, passphrase in (("gate missing", False, None), ("no passphrase", True, None),
+                                                         ("wrong passphrase", True, "wrong")):
+                        app = self.open(key, english, configure, passphrase)
+                        self.assertFalse(self.visible(app), f"{key} en={english} {label}")
+                        self.assertEqual(len(app.subheader), 0, f"{key} en={english} {label}: page rendered")
+        self.assertEqual(reads, [], "the results folder was read without access")
+
+    def test_access_shows_data_and_revocation_hides_it_again(self):
+        for key in ("overview", "models", "downloads"):
+            app = self.open(key, True, True, "viewer")
+            self.assertTrue(self.visible(app), f"{key}: data expected with access")
+            app = app.sidebar.text_input(key="viewer_passphrase").set_value("revoked").run()
+            self.assertFalse(self.visible(app), f"{key}: data still shown after revocation")
+
+
 class Quality(unittest.TestCase):
     def test_missing_and_duplicate_hours_are_counted(self):
         from io import StringIO
         from src.archive import load
         text = synthetic_archive("2024-01-01", "2024-01-03", drop={("2024-01-02", 5)}, duplicate={("2024-01-03", 7)})
         frame = load(StringIO(text))
-        q = derived.quality.__wrapped__("x", frame)
+        q = derived.compute_quality(frame)
         self.assertEqual(q["missing"], 1)
         self.assertEqual(q["duplicates"], 2)
         self.assertEqual(q["expected"], 72)
