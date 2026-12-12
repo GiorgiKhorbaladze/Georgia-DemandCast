@@ -16,6 +16,7 @@ demandcast.public_live, which shows only datasets the owner published with a rec
 already holds the GSE-first selection per slot). A DSN is never echoed in a state.
 """
 from pathlib import Path
+from datetime import timezone as _timezone
 import sqlite3
 from types import SimpleNamespace
 
@@ -62,7 +63,7 @@ def load_postgres(dsn, now_utc=None, convention="end", connect=None):
         if isinstance(content, str):
             import json
             content = json.loads(content)
-        stamp = received.strftime("%Y-%m-%dT%H:%M:%SZ") if hasattr(received, "strftime") else str(received)
+        stamp = received.astimezone(_timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if hasattr(received, "strftime") else str(received)
         selected[key] = {"channel": channel, "content": content, "available_utc": stamp}
     return summarize(selected, now_utc, convention)
 
@@ -89,3 +90,73 @@ def summarize(selected, now_utc=None, convention="end"):
 def _hour_closed(hour, latest_slot):
     """The latest hour is still filling while its last expected slot is after the latest slot."""
     return hourly.expected_slots(hour["date"], hour["hour_label"], hour["convention"])[-1] <= latest_slot
+
+
+DA_ROW = "Total Consumption"
+
+
+def load_day_ahead(path, now_utc=None):
+    """GSE's own published day-ahead consumption forecast (kind 'forecast'), read-only: per target
+    day the version current now, with its channel, receipt time (UTC) and source Last-Modified.
+    States as for load(); 'stale' when no forecast exists for today or later (Tbilisi)."""
+    from datetime import datetime, timedelta, timezone
+    path = Path(path)
+    if not path.is_file():
+        return {"state": "missing", "days": []}
+    try:
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            selected = Store.selected(SimpleNamespace(db=db), "forecast")
+        finally:
+            db.close()
+    except sqlite3.Error as exc:
+        return {"state": "unreadable", "days": [], "detail": type(exc).__name__}
+    return _day_ahead_summary(selected, now_utc)
+
+
+def load_day_ahead_postgres(dsn, now_utc=None, connect=None):
+    """GSE day-ahead from PostgreSQL public_live (kind 'forecast'), read-only login; the view already
+    holds the GSE-first, latest-received version per target day. Revision numbers are not kept there."""
+    if not dsn:
+        return {"state": "missing", "days": []}
+    try:
+        if connect is None:
+            import psycopg
+            connect = psycopg.connect
+        conn = connect(dsn)
+        try:
+            rows = conn.execute("SELECT key, channel, content, received_utc, source_last_modified_utc "
+                                "FROM demandcast.public_live WHERE kind = 'forecast' ORDER BY key").fetchall()
+        finally:
+            conn.close()
+    except Exception as exc:  # never echo the DSN
+        return {"state": "unreadable", "days": [], "detail": type(exc).__name__}
+    stamp = lambda t: t.astimezone(_timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if hasattr(t, "strftime") else (t or "")
+    selected = {}
+    for key, channel, content, received, modified in rows:
+        if isinstance(content, str):
+            import json
+            content = json.loads(content)
+        selected[key] = {"channel": channel, "content": content, "available_utc": stamp(received),
+                         "last_modified_utc": stamp(modified), "revision": None}
+    return _day_ahead_summary(selected, now_utc)
+
+
+def _day_ahead_summary(selected, now_utc=None):
+    from datetime import datetime, timedelta, timezone
+    days = []
+    for day, item in sorted(selected.items()):
+        rows = item["content"].get("rows", {})
+        if DA_ROW not in rows:
+            continue
+        days.append({"date": day, "values": rows[DA_ROW], "daily": item["content"].get("daily", {}).get(DA_ROW),
+                     "channel": item["channel"], "received_utc": item["available_utc"],
+                     "source_last_modified_utc": item["last_modified_utc"], "revision": item["revision"]})
+    if not days:
+        return {"state": "empty", "days": []}
+    now = now_utc or datetime.now(timezone.utc)
+    today = (now + timedelta(hours=4)).date().isoformat()  # Tbilisi, UTC+4
+    state = "ok" if days[-1]["date"] >= today else "stale"
+    if state == "ok" and days[-1]["channel"] != "gse":
+        state = "degraded"
+    return {"state": state, "days": days[-3:], "today": today}

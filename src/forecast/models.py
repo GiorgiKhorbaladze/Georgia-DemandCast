@@ -66,11 +66,12 @@ class _Direct(Model):
         f = features(series, cutoffs, targets, weather if self.uses_weather else None)
         return f
 
-    def fit(self, series, cutoffs, targets, weather=None):
+    def fit(self, series, cutoffs, targets, weather=None, weights=None):
+        """weights: optional per-pair sample weights (blackout treatment C); None = equal."""
         x = self._x(series, cutoffs, targets, weather)
         y = series.values[targets]
         ok = x.notna().all(axis=1).to_numpy()
-        self._fit(x[ok], y[ok])
+        self._fit(x[ok], y[ok], None if weights is None else np.asarray(weights, float)[ok])
         return self
 
     def predict(self, series, cutoffs, targets, weather=None):
@@ -91,13 +92,13 @@ class Ridge(_Direct):
         numeric = x.drop(columns=CATEGORICAL)
         return dummies, numeric
 
-    def _fit(self, x, y):
+    def _fit(self, x, y, w=None):
         from sklearn.linear_model import Ridge as SkRidge
         dummies, numeric = self._design(x)
         self.columns_ = list(dummies.columns)
         self.mean_, self.std_ = numeric.mean(), numeric.std().replace(0, 1)
         design = np.hstack([dummies.to_numpy(), ((numeric - self.mean_) / self.std_).to_numpy()])
-        self.model_ = SkRidge(alpha=1.0).fit(design, y)
+        self.model_ = SkRidge(alpha=1.0).fit(design, y, sample_weight=w)
 
     def _predict(self, x):
         dummies, numeric = self._design(x)
@@ -108,9 +109,9 @@ class Ridge(_Direct):
 class LightGBM(_Direct):
     name = "lightgbm"
 
-    def _fit(self, x, y):
+    def _fit(self, x, y, w=None):
         import lightgbm
-        self.model_ = lightgbm.LGBMRegressor(**GBM_PARAMS, num_leaves=63, verbose=-1, n_jobs=4).fit(x, y)
+        self.model_ = lightgbm.LGBMRegressor(**GBM_PARAMS, num_leaves=63, verbose=-1, n_jobs=4).fit(x, y, sample_weight=w)
 
     def _predict(self, x):
         return self.model_.predict(x)
@@ -119,9 +120,9 @@ class LightGBM(_Direct):
 class XGBoost(_Direct):
     name = "xgboost"
 
-    def _fit(self, x, y):
+    def _fit(self, x, y, w=None):
         import xgboost
-        self.model_ = xgboost.XGBRegressor(**GBM_PARAMS, max_depth=8, tree_method="hist", n_jobs=4).fit(x, y)
+        self.model_ = xgboost.XGBRegressor(**GBM_PARAMS, max_depth=8, tree_method="hist", n_jobs=4).fit(x, y, sample_weight=w)
 
     def _predict(self, x):
         return self.model_.predict(x)
@@ -130,10 +131,10 @@ class XGBoost(_Direct):
 class CatBoost(_Direct):
     name = "catboost"
 
-    def _fit(self, x, y):
+    def _fit(self, x, y, w=None):
         import catboost
         self.model_ = catboost.CatBoostRegressor(iterations=GBM_PARAMS["n_estimators"], learning_rate=0.08, depth=8,
-                                                 verbose=False, thread_count=4, allow_writing_files=False).fit(x, y)
+                                                 verbose=False, thread_count=4, allow_writing_files=False).fit(x, y, sample_weight=w)
 
     def _predict(self, x):
         return self.model_.predict(x)

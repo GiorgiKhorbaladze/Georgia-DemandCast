@@ -11,6 +11,7 @@ Where it is read from, in this order:
 2. a local folder: DEMANDCAST_RESULTS, else data/results (ignored by Git).
 Nothing is fetched from public hosts. Missing files simply mean "not available".
 """
+import hashlib
 import io
 import json
 from os import environ
@@ -22,9 +23,9 @@ from src import datasource
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL_DEFAULT = ROOT / "data/results"
-PERIODS = ("validation", "test")
+PERIODS = ("validation", "test", "test2026")
 HORIZONS = ("rolling24", "day_ahead", "d7", "d30")
-JSON_FILES = ["bundle.json", "weather_sensitivity.json"] + [f"tournament_{p}.json" for p in PERIODS]
+JSON_FILES = ["bundle.json", "weather_sensitivity.json", "test2026_split.json"] + [f"tournament_{p}.json" for p in PERIODS]
 CSV_FILES = ["daily_temperature.csv"] + [f"forecasts_{p}_{h}.csv" for p in PERIODS for h in HORIZONS]
 
 
@@ -74,6 +75,7 @@ def load(secrets=None, env=None, opener=datasource.urlopen):
     origin = "private_store" if reader else "local"
     reader = reader or _local_reader(local_dir(env))
     results, problems = {"_origin": origin}, []
+    digest = hashlib.sha256()  # whole-bundle identity: file names and exact texts, in a fixed order
     for name in JSON_FILES + CSV_FILES:
         try:
             text = reader(name)
@@ -82,11 +84,14 @@ def load(secrets=None, env=None, opener=datasource.urlopen):
             continue
         if text is None:
             continue
+        digest.update(name.encode() + b"\0" + text.encode("utf-8") + b"\0")
         key = name.rsplit(".", 1)[0]
         try:
             results[key] = json.loads(text) if name.endswith(".json") else pd.read_csv(io.StringIO(text))
         except (ValueError, pd.errors.ParserError):
             problems.append((name, "schema", ""))
+    if len(results) > 1:  # something was read
+        results["_sha256"] = digest.hexdigest()
     return results, problems
 
 

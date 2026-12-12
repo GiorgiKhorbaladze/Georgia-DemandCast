@@ -8,6 +8,8 @@
      with AWS Signature V4 using a read-only key;
    - kind = "https": a private URL, optionally with one auth header;
    an optional `sha256` pins the exact archive bytes;
+2b. PostgreSQL (`[postgres] dsn_readonly`, the read-only demandcast_app login): only datasets the
+   owner published with a recorded approval (view public_observations);
 3. a local file: DEMANDCAST_ARCHIVE, else data/processed/demand.csv (ignored by Git).
 
 Nothing is configured by default, so a public deployment shows only the bilingual
@@ -127,7 +129,7 @@ def archive_from_workbooks(files):
             path = Path(folder) / f"{Path(name).stem}.xlsx"
             path.write_bytes(data)
             try:
-                writer.writerows(ingest.observations(path))
+                writer.writerows(ingest.workbook_observations(path))
             except (ValueError, KeyError) as exc:  # ingest's own validation messages
                 raise SourceError("invalid_workbook", str(exc)) from None
             except Exception:  # not a readable xlsx
@@ -294,6 +296,22 @@ def resolve(secrets=None, env=None, uploaded=None, opener=urlopen):
                 return None, problems
         except ArchiveError as exc:
             problems.append(("private_store", exc.reason, ""))
+    pg = _section(secrets, "postgres")
+    if pg.get("dsn_readonly"):
+        try:
+            from src import pgstore
+            conn = pgstore.connect(pg["dsn_readonly"])
+            try:
+                text = pgstore.public_archive_text(conn, pg.get("dataset", "historical"))
+            finally:
+                conn.close()
+            if text:
+                return from_text(text, "postgres", f"PostgreSQL ({pg.get('dataset', 'historical')}, published)"), problems
+            problems.append(("postgres", "missing", ""))
+        except ArchiveError as exc:
+            problems.append(("postgres", exc.reason, ""))
+        except Exception as exc:  # never echo the DSN: it carries the password
+            problems.append(("postgres", "store_unreachable", type(exc).__name__))
     path = local_path(env)
     if path.exists():
         try:

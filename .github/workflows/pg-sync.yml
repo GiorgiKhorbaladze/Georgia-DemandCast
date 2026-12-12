@@ -1,0 +1,62 @@
+name: PostgreSQL live sync
+# Collects GSE (primary) / Pipeworx (failover) actuals and GSE day-ahead into a temporary SQLite
+# store on the runner, then appends them to PostgreSQL (idempotent; duplicates are no-ops).
+# Inactive until the owner adds the DEMANDCAST_PG_DSN secret (writer role, docs/Supabase-Setup.md).
+# Needs src/live (PR #8) on the branch it runs from. Nothing is published by this job: the public
+# app sees live data only after the owner marks the 'live_gse' / 'gse_day_ahead' datasets published.
+# Public repository: Actions minutes are free; the Supabase Free database is the only store.
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: 'Look-back window in days (gap recovery; GSE keeps about 30)'
+        default: '2'
+  schedule:
+    - cron: '17 * * * *'  # hourly; the collector itself keeps 3-minute slot resolution
+permissions:
+  contents: read
+concurrency:
+  group: pg-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DEMANDCAST_PG_DSN: ${{ secrets.DEMANDCAST_PG_DSN }}
+      PIPEWORX_TOKEN: ${{ secrets.PEPEWORK_KEY }}
+      PIPEWORX_FREE_ACCOUNT_CONFIRMED: ${{ vars.PIPEWORX_FREE_ACCOUNT_CONFIRMED }}
+    steps:
+      - name: Inactive without the database secret
+        if: env.DEMANDCAST_PG_DSN == ''
+        run: echo "::notice title=PostgreSQL sync inactive::DEMANDCAST_PG_DSN is not set; nothing to do."
+      - uses: actions/checkout@v4
+        if: env.DEMANDCAST_PG_DSN != ''
+      - uses: actions/setup-python@v5
+        if: env.DEMANDCAST_PG_DSN != ''
+        with:
+          python-version: '3.12'
+      - if: env.DEMANDCAST_PG_DSN != ''
+        run: pip install -r requirements.txt
+      - name: Collect into a temporary store
+        if: env.DEMANDCAST_PG_DSN != ''
+        env:
+          DAYS: ${{ inputs.days || '2' }}
+        run: |
+          case "$DAYS" in *[!0-9.]*) echo "::error::days must be a number"; exit 1;; esac
+          python -m src.live.collect collect --days "$DAYS" --max-fetch 3000 --forecast-days 7 --pipeworx-calls 3 \
+            --db "$RUNNER_TEMP/live.sqlite" --status "$RUNNER_TEMP/status.json" --report "$RUNNER_TEMP/report.json"
+      - name: Append to PostgreSQL
+        if: env.DEMANDCAST_PG_DSN != ''
+        run: python -m src.pgstore sync-live --sqlite "$RUNNER_TEMP/live.sqlite" >> "$GITHUB_STEP_SUMMARY"
+      - name: Free-tier usage
+        if: env.DEMANDCAST_PG_DSN != ''
+        run: |
+          python -m src.pgstore report > "$RUNNER_TEMP/usage.txt"
+          cat "$RUNNER_TEMP/usage.txt" >> "$GITHUB_STEP_SUMMARY"
+          python - "$RUNNER_TEMP/usage.txt" <<'PY'
+          import sys
+          share = float(open(sys.argv[1]).readline().split()[-1])
+          if share > 80:
+              print(f"::warning title=Database near free limit::{share}% of the configured limit")
+          PY
