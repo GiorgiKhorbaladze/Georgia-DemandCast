@@ -30,4 +30,4 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r requirements.txt
-      - run: python -m unittest tests.test_pgstore -v
+      - run: python -m unittest tests.test_pgstore tests.test_pg_chain -v

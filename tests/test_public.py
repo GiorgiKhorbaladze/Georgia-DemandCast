@@ -240,3 +240,52 @@ class DerivedFindingsPrivacy(unittest.TestCase):
         store = {"private_store": {"kind": "https", "url": "https://x.invalid/demand.csv"}}
         with mock.patch("src.ui_data._cached_resolve", return_value=(real, [])):
             self.assertIn(self.SECRET, self.page_text(public_app(store, passphrase="viewer")))
+
+
+class AllPagesPrivacy(unittest.TestCase):
+    """Negative test: with private events, quality notes and a results bundle on the server, an
+    anonymous visitor sees none of them on any of the ten pages, in either language."""
+    SECRET = "PRIVATE-RESULT-4471"
+
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        d = Path(folder.name)
+        s = self.SECRET
+        events = {"categories": ["NORMAL", "BLACKOUT"], "missing_periods": [],
+                  "events": [{"id": s, "category": "BLACKOUT", "date": "2026-10-21", "start": None, "end": None,
+                              "recovery_end": None, "source": s, "confirmation": "UNCONFIRMED"}]}
+        notes = {"notes": [{"date": "2026-10-20", "type": "identical_profile", "en": s, "ka": s, "status": "open"}]}
+        model = {"n": 24, "coverage": 1.0, "mae": 1.0, "rmse": 1.0, "wape_pct": 1.0, "bias": 0.0}
+        tour = {"status": s, "weather": s, "horizons": {"rolling24": {"pairs": 24, "origins": 1, "models": {s: model}}}}
+        (d / "events.json").write_text(json.dumps(events))
+        (d / "notes.json").write_text(json.dumps(notes))
+        results = d / "results"
+        results.mkdir()
+        for p in ("validation", "test", "test2026"):
+            (results / f"tournament_{p}.json").write_text(json.dumps(tour))
+        (results / "bundle.json").write_text(json.dumps({"note": s}))
+        env = {"DEMANDCAST_EVENTS": str(d / "events.json"), "DEMANDCAST_QUALITY_NOTES": str(d / "notes.json"),
+               "DEMANDCAST_RESULTS": str(results)}
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def visit_all(self, app):
+        seen = []
+        for key, _, _ in PAGES:
+            app.sidebar.radio(key="page").set_value(key).run()
+            self.assertFalse(app.exception, f"{key}: {[e.value for e in app.exception]}")
+            seen.append(" ".join([text_of(app)] + [str(e.value) for e in app.get("subheader")] +
+                                 [str(d.value) for d in app.dataframe] + [str(t.value) for t in app.table]))
+        return seen
+
+    def test_anonymous_never_sees_private_findings_or_results(self):
+        for english in (False, True):
+            for key, text in zip([k for k, _, _ in PAGES], self.visit_all(public_app(english=english))):
+                self.assertNotIn(self.SECRET, text, f"{key} english={english}")
+
+    def test_fixture_is_visible_to_the_owner(self):
+        # guards the negative test: the same fixture does reach the owner-gated view
+        texts = self.visit_all(public_app(passphrase="viewer"))
+        self.assertTrue(any(self.SECRET in t for t in texts))
