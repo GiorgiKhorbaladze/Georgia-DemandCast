@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 from src.live import dashboard_feed
+from src.live.store import Store
 from tests.test_app import gated_app
 from tests.test_live_dashboard import MARKER, TBILISI, fill
 
@@ -56,3 +57,25 @@ class IngestToDashboard(unittest.TestCase):
         app = app.run().sidebar.radio(key="page").set_value("actual").run()
         self.assertFalse(app.exception)
         self.assertTrue(any(MARKER in df.value["mean"].tolist() for df in app.dataframe if "mean" in df.value))
+
+    def test_day_ahead_chain(self):
+        target = (datetime.now(TBILISI) + timedelta(days=1)).date().isoformat()
+        value = 1234.0625  # exact binary fraction, no other fixture uses it
+        store = Store(self.db)
+        store.put("gse", "forecast", target, {"rows": {dashboard_feed.DA_ROW: [value] * 24},
+                                              "daily": {dashboard_feed.DA_ROW: 29.6175}}, {})
+        store.close()
+        self.pg.sync_sqlite(self.conn, self.db)
+        self.conn.commit()
+        self.assertEqual(dashboard_feed.load_day_ahead_postgres(DSN)["state"], "empty")  # not published yet
+        self.conn.execute("INSERT INTO datasets VALUES ('gse_day_ahead', 'GSE day-ahead', true, 'test', '2026-12-12') "
+                          "ON CONFLICT (name) DO UPDATE SET published = true, approved_by = 'test', approved_on = '2026-12-12'")
+        self.conn.commit()
+        feed = dashboard_feed.load_day_ahead_postgres(DSN)
+        day = next(d for d in feed["days"] if d["date"] == target)
+        self.assertEqual(day["values"], [value] * 24)
+        app = gated_app({"postgres": {"dsn_readonly": DSN}})
+        app = app.sidebar.radio(key="page").set_value("forecasts").run()
+        self.assertFalse(app.exception)
+        specs = " ".join(c.proto.spec for c in app.get("plotly_chart"))
+        self.assertIn("1234.0625", specs)
