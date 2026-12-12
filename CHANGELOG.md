@@ -21,3 +21,5 @@
 # QA #8 (P2): the hosted app reads live actuals from PostgreSQL public_live (read-only [postgres] dsn_readonly) instead of a runner-local SQLite file; same summary and states; DSN never echoed.
 # 2026 data (2026-12-12): headed 2026 workbook parser with exact Max/Min/Deviation checks and a daily-column control; system events registry (confirmed blackout dates, unconfirmed hour bounds) with candidate regimes; tournament test2026 period and blackout treatments A-D; slice study (normal/blackout/recovery/after7); dashboard partial-year coverage, complete-year growth and CAGR, same-calendar-period comparison, blackout markers and System Events; research only.
 # QA #14 (P2): owner-derived event registry and 2026 evaluation results removed from the public change set (private: data/private/, DEMANDCAST_EVENTS); public template and method-only documentation remain.
+
+# Clean #14 replacement: method/code with synthetic fixtures only; private event data and evaluation outputs are not included.
