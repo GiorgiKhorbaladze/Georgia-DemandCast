@@ -40,11 +40,11 @@ projects - UNVERIFIED here). `storage_report` shows usage against a configurable
 - Usage: `python -m src.pgstore report`.
 - Backup: `python -m src.pgstore backup --out <folder>` (CSV per table + SHA-256 manifest).
   Keep backups outside Git.
-- Restore: into an empty schema (`schema`, then `restore --from <folder>`); files are checked
+- Restore: as the schema owner into an empty schema (`schema`, then `restore --from <folder>`); files are checked
   against the manifest before anything is written.
 - All data tables are append-only (UPDATE/DELETE/TRUNCATE raise). `issued_at`, `received_at` and
   `received_utc` are set by the database. Forecast batches are `research_only` by default;
-  operational issuance needs CENTRAL approval of model, units and hour convention (UNCONFIRMED).
+  the writer can only issue forecasts through the validated function. Operational issuance needs CENTRAL approval of model, units and hour convention (UNCONFIRMED).
 
 ## Rollback
 Drop the secrets; the app falls back to its local store or the synthetic demo. In Supabase:

@@ -123,7 +123,8 @@ $$;
 -- exact target grid after input_cutoff; the cutoff has ended at issue; the first target has not
 -- ended; per-target timing (nowcast = target already started) computed here against the server's
 -- issue time and compared with the caller's; Day-Ahead forecast-only and not after D-1 12:00 local.
-CREATE OR REPLACE FUNCTION issue_forecast(batch jsonb) RETURNS uuid LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION issue_forecast(batch jsonb) RETURNS uuid LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = pg_catalog, demandcast, pg_temp AS $$
 DECLARE
   rid uuid := gen_random_uuid();
   issued timestamptz := clock_timestamp();  -- wall clock at the call (not transaction start); stored as issued_at
@@ -235,4 +236,6 @@ GRANT INSERT ON ingest_batches, observations, live_records TO demandcast_ingest;
 GRANT USAGE ON SEQUENCE live_records_id_seq TO demandcast_ingest;
 REVOKE ALL ON FUNCTION issue_forecast(jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION issue_forecast(jsonb) TO demandcast_ingest;
-GRANT INSERT ON forecast_batches, forecast_values TO demandcast_ingest;
+-- Also remove the legacy grant when upgrading. Only issue_forecast may write for ingestion.
+REVOKE INSERT ON forecast_batches, forecast_values FROM demandcast_ingest;
+GRANT INSERT (name, description) ON datasets TO demandcast_ingest;

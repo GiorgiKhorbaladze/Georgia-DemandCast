@@ -16,6 +16,7 @@ demandcast.public_live, which shows only datasets the owner published with a rec
 already holds the GSE-first selection per slot). A DSN is never echoed in a state.
 """
 from pathlib import Path
+from datetime import timezone as _timezone
 import sqlite3
 from types import SimpleNamespace
 
@@ -62,7 +63,7 @@ def load_postgres(dsn, now_utc=None, convention="end", connect=None):
         if isinstance(content, str):
             import json
             content = json.loads(content)
-        stamp = received.strftime("%Y-%m-%dT%H:%M:%SZ") if hasattr(received, "strftime") else str(received)
+        stamp = received.astimezone(_timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if hasattr(received, "strftime") else str(received)
         selected[key] = {"channel": channel, "content": content, "available_utc": stamp}
     return summarize(selected, now_utc, convention)
 
@@ -130,7 +131,7 @@ def load_day_ahead_postgres(dsn, now_utc=None, connect=None):
             conn.close()
     except Exception as exc:  # never echo the DSN
         return {"state": "unreadable", "days": [], "detail": type(exc).__name__}
-    stamp = lambda t: t.strftime("%Y-%m-%dT%H:%M:%SZ") if hasattr(t, "strftime") else (t or "")
+    stamp = lambda t: t.astimezone(_timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if hasattr(t, "strftime") else (t or "")
     selected = {}
     for key, channel, content, received, modified in rows:
         if isinstance(content, str):

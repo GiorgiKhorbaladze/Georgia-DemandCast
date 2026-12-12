@@ -27,6 +27,7 @@ def connect(dsn=None):
     import psycopg
     conn = psycopg.connect(dsn or os.environ["DEMANDCAST_PG_DSN"], autocommit=False)
     conn.execute("SET search_path = demandcast, public")
+    conn.commit()  # Close SET transaction so subsequent transaction() blocks commit on success.
     return conn
 
 

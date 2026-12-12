@@ -232,7 +232,12 @@ class PgStore(unittest.TestCase):
             db.execute("INSERT INTO quarantine VALUES (3, 'malformed')")
             db.commit()
             db.close()
-            self.assertEqual(self.pg.sync_sqlite(self.conn, path), 2)
+            writer = self.pg.connect(DSN)
+            try:
+                self.assertEqual(self.pg.sync_sqlite(writer, path), 2)
+            finally:
+                writer.close()  # same lifecycle as the sync-live CLI
+            self.assertEqual(self.scalar("SELECT count(*) FROM live_records"), 2)
             self.assertEqual(self.pg.sync_sqlite(self.conn, path), 0)
         self.assertEqual(self.scalar("SELECT content_sha256 FROM live_records WHERE kind = 'actual'"), "a" * 64)
         self.assertEqual(str(self.scalar("SELECT content->>'mw' FROM live_records WHERE kind = 'actual'")), "1234.5")
@@ -254,6 +259,27 @@ class PgStore(unittest.TestCase):
         self.conn.execute("INSERT INTO datasets VALUES ('live_gse', 'GSE actuals', true, 'test', '2025-01-02')")
         self.conn.commit()
         self.assertIsNotNone(self.pg.last_received(self.conn))
+
+    def test_writer_must_use_issuance_function_after_upgrade(self):
+        import psycopg
+        self.conn.execute("GRANT INSERT ON forecast_batches, forecast_values TO demandcast_ingest")
+        self.pg.apply_schema(self.conn)
+        self.conn.execute("SET ROLE demandcast_writer")
+        self.conn.commit()
+        for sql in ("INSERT INTO forecast_batches DEFAULT VALUES",
+                    "INSERT INTO forecast_values DEFAULT VALUES",
+                    "INSERT INTO datasets (name, description, published) VALUES ('x', 'y', false)",
+                    "UPDATE datasets SET published = false"):
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege, msg=sql):
+                self.conn.execute(sql)
+            self.conn.rollback()
+        self.pg.register_dataset(self.conn, "new", "synthetic")
+        self.pg.import_archive(self.conn, archive(DAY), "new")
+        cut, vals = self.batch("rolling24")
+        self.issue("rolling24", cut, vals)
+        self.assertTrue(self.scalar("SELECT research_only FROM forecast_batches"))
+        self.assertEqual(self.scalar("SELECT count(*) FROM forecast_values"), 24)
+        self.assertFalse(self.scalar("SELECT published FROM datasets WHERE name = 'new'"))
 
     def test_app_role_is_read_only(self):
         import psycopg
