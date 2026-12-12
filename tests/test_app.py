@@ -67,6 +67,12 @@ class Dashboard(unittest.TestCase):
 VIEWER = {"passphrase_sha256": datasource.digest(b"viewer")}
 
 
+def data_visible(app):
+    """Any figure, metric, table or download: page-agnostic evidence that data was rendered."""
+    return bool(app.metric or app.dataframe or app.get("plotly_chart") or app.get("arrow_line_chart")
+                or app.get("download_button"))
+
+
 def gated_app(secrets=None, viewer="viewer", session=None):
     """An AppTest with the viewer gate configured and the viewer passphrase entered."""
     app = AppTest.from_file(APP, default_timeout=30)
@@ -186,7 +192,7 @@ class ViewerGate(unittest.TestCase):
         self.assertFalse(app.exception, app.exception)
         text = " ".join(i.value for i in app.info)
         self.assertIn(datasource.message("gate_not_configured", True), text)
-        self.assertFalse(app.metric, "no figures may render before the gate")
+        self.assertFalse(data_visible(app), "no figures may render before the gate")
 
     def test_wrong_viewer_passphrase_shows_nothing(self):
         app = AppTest.from_file(APP, default_timeout=30)
@@ -194,7 +200,7 @@ class ViewerGate(unittest.TestCase):
         app.run()
         box = next(t for t in app.sidebar.text_input if t.key == "viewer_passphrase")
         app = box.set_value("wrong").run()
-        self.assertFalse(app.metric)
+        self.assertFalse(data_visible(app))
         self.assertIn(datasource.message("access_required", True), " ".join(i.value for i in app.info))
 
     def test_session_upload_is_not_shown_when_access_is_missing_denied_or_revoked(self):
@@ -214,15 +220,13 @@ class ViewerGate(unittest.TestCase):
             if case["viewer"]:
                 app = app.sidebar.text_input(key="viewer_passphrase").set_value(case["viewer"]).run()
             self.assertFalse(app.exception, (name, app.exception))
-            self.assertFalse(app.metric, name)
-            self.assertFalse(app.get("download_button"), name)
+            self.assertFalse(data_visible(app), name)
             self.assertNotIn("uploaded_archive", app.session_state, name)
         # revoked: access granted, upload shown, then the passphrase stops matching
         app = gated_app(session=populated)
-        self.assertTrue(app.metric)
+        self.assertTrue(data_visible(app))
         app = app.sidebar.text_input(key="viewer_passphrase").set_value("revoked").run()
-        self.assertFalse(app.metric)
-        self.assertFalse(app.get("download_button"))
+        self.assertFalse(data_visible(app))
         self.assertNotIn("uploaded_archive", app.session_state)
 
     def test_upload_in_one_session_is_invisible_to_another(self):
