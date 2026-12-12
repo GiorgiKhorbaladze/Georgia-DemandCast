@@ -4,7 +4,14 @@ Status: RESEARCH. Not an operational forecast; no production model is selected (
 Units, demand definition and hour convention remain UNCONFIRMED. Private data stays out of Git:
 this page gives aggregate results only.
 
-## 1. 2026 workbook (2026-01-01 to 2026-10-21)
+## 1. 2026 workbook (final: 2026-01-01 to 2026-12-10)
+Owner/CENTRAL decision 2026-12-12: the later workbook "მოხმარება 2026.xlsx" is final for this release;
+the archive is 52,080 hours (2021-01-01 to 2026-12-10). Its first 7,056 hours are identical (date, hour,
+value) to the earlier 2026.xlsx described below; 1,200 hours (2026-10-22 to 2026-12-10) are added.
+Recorded, not changed: 2026-10-01 and 2026-11-01 have identical 24-hour profiles; 2026-11-16 differs
+from the workbook's daily column by more than 2% (units of that control UNCONFIRMED).
+
+### Earlier workbook (2026-01-01 to 2026-10-21), as first integrated
 - Parser `ingest.headed_observations`: columns located by header (`პერიოდი`, `1`-`24`, `Max`, `Min`,
   `Deviation`, year column), summary rows (`ოპერატიული`, `ფაქტი`, `სხვაობა`) skipped, empty template days
   allowed only at the end. Hourly values are taken unchanged; the daily column is a control only.
@@ -85,7 +92,7 @@ Workday sensitivity (base 18 °C, blackout days excluded): winter +26.5 per HDD 
 CDD (r 0.73). The 2024/2025 blocks are inconsistent (2025: 77 days with tmax < tmean; 2024 biased +4-5 °C)
 and are not used. Forecast tests use only vintage forecasts; the day-ahead rerun uses the previous_runs vintage.
 
-## 6. Data after 2026-10-21
+## 6. Data after 2026-10-21 (superseded: the final workbook covers it to 2026-12-10)
 GSE 3-minute exports: on 2026-12-12 slots from 2026-11-12 exist, 2026-11-10 and earlier do not (~30-day
 retention). 2026-10-22 to ~11-11 is no longer on GSE. The exports' equivalence with the workbook demand
 is UNCONFIRMED, so nothing was imported. Pipeworx retention was not tested (key only in GitHub Secrets).

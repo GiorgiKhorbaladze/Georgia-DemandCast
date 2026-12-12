@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PERIODS = {"validation": ("2024-01-01", "2024-12-31"), "test": ("2025-01-01", "2025-12-31"),
            # additional independent historical test: never used for training choices, model or
            # setting selection; models and parameters stay exactly as frozen for 2025
-           "test2026": ("2026-01-01", "2026-10-21")}
+           "test2026": ("2026-01-01", "2026-12-10")}  # owner/CENTRAL decision: final 2026 workbook
 # Blackout treatments (src/events.py): A all actuals; B flagged hours excluded as training targets;
 # C flagged training targets down-weighted; D research series with ESTIMATED normal values for
 # flagged hours (features and training targets). Evaluation is always against the actual values.
