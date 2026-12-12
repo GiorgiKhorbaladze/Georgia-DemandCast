@@ -22,6 +22,14 @@ def _cached_resolve(config_items, local_marker):
     return archive, problems
 
 
+def process_upload(files):
+    """The upload path: workbooks -> archive CSV text through ingest.workbook_observations (the
+    same dispatcher as the CLI build, legacy and headed 2026 layouts), validated before keeping."""
+    text = datasource.archive_from_workbooks(files)
+    datasource.from_text(text, "upload", "check")
+    return text
+
+
 def upload_panel(ka, gate):
     """Owner-only upload in the sidebar, shown only after the viewer gate has passed ('ok').
     Parsed in memory; kept in this session only."""
@@ -41,8 +49,7 @@ def upload_panel(ka, gate):
         files = st.file_uploader("Excel (YYYY.xlsx)", type=["xlsx"], accept_multiple_files=True, key="owner_files")
         if files and st.button("დამუშავება" if ka else "Process", key="owner_process"):
             try:
-                text = datasource.archive_from_workbooks([(f.name, f.getvalue()) for f in files])
-                datasource.from_text(text, "upload", "check")  # validate before keeping
+                text = process_upload([(f.name, f.getvalue()) for f in files])
             except (datasource.SourceError, datasource.ArchiveError) as exc:
                 st.error(datasource.message(exc.reason, ka) + (f" ({exc.detail})" if getattr(exc, "detail", "") else ""))
                 return

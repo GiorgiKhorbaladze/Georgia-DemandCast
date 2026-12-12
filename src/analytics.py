@@ -63,9 +63,34 @@ def annual(data):
     result["peak"], result["peak_date"], result["peak_hour_label"] = peak.value, peak.date, peak.hour_label
     result["min"], result["min_date"], result["min_hour_label"] = low.value, low.date, low.hour_label
     result["load_factor"] = result["mean"] / result["peak"]
-    result["growth_sum_pct"] = result["sum"].pct_change() * 100
-    result["growth_mean_pct"] = result["mean"].pct_change() * 100
-    result["growth_peak_pct"] = result["peak"].pct_change() * 100
+    calendar_hours = pd.Series([pd.Timestamp(y, 12, 31).day_of_year * 24 for y in result.index], index=result.index)
+    result["coverage_pct"] = result["hours"] / calendar_hours * 100
+    result["complete"] = result["hours"] == calendar_hours
+    # growth only between two complete consecutive years: a partial year (e.g. 2026 to October)
+    # is never compared with a full year; use same_period() for that
+    both = result["complete"] & result["complete"].shift(1, fill_value=False) & (pd.Series(result.index, index=result.index).diff() == 1)
+    for column in ("sum", "mean", "peak"):
+        result[f"growth_{column}_pct"] = (result[column].pct_change() * 100).where(both)
+    return result
+
+
+def same_period(data, until=None):
+    """Each year over the same calendar window, 1 January to `until` (month, day; default: the
+    last observed date). Years that do not cover the window in full are left out. Growth is
+    against the previous year in the table (same window)."""
+    last = data.source_date.max()
+    month, day = until or (last.month, last.day)
+    key = data.source_date.dt.month * 100 + data.source_date.dt.day
+    part = data[key <= month * 100 + day]
+    grouped = part.groupby("year")
+    result = grouped.source_value.agg(hours="size", sum="sum", mean="mean", peak="max", min="min")
+    expected = pd.Series({y: int(((pd.date_range(f"{y}-01-01", f"{y}-12-31").month * 100
+                                   + pd.date_range(f"{y}-01-01", f"{y}-12-31").day) <= month * 100 + day).sum()) * 24
+                          for y in result.index})
+    result = result[result.hours == expected]
+    for column in ("mean", "peak", "min"):
+        result[f"growth_{column}_pct"] = result[column].pct_change() * 100
+    result.attrs["window"] = f"01-01..{month:02}-{day:02}"
     return result
 
 
@@ -190,7 +215,8 @@ def monthly_yoy(data):
 
 def cagr(annual_table, column="mean"):
     """Compound annual growth rate (%) of a column between the first and last full year."""
-    series = annual_table[column].dropna()
+    table = annual_table[annual_table["complete"]] if "complete" in annual_table else annual_table
+    series = table[column].dropna()
     if len(series) < 2 or series.iloc[0] <= 0:
         return None
     years = series.index[-1] - series.index[0]

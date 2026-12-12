@@ -1,0 +1,26 @@
+{
+  "about": "Project analytical classification of electricity system events (Georgia DemandCast). Not GSE QUALITY codes and not an official incident record. Dates only: no demand values are stored here. Hour bounds stay null until documentary evidence is recorded.",
+  "categories": ["NORMAL", "BLACKOUT", "RECOVERY", "SUSPECTED_ANOMALY", "MISSING_DATA"],
+  "events": [
+    {"id": "2026-07-24-blackout", "category": "BLACKOUT", "date": "2026-07-24",
+     "start": null, "end": null, "recovery_end": null,
+     "source": "Owner/CENTRAL statement, 2026-12-12 (task brief)",
+     "confirmation": "date CONFIRMED by owner; start, end and recovery UNCONFIRMED",
+     "note": "The hour label of the lowest value is not the time the event began."},
+    {"id": "2026-07-25-blackout", "category": "BLACKOUT", "date": "2026-07-25",
+     "start": null, "end": null, "recovery_end": null,
+     "source": "Owner/CENTRAL statement, 2026-12-12 (task brief)",
+     "confirmation": "date CONFIRMED by owner; start, end and recovery UNCONFIRMED",
+     "note": "The hour label of the lowest value is not the time the event began."},
+    {"id": "2026-08-05-blackout", "category": "BLACKOUT", "date": "2026-08-05",
+     "start": null, "end": null, "recovery_end": null,
+     "source": "Owner/CENTRAL statement, 2026-12-12 (task brief)",
+     "confirmation": "date CONFIRMED by owner; start, end and recovery UNCONFIRMED",
+     "note": "The hour label of the lowest value is not the time the event began."}
+  ],
+  "missing_periods": [
+    {"id": "2026-after-workbook", "category": "MISSING_DATA", "first_date": "2026-10-22", "last_date": null,
+     "source": "2026.xlsx ends on 2026-10-21",
+     "confirmation": "no authorised hourly series with the archive's definition obtained for this period"}
+  ]
+}

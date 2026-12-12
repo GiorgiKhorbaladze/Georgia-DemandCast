@@ -44,7 +44,28 @@ HORIZON_NAMES = {
     "rolling24": ("მცოცავი 24 სთ", "Rolling 24h"), "day_ahead": ("ფიქსირებული დღით ადრე", "Fixed Day-Ahead"),
     "d7": ("7 დღე", "7 days"), "d30": ("30 დღე", "30 days"), "m12": ("12 თვე (თვიური ჯამი)", "12 months (monthly sum)"),
 }
-PERIOD_NAMES = {"validation": ("ვალიდაცია 2024", "Validation 2024"), "test": ("ტესტი 2025", "Test 2025")}
+PERIOD_NAMES = {"validation": ("ვალიდაცია 2024", "Validation 2024"), "test": ("ტესტი 2025", "Test 2025"),
+                "test2026": ("დამოუკიდებელი ტესტი 2026 (ნაწილობრივი წელი)", "Independent test 2026 (partial year)")}
+
+
+def _event_dates():
+    """Confirmed system-event dates from config/system_events.json (dates only: hour bounds are
+    UNCONFIRMED and are never drawn as clock times)."""
+    from src import events
+    try:
+        return [(pd.Timestamp(e["date"]), e["category"]) for e in events.load_registry()["events"]]
+    except (OSError, ValueError, KeyError):
+        return []
+
+
+def _mark_events(fig, ka, start=None):
+    for day, category in _event_dates():
+        if start is not None and day < start:
+            continue
+        fig.add_vrect(x0=day, x1=day + pd.Timedelta(days=1), fillcolor=RED, opacity=0.12, line_width=0)
+        fig.add_annotation(x=day, y=1, yref="paper", text=T(ka, "ავარია", "Blackout") if category == "BLACKOUT" else category,
+                           showarrow=False, font=dict(size=10, color=RED), yanchor="bottom")
+    return fig
 
 
 def _no_archive(ctx):
@@ -93,16 +114,19 @@ def overview(ctx):
     a = t["annual"]
     year = int(a.index.max())
     row = a.loc[year]
-    full = a["hours"] >= 365 * 24
+    if bool(row.complete):
+        growth_note = T(ka, "წინა წელთან: ", "vs previous year: ") + pct(row.growth_mean_pct)
+    else:
+        growth_note = T(ka, f"ნაწილობრივი წელი: დაფარვა {row.coverage_pct:.1f}%; შედარება - იხ. „ისტორია“, იგივე პერიოდი",
+                        f"Partial year: coverage {row.coverage_pct:.1f}%; comparison - see History, same period")
     cards([
-        (T(ka, f"{year}: საშუალო საათური", f"{year}: mean per hour"), fmt(row["mean"]),
-         T(ka, "წინა წელთან: ", "vs previous year: ") + pct(row.growth_mean_pct)),
+        (T(ka, f"{year}: საშუალო საათური", f"{year}: mean per hour"), fmt(row["mean"]), growth_note),
         (T(ka, f"{year}: მაქსიმუმი", f"{year}: peak"), fmt(row.peak),
          T(ka, f"{row.peak_date} · საათი {row.peak_hour_label}", f"{row.peak_date} · hour label {row.peak_hour_label}")),
         (T(ka, f"{year}: მინიმუმი", f"{year}: minimum"), fmt(row["min"]),
          T(ka, f"{row.min_date} · საათი {row.min_hour_label}", f"{row.min_date} · hour label {row.min_hour_label}")),
         (T(ka, "დატვირთვის კოეფიციენტი", "Load factor"), fmt(row.load_factor, 3),
-         T(ka, f"CAGR {a.index.min()}-{year}: ", f"CAGR {a.index.min()}-{year}: ") + pct(t["cagr_mean"]) if full.all() else ""),
+         T(ka, "CAGR (სრული წლები): ", "CAGR (complete years): ") + pct(t["cagr_mean"])),
     ])
     st.caption(unit_label(ka) + T(ka, ". ზრდა გამოთვლილია საათურ საშუალოზე (ნაკიან წელს არ ექვემდებარება).",
                                   ". Growth uses the mean per hour (leap-year neutral)."))
@@ -112,6 +136,7 @@ def overview(ctx):
     fig.add_scatter(x=recent.index, y=recent, name=T(ka, "დღიური საშუალო", "Daily mean"), line=dict(color=COLORS[2], width=1))
     fig.add_scatter(x=recent.index, y=recent.rolling(7).mean(), name=T(ka, "7-დღიანი საშუალო", "7-day mean"),
                     line=dict(color=TEAL, width=2.5))
+    _mark_events(fig, ka, recent.index.min())
     chart(style(fig, T(ka, "ბოლო 365 დღე", "Last 365 days")), "ov_recent")
     left, right = st.columns(2)
     with left:
@@ -245,11 +270,21 @@ def history(ctx):
     fig.add_bar(x=years, y=a["min"], name=T(ka, "მინიმუმი", "Minimum"), marker_color=COLORS[2])
     fig.update_yaxes(title_text=unit_label(ka))
     chart(style(fig, T(ka, "წლიური დონე", "Annual level")), "hi_annual")
-    shown = a[["hours", "sum", "mean", "peak", "peak_date", "peak_hour_label", "min", "min_date", "min_hour_label",
+    shown = a[["hours", "coverage_pct", "sum", "mean", "peak", "peak_date", "peak_hour_label", "min", "min_date", "min_hour_label",
                "load_factor", "growth_mean_pct", "growth_sum_pct", "growth_peak_pct"]]
     st.dataframe(shown.style.format({"sum": "{:,.0f}", "mean": "{:,.1f}", "peak": "{:,.1f}", "min": "{:,.1f}",
                                      "load_factor": "{:.3f}", "growth_mean_pct": "{:+.2f}", "growth_sum_pct": "{:+.2f}",
-                                     "growth_peak_pct": "{:+.2f}"}, na_rep="-"))
+                                     "growth_peak_pct": "{:+.2f}", "coverage_pct": "{:.1f}"}, na_rep="-"))
+    if not a["complete"].all():
+        st.caption(T(ka, "ნაწილობრივი წლისთვის ზრდა არ გამოითვლება სრულ წელთან შედარებით; იხ. „იგივე კალენდარული პერიოდი“ ქვემოთ.",
+                     "No growth is computed for a partial year against a full year; see 'Same calendar period' below."))
+    st.markdown("##### " + T(ka, "იგივე კალენდარული პერიოდი", "Same calendar period"))
+    from src.analytics import same_period
+    sp = same_period(t["data"])
+    st.caption(T(ka, f"ყოველი წელი ერთსა და იმავე ფანჯარაში: {sp.attrs['window']} (ბოლო დაკვირვებამდე). ფანჯარა მოიცავს ავარიის დღეებს, თუ ისინი მასშია.",
+                 f"Each year over the same window: {sp.attrs['window']} (to the last observation). The window includes blackout days where they fall in it."))
+    st.dataframe(sp.style.format({"sum": "{:,.0f}", "mean": "{:,.1f}", "peak": "{:,.1f}", "min": "{:,.1f}",
+                                  "growth_mean_pct": "{:+.2f}", "growth_peak_pct": "{:+.2f}", "growth_min_pct": "{:+.2f}"}, na_rep="-"))
     st.caption(T(ka, f"CAGR (საშუალო საათური, {a.index.min()}-{a.index.max()}): {pct(t['cagr_mean'], 2)}. „sum“ არის საათური მნიშვნელობების ჯამი და არა დადასტურებული ენერგიის მოცულობა.",
                  f"CAGR (mean per hour, {a.index.min()}-{a.index.max()}): {pct(t['cagr_mean'], 2)}. 'sum' is the sum of hourly values, not a confirmed energy total."))
     m = t["monthly"]["mean"].unstack("month")
@@ -555,16 +590,69 @@ def quality(ctx):
                  "Against the same hour label ±7 days (robust score ≥ 6). No cause is assumed."))
     st.dataframe(q["hourly_anomalies"].style.format({"value": "{:,.2f}", "neighbour_median": "{:,.2f}", "robust_score": "{:+.1f}"}),
                  hide_index=True)
+    system_events(ctx)
     st.markdown("##### " + T(ka, "წყარო და განახლება", "Source and freshness"))
     a = ctx.archive
     st.markdown(f"- {T(ka, 'წყარო', 'Source')}: `{a.label}`\n- SHA-256: `{a.sha256}`\n"
                 f"- {T(ka, 'წყაროს დრო', 'Source time')}: {a.source_time or '-'}\n- {T(ka, 'ჩატვირთვა (UTC)', 'Loaded (UTC)')}: {a.loaded_utc}")
 
 
+def system_events(ctx):
+    """System Events registry: confirmed dates, CANDIDATE hour regimes (ratio rule), estimates
+    labelled as estimates. Actual values are shown unchanged."""
+    from src import events
+    ka = ctx.ka
+    st.markdown("##### " + T(ka, "სისტემური მოვლენები", "System events"))
+    try:
+        registry = events.load_registry()
+    except (OSError, ValueError, KeyError):
+        empty(ka, "მოვლენების რეესტრი მიუწვდომელია.", "The events registry is unavailable.")
+        return
+    reg = pd.DataFrame(registry["events"])
+    st.dataframe(reg, hide_index=True)
+    st.caption(T(ka, "თარიღები დადასტურებულია მფლობელის მიერ; დაწყების, დასრულებისა და აღდგენის საათები დადასტურებული არ არის. "
+                     "საათის ნიშნული არ არის მოვლენის დაწყების დრო.",
+                 "Dates are confirmed by the owner; start, end and recovery hours are UNCONFIRMED. An hour label is not the event start time."))
+    frame = ctx.frame[["source_date", "source_hour", "source_value"]]
+    days = set(reg.date) if "date" in reg else set()
+    if not any(str(d.date()) in days for d in frame.source_date.drop_duplicates()):
+        empty(ka, "ჩატვირთულ არქივში რეესტრის მოვლენების დღეები არ არის.", "The loaded archive holds none of the registry's event days.")
+        return
+    try:
+        table = events.regimes(frame, registry)
+        est = events.expected_normal(frame, table)
+    except ValueError:
+        empty(ka, "რეჟიმების გამოთვლა შეუძლებელია (არქივი არ არის უწყვეტი).", "Regimes cannot be computed (the archive is not continuous).")
+        return
+    counts = table.regime.value_counts()
+    badges([(f"{k}: {int(counts.get(k, 0))}", "warn" if k != "NORMAL" and counts.get(k, 0) else "ok") for k in events.CATEGORIES
+            if k != "MISSING_DATA"])
+    flagged = est[est.expected.notna()].copy()
+    flagged["source_date"] = flagged.source_date.dt.date
+    st.markdown(T(ka, "**მონიშნული საათები (კანდიდატი, თანაფარდობის წესი)**", "**Flagged hours (candidates, ratio rule)**"))
+    st.dataframe(flagged[["source_date", "source_hour", "regime", "actual", "reference", "ratio", "expected", "curtailed_estimate", "series_note"]]
+                 .style.format({"actual": "{:,.2f}", "reference": "{:,.2f}", "ratio": "{:.2f}", "expected": "{:,.2f}",
+                                "curtailed_estimate": "{:+,.2f}"}), hide_index=True)
+    st.caption(T(ka, "„expected“ და „curtailed_estimate“ შეფასებებია (წინა 4 იმავე ტიპის დღის მედიანა × მოვლენამდე 24 საათის დონე) და არა ფაქტობრივი მნიშვნელობები; ფაქტობრივი სერია უცვლელია.",
+                 "'expected' and 'curtailed_estimate' are ESTIMATES (median of the previous 4 same-type days × level of the 24 hours before the event), not actual values; the actual series is unchanged."))
+    for day in sorted(flagged.source_date.unique()):
+        part = est[est.source_date.dt.date == day]
+        fig = go.Figure()
+        fig.add_scatter(x=part.source_hour, y=part.actual, name=T(ka, "ფაქტობრივი", "Actual"), line=dict(color=TEAL, width=2.5))
+        fig.add_scatter(x=part.source_hour, y=part.reference, name=T(ka, "ნორმალური დღეების მედიანა", "Normal-day median"),
+                        line=dict(color=MUTED, dash="dash"))
+        fig.update_xaxes(title_text=T(ka, "საათის ნიშნული", "Hour label"), dtick=2)
+        chart(style(fig, T(ka, f"{day}: ავარიის დღე და ნორმალური რეჟიმი", f"{day}: blackout day vs normal regime")), f"dq_ev_{day}")
+
+
 # ---------------- 10. Methodology ----------------
 
 METHODOLOGY_KA = """
-**მონაცემები.** ისტორიული საათური არქივი 2021-2025 (43,824 საათი) აგებულია მფლობელის Excel ფაილებიდან `src/ingest.py`-ის წესებით; მნიშვნელობები ინახება ზუსტად, დამრგვალების გარეშე. ყოველ ფაილს აქვს SHA-256.
+**მონაცემები.** ისტორიული საათური არქივი (2021-2025 სრული წლები და 2026 ნაწილობრივი წელი, ფაილის მიხედვით) აგებულია მფლობელის Excel ფაილებიდან `src/ingest.py`-ის წესებით; მნიშვნელობები ინახება ზუსტად, დამრგვალების გარეშე. ყოველ ფაილს აქვს SHA-256. 2026 წლის ფაილის დღიური სვეტი გამოიყენება მხოლოდ საკონტროლოდ.
+
+**ნაწილობრივი წელი.** ნაწილობრივი წელი სრულ წელს არ ედარება: წლიური ზრდა და CAGR ითვლება მხოლოდ სრულ წლებზე, ხოლო შედარება ხდება იგივე კალენდარული პერიოდით.
+
+**სისტემური მოვლენები.** ავარიის თარიღები (2026-07-24, 2026-07-25, 2026-08-05) დადასტურებულია მფლობელის მიერ; საათობრივი საზღვრები მხოლოდ კანდიდატებია (ნორმალურ დღეებთან თანაფარდობის წესი). საათის ნიშნული არ არის მოვლენის დაწყების დრო. ფაქტობრივი მნიშვნელობები არასოდეს იშლება და არ იცვლება; „მოსალოდნელი ნორმალური“ სერია შეფასებაა.
 
 **დასადასტურებელი საკითხები.** ერთეული, მოთხოვნის განმარტება და საათის კონვენცია (ნიშნულები 1-24) დადასტურებული არ არის, სანამ არ აისახება `docs/Source-Discovery.md`-ში. ამიტომ საათის ნიშნულები არ გარდაიქმნება საათობრივ დროის ნიშნულებად.
 
@@ -578,7 +666,11 @@ METHODOLOGY_KA = """
 """
 
 METHODOLOGY_EN = """
-**Data.** The historical hourly archive 2021-2025 (43,824 hours) is built from the owner's Excel workbooks with the rules in `src/ingest.py`; values are kept exactly, without rounding. Every workbook has a SHA-256.
+**Data.** The historical hourly archive (complete years 2021-2025 and the partial year 2026, as the workbooks provide) is built from the owner's Excel workbooks with the rules in `src/ingest.py`; values are kept exactly, without rounding. Every workbook has a SHA-256. The 2026 workbook's daily column is used as a control only.
+
+**Partial year.** A partial year is never compared with a full year: annual growth and CAGR use complete years only; comparisons use the same calendar period.
+
+**System events.** Blackout dates (2026-07-24, 2026-07-25, 2026-08-05) are confirmed by the owner; hour bounds are CANDIDATES only (ratio to normal days). An hour label is not the event start time. Actual values are never removed or changed; the 'expected normal' series is an ESTIMATE.
 
 **Open items.** The unit, the demand definition and the hour convention (labels 1-24) are UNCONFIRMED until documented in `docs/Source-Discovery.md`. Hour labels are therefore never turned into clock timestamps.
 
