@@ -16,9 +16,15 @@ def _secrets():
 
 
 @st.cache_data(ttl=STORE_TTL, show_spinner=False)
-def _cached_resolve(config_items, local_marker):
-    # config_items: the private-store config as a sorted tuple (hashable); secrets stay in memory
-    archive, problems = datasource.resolve({"private_store": dict(config_items)} if config_items else {})
+def _cached_resolve(config_items, local_marker, pg_items=()):
+    # config_items / pg_items: the private-store and [postgres] configs as sorted tuples (hashable);
+    # secrets stay in memory. [postgres] carries only the read-only app login (demandcast_app).
+    secrets = {}
+    if config_items:
+        secrets["private_store"] = dict(config_items)
+    if pg_items:
+        secrets["postgres"] = dict(pg_items)
+    archive, problems = datasource.resolve(secrets)
     return archive, problems
 
 
@@ -130,7 +136,8 @@ def get_archive(ka, gate):
         config = datasource.store_config(_secrets()) if gate == "ok" else {}
         path = datasource.local_path()
         marker = (str(path), path.stat().st_mtime if path.exists() else 0)
-        archive, problems = _cached_resolve(tuple(sorted(config.items())), marker)
+        pg = datasource._section(_secrets(), "postgres") if gate == "ok" else {}
+        archive, problems = _cached_resolve(tuple(sorted(config.items())), marker, tuple(sorted(pg.items())))
     if archive is None:
         reasons = [reason for _, reason, _ in problems]
         shown = next((r for r in reasons if r != "missing"), "missing")
@@ -150,16 +157,19 @@ def public_archive(ka):
     SHA-256 is approved in config/public_datasets.json, otherwise the SYNTHETIC demo."""
     from src import public
     config = datasource.store_config(_secrets())
-    if config:
-        archive, _ = _cached_resolve(tuple(sorted(config.items())), ("public", 0))
-        if archive is not None and archive.origin == "private_store" and public.approved("historical_archive", archive.sha256):
+    pg = datasource._section(_secrets(), "postgres")
+    if config or pg:
+        archive, _ = _cached_resolve(tuple(sorted(config.items())), ("public", 0), tuple(sorted(pg.items())))
+        if archive is not None and archive.origin in ("private_store", "postgres") \
+                and public.approved("historical_archive", archive.sha256):
             return archive
     return _synthetic() if public.approved("synthetic_demo") else None
 
 
 def source_caption(archive, ka):
     origin = {"synthetic": ("სინთეზური სადემონსტრაციო მონაცემები", "synthetic demo data"),"upload": ("ატვირთული (მხოლოდ ეს სესია)", "uploaded (this session only)"),
-              "private_store": ("კერძო საცავი", "private store"), "local": ("ლოკალური ფაილი", "local file")}
+              "private_store": ("კერძო საცავი", "private store"), "local": ("ლოკალური ფაილი", "local file"),
+              "postgres": ("PostgreSQL (გამოქვეყნებული)", "PostgreSQL (published)")}
     name = origin[archive.origin][0 if ka else 1]
     stamp = f" · {archive.source_time}" if archive.source_time else ""
     return (f"წყარო: {name}{stamp} · SHA-256 {archive.sha256[:12]}" if ka

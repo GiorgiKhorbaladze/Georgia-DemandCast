@@ -114,6 +114,26 @@ class PublicSite(unittest.TestCase):
         owner = public_app({"owner_upload": OWNER}, passphrase="viewer")
         self.assertIn("owner_passphrase", [w.key for w in owner.get("text_input")])
 
+    def test_postgres_archive_needs_manifest_approval_too(self):
+        real = datasource.from_text(REAL, "postgres", "PostgreSQL (historical, published)")
+        pg = {"postgres": {"dsn_readonly": "postgresql://demandcast_app@x.invalid/db"}}
+        with mock.patch("src.ui_data._cached_resolve", return_value=(real, [])) as resolve:
+            app = public_app(pg)
+            self.assertIn("სინთეზური", text_of(app))
+            self.assertNotIn("7,778", text_of(app))
+            self.assertEqual(dict(resolve.call_args.args[2])["dsn_readonly"], pg["postgres"]["dsn_readonly"])
+            folder = TemporaryDirectory()
+            self.addCleanup(folder.cleanup)
+            manifest = public.manifest()
+            manifest["datasets"]["historical_archive"].update(status="approved", sha256=real.sha256,
+                                                              approved_by="owner", approved_on="2026-12-12")
+            path = Path(folder.name) / "m.json"
+            path.write_text(json.dumps(manifest))
+            with mock.patch.object(public, "MANIFEST", path):
+                approved = public_app(pg)
+                self.assertIn("PostgreSQL", text_of(approved))
+                self.assertNotIn("x.invalid", text_of(approved))
+
     def test_unapproved_private_archive_is_never_shown_publicly(self):
         real = datasource.from_text(REAL, "private_store", "store")
         store = {"private_store": {"kind": "https", "url": "https://x.invalid/demand.csv"}}
