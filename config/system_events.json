@@ -19,8 +19,8 @@
      "note": "The hour label of the lowest value is not the time the event began."}
   ],
   "missing_periods": [
-    {"id": "2026-after-workbook", "category": "MISSING_DATA", "first_date": "2026-10-22", "last_date": null,
-     "source": "2026.xlsx ends on 2026-10-21",
+    {"id": "2026-after-workbook", "category": "MISSING_DATA", "first_date": "2026-12-11", "last_date": null,
+     "source": "final 2026 workbook (owner/CENTRAL decision 2026-12-12) ends on 2026-12-10",
      "confirmation": "no authorised hourly series with the archive's definition obtained for this period"}
   ]
 }
