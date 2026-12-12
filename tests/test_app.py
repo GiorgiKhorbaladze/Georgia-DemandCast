@@ -61,7 +61,9 @@ class Dashboard(unittest.TestCase):
         self.path.write_text(VALID, newline="")
         app = self.run_app()
         self.assertFalse(app.error)
-        self.assertEqual(app.metric[0].value, "48")
+        markdown = " ".join(m.value for m in app.markdown)
+        self.assertIn("2025-06-15", markdown)          # freshness badge: last observation
+        self.assertIn("1,624.0", markdown)              # 2025 peak card, rounded for display only
 
 
 VIEWER = {"passphrase_sha256": datasource.digest(b"viewer")}
