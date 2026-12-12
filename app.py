@@ -1,14 +1,17 @@
 import streamlit as st
 
 from src.datasource import year_text
-from src.ui_data import get_archive, source_caption, upload_panel
+from src.ui_data import get_archive, require_viewer, source_caption, upload_panel
 
 st.set_page_config(page_title="Georgia DemandCast", layout="wide")
 ka = st.sidebar.radio("Language / ენა", ["ქართული", "English"]) == "ქართული"
 st.title("Georgia DemandCast")
 st.caption("ისტორიული საათური არქივი • პირადი სამუშაო ვერსია" if ka else "Historical hourly archive • private working version")
-upload_panel(ka)
-archive = get_archive(ka)
+gate = require_viewer(ka)  # before the upload panel, any session archive and every data read
+if gate is None:
+    st.stop()
+upload_panel(ka, gate)
+archive = get_archive(ka, gate)
 if archive is None:
     st.stop()
 frame = archive.frame

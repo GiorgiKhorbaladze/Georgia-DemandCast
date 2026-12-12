@@ -64,32 +64,66 @@ class Dashboard(unittest.TestCase):
         self.assertEqual(app.metric[0].value, "48")
 
 
+VIEWER = {"passphrase_sha256": datasource.digest(b"viewer")}
+
+
+def gated_app(secrets=None, viewer="viewer", session=None):
+    """An AppTest with the viewer gate configured and the viewer passphrase entered."""
+    app = AppTest.from_file(APP, default_timeout=30)
+    app.secrets["viewer_access"] = VIEWER
+    for name, value in (secrets or {}).items():
+        app.secrets[name] = value
+    app.run()
+    if viewer is not None:
+        app = app.sidebar.text_input(key="viewer_passphrase").set_value(viewer).run()
+    if session:  # placed after access, as the upload panel itself would
+        for name, value in session.items():
+            app.session_state[name] = value
+        app = app.run()
+    return app
+
+
 class OwnerUploadPanel(unittest.TestCase):
     def setUp(self):
         os.environ["DEMANDCAST_ARCHIVE"] = "/nonexistent/demand.csv"
-        os.environ["DEMANDCAST_ALLOW_LOCAL_UNGATED"] = "1"
+        os.environ.pop("DEMANDCAST_ALLOW_LOCAL_UNGATED", None)
 
     def tearDown(self):
         os.environ.pop("DEMANDCAST_ARCHIVE", None)
-        os.environ.pop("DEMANDCAST_ALLOW_LOCAL_UNGATED", None)
 
     def test_upload_is_off_without_an_owner_passphrase(self):
-        app = AppTest.from_file(APP, default_timeout=30).run()
+        app = gated_app()
         self.assertFalse(app.exception, app.exception)
-        self.assertEqual(len(app.sidebar.text_input), 0)
         self.assertTrue(any("ატვირთვა გამორთულია" in c.value for c in app.sidebar.caption))
 
     def test_wrong_passphrase_never_shows_the_uploader(self):
         import hashlib
-        app = AppTest.from_file(APP, default_timeout=30)
-        app.secrets["owner_upload"] = {"passphrase_sha256": hashlib.sha256(b"right").hexdigest()}
-        app.run()
+        app = gated_app({"owner_upload": {"passphrase_sha256": hashlib.sha256(b"right").hexdigest()}})
         app.sidebar.text_input(key="owner_passphrase").set_value("wrong").run()
         self.assertFalse(app.exception, app.exception)
         self.assertTrue(any("არასწორია" in e.value for e in app.sidebar.error))
         self.assertEqual(len(app.get("file_uploader")), 0)
         app.sidebar.text_input(key="owner_passphrase").set_value("right").run()
         self.assertEqual(len(app.get("file_uploader")), 1)
+
+    def test_upload_panel_is_absent_before_the_viewer_gate(self):
+        import hashlib
+        owner = {"owner_upload": {"passphrase_sha256": hashlib.sha256(b"right").hexdigest()}}
+        for viewer in (None, "wrong"):
+            app = gated_app(owner, viewer=viewer)
+            self.assertFalse(app.exception, app.exception)
+            keys = [t.key for t in app.sidebar.text_input]
+            self.assertNotIn("owner_passphrase", keys, viewer)
+            self.assertEqual(len(app.get("file_uploader")), 0)
+        # ungated local development mode never offers the upload either
+        os.environ["DEMANDCAST_ALLOW_LOCAL_UNGATED"] = "1"
+        try:
+            app = AppTest.from_file(APP, default_timeout=30)
+            app.secrets["owner_upload"] = owner["owner_upload"]
+            app.run()
+            self.assertNotIn("owner_passphrase", [t.key for t in app.sidebar.text_input])
+        finally:
+            os.environ.pop("DEMANDCAST_ALLOW_LOCAL_UNGATED", None)
 
 
 class Loader(unittest.TestCase):
@@ -163,19 +197,41 @@ class ViewerGate(unittest.TestCase):
         self.assertFalse(app.metric)
         self.assertIn(datasource.message("access_required", True), " ".join(i.value for i in app.info))
 
-    def test_upload_in_one_session_is_invisible_to_another(self):
-        os.environ["DEMANDCAST_ALLOW_LOCAL_UNGATED"] = "1"
+    def test_session_upload_is_not_shown_when_access_is_missing_denied_or_revoked(self):
         os.environ["DEMANDCAST_ARCHIVE"] = "/nonexistent/demand.csv"
-        try:
-            owner = AppTest.from_file(APP, default_timeout=30)
-            owner.session_state["uploaded_archive"] = VALID
-            owner.run()
-            self.assertFalse(owner.exception, owner.exception)
-            missing = datasource.message("missing", True)
-            shown = lambda app: " ".join(i.value for i in app.info)
-            self.assertNotIn(missing, shown(owner), "the owner's session renders its upload")
-            other = AppTest.from_file(APP, default_timeout=30).run()
-            self.assertIn(missing, shown(other), "a second session must not see the first session's upload")
-            self.assertNotIn("uploaded_archive", other.session_state)
-        finally:
-            os.environ.pop("DEMANDCAST_ALLOW_LOCAL_UNGATED", None)
+        populated = {"uploaded_archive": VALID}
+        cases = {
+            "gate missing": dict(viewer=None, configure=False),
+            "no passphrase": dict(viewer=None, configure=True),
+            "wrong passphrase": dict(viewer="wrong", configure=True),
+        }
+        for name, case in cases.items():
+            app = AppTest.from_file(APP, default_timeout=30)
+            if case["configure"]:
+                app.secrets["viewer_access"] = VIEWER
+            app.session_state["uploaded_archive"] = VALID
+            app.run()
+            if case["viewer"]:
+                app = app.sidebar.text_input(key="viewer_passphrase").set_value(case["viewer"]).run()
+            self.assertFalse(app.exception, (name, app.exception))
+            self.assertFalse(app.metric, name)
+            self.assertFalse(app.get("download_button"), name)
+            self.assertNotIn("uploaded_archive", app.session_state, name)
+        # revoked: access granted, upload shown, then the passphrase stops matching
+        app = gated_app(session=populated)
+        self.assertTrue(app.metric)
+        app = app.sidebar.text_input(key="viewer_passphrase").set_value("revoked").run()
+        self.assertFalse(app.metric)
+        self.assertFalse(app.get("download_button"))
+        self.assertNotIn("uploaded_archive", app.session_state)
+
+    def test_upload_in_one_session_is_invisible_to_another(self):
+        os.environ["DEMANDCAST_ARCHIVE"] = "/nonexistent/demand.csv"
+        owner = gated_app(session={"uploaded_archive": VALID})
+        self.assertFalse(owner.exception, owner.exception)
+        missing = datasource.message("missing", True)
+        shown = lambda app: " ".join(i.value for i in app.info)
+        self.assertNotIn(missing, shown(owner), "the owner's session renders its upload")
+        other = gated_app()
+        self.assertIn(missing, shown(other), "a second session must not see the first session's upload")
+        self.assertNotIn("uploaded_archive", other.session_state)

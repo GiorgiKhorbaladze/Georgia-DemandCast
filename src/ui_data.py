@@ -22,8 +22,11 @@ def _cached_resolve(config_items, local_marker):
     return archive, problems
 
 
-def upload_panel(ka):
-    """Owner-only upload in the sidebar. Parsed in memory; kept in this session only."""
+def upload_panel(ka, gate):
+    """Owner-only upload in the sidebar, shown only after the viewer gate has passed ('ok').
+    Parsed in memory; kept in this session only."""
+    if gate != "ok":
+        return
     secrets = _secrets()
     with st.sidebar.expander("მონაცემების ატვირთვა (მფლობელი)" if ka else "Upload data (owner)"):
         if not datasource.upload_allowed(secrets):
@@ -78,16 +81,26 @@ def viewer_gate(ka):
     return "ok" if datasource.viewer_allowed(secrets, passphrase=passphrase) else "access_required"
 
 
-def get_archive(ka):
-    """The archive for this session, or None after showing a bilingual state."""
-    uploaded = st.session_state.get("uploaded_archive")
+def require_viewer(ka):
+    """Run the viewer gate before anything else touches data. On denial (missing gate, wrong or
+    revoked access) any archive already held in this session is dropped and nothing is read."""
+    gate = viewer_gate(ka)
+    if gate in ("ok", "local_only"):
+        return gate
+    st.session_state.pop("uploaded_archive", None)
+    st.info(datasource.message(gate, ka))
+    return None
+
+
+def get_archive(ka, gate):
+    """The archive for this session, or None after showing a bilingual state.
+    `gate` must come from require_viewer(); without it nothing is read."""
+    if gate not in ("ok", "local_only"):
+        return None
+    uploaded = st.session_state.get("uploaded_archive") if gate == "ok" else None
     if uploaded:  # the owner's own upload, kept in this session only; never in the shared cache
         archive, problems = datasource.resolve(uploaded=uploaded, secrets={}, env={"DEMANDCAST_ARCHIVE": "/nonexistent"})
     else:
-        gate = viewer_gate(ka)
-        if gate not in ("ok", "local_only"):
-            st.info(datasource.message(gate, ka))
-            return None
         config = datasource.store_config(_secrets()) if gate == "ok" else {}
         path = datasource.local_path()
         marker = (str(path), path.stat().st_mtime if path.exists() else 0)

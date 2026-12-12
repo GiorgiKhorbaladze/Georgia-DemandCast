@@ -288,6 +288,10 @@ def resolve(secrets=None, env=None, uploaded=None, opener=urlopen):
             return from_text(text, "private_store", describe_store(config), modified), problems
         except SourceError as exc:
             problems.append(("private_store", exc.reason, exc.detail))
+            if exc.reason == "hash_mismatch":
+                # Pinning policy: a pinned store that serves other content is an integrity alarm,
+                # not an outage. Stop; never fall back to another copy that could mask it.
+                return None, problems
         except ArchiveError as exc:
             problems.append(("private_store", exc.reason, ""))
     path = local_path(env)
