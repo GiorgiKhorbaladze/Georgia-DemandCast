@@ -103,7 +103,7 @@ def nnls_weights(days, weather, regions, base_heat=16.0, base_cool=22.0):
     return {r: float(w) for r, w in zip(regions, raw / (raw.sum() or 1))}
 
 
-def evaluate(days, weather, weights, train_years, test_year):
+def evaluate(days, weather, weights, train_years, test_year, errors=False):
     temp = daily_temperature(weather, weights)
     train = days[days.index.year.isin(train_years)]
     test = days[days.index.year == test_year]
@@ -114,7 +114,28 @@ def evaluate(days, weather, weights, train_years, test_year):
     return {"base_heat": float(bh), "base_cool": float(bc), "train_r2": float(r2),
             "heat_slope_per_degC": float(coef["hdd"]), "cool_slope_per_degC": float(coef["cdd"]),
             "holdout_year": test_year, "holdout_mae": float(np.nanmean(np.abs(err))),
-            "holdout_bias": float(np.nanmean(-err))}
+            "holdout_bias": float(np.nanmean(-err)), "holdout_days": int(np.isfinite(err).sum()),
+            **({"_errors": pd.Series(err, index=test.index)} if errors else {})}
+
+
+def compare_weightings(days, weather, weightings, train_years, test_year):
+    """Evaluate each weighting, then score all of them on the SAME holdout days: those where
+    every weighting has a finite error (QA #11, P3: per-weighting MAE could drop different
+    NaN days and compare different samples). The selection on this holdout is exploratory:
+    the holdout year is used to choose, so it is not an independent validation of the choice."""
+    results = {name: dict(evaluate(days, weather, w, train_years, test_year, errors=True), weights=w)
+               for name, w in weightings.items()}
+    frame = pd.DataFrame({name: r.pop("_errors") for name, r in results.items()})
+    common = frame.dropna()
+    for name, r in results.items():
+        r["common_days"] = int(len(common))
+        r["common_mae"] = float(common[name].abs().mean()) if len(common) else float("nan")
+        r["common_bias"] = float((-common[name]).mean()) if len(common) else float("nan")
+    scored = [k for k in results if np.isfinite(results[k]["common_mae"])]
+    best = min(scored, key=lambda k: results[k]["common_mae"]) if scored else None
+    summary = {"holdout_days_total": int(len(frame)), "common_days": int(len(common)),
+               "selection": "exploratory (chosen on the holdout year itself; not independent validation)"}
+    return results, best, summary
 
 
 def yearly_slopes(days, temp, base_heat, base_cool):
@@ -137,9 +158,7 @@ def run(archive, out, first=2021, last=2025, cache=openmeteo.CACHE):
     train_days = days[days.index.year.isin(train_years)]
     weightings = {"equal": {r: 1.0 for r in regions}, "tbilisi_only": {"tbilisi": 1.0},
                   "nnls_train": nnls_weights(train_days, weather, regions)}
-    results = {name: dict(evaluate(days, weather, w, train_years, test_year), weights=w)
-               for name, w in weightings.items()}
-    best = min(results, key=lambda k: results[k]["holdout_mae"])
+    results, best, comparison = compare_weightings(days, weather, weightings, train_years, test_year)
     temp = daily_temperature(weather, weightings[best])
     slopes = yearly_slopes(days, temp, results[best]["base_heat"], results[best]["base_cool"])
     previous = openmeteo.frame(regions[:1], start, end, "previous_runs", lead_days=1, cache=cache)
@@ -147,7 +166,8 @@ def run(archive, out, first=2021, last=2025, cache=openmeteo.CACHE):
     forecast_cov = openmeteo.coverage(previous)
     report = {"status": "research; unit UNCONFIRMED; reanalysis temperatures (not forecast inputs); "
                         "no holidays applied; " + openmeteo.ATTRIBUTION,
-              "train_years": train_years, "holdout_year": test_year, "weightings": results, "best_by_holdout_mae": best,
+              "train_years": train_years, "holdout_year": test_year, "weightings": results, "best_by_common_holdout_mae": best,
+              "comparison": comparison,
               "previous_day1_coverage_tbilisi": forecast_cov.round(4).to_dict(orient="index")}
     (out / "sensitivity.json").write_text(json.dumps(report, indent=2, default=float))
     slopes.to_csv(out / "yearly_slopes.csv")
@@ -161,7 +181,7 @@ def main(argv=None):
     parser.add_argument("--out", type=Path, default=ROOT / "data/weather/analysis")
     args = parser.parse_args(argv)
     report, _ = run(args.archive, args.out)
-    print(json.dumps({k: report[k] for k in ("best_by_holdout_mae", "train_years", "holdout_year")}))
+    print(json.dumps({k: report[k] for k in ("best_by_common_holdout_mae", "comparison", "train_years", "holdout_year")}))
 
 
 if __name__ == "__main__":
