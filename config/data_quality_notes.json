@@ -1,0 +1,17 @@
+{
+  "note": "Findings recorded by the owner/CENTRAL decision of 2026-12-12 for the final 2026 workbook. For the record only: actual values are never changed.",
+  "notes": [
+    {"date": "2026-10-01", "type": "identical_profile",
+     "en": "The 24 hourly values equal those of 2026-11-01 exactly; possible copied profile. Not changed; to be checked with GSE.",
+     "ka": "24-ვე საათობრივი მნიშვნელობა ზუსტად ემთხვევა 2026-11-01-ისას; შესაძლო კოპირებული პროფილი. არ შეცვლილა; GSE-სთან გადასამოწმებელია.",
+     "status": "open"},
+    {"date": "2026-11-01", "type": "identical_profile",
+     "en": "The 24 hourly values equal those of 2026-10-01 exactly; possible copied profile. Not changed; to be checked with GSE.",
+     "ka": "24-ვე საათობრივი მნიშვნელობა ზუსტად ემთხვევა 2026-10-01-ისას; შესაძლო კოპირებული პროფილი. არ შეცვლილა; GSE-სთან გადასამოწმებელია.",
+     "status": "open"},
+    {"date": "2026-11-16", "type": "daily_control_mismatch",
+     "en": "The sum of hourly values differs from the workbook's daily column by more than 2% (units of the comparison UNCONFIRMED). Not changed; to be checked with GSE.",
+     "ka": "საათობრივი მნიშვნელობების ჯამი ფაილის დღიურ სვეტს 2%-ზე მეტით სცდება (შედარების ერთეულები დაუდასტურებელია). არ შეცვლილა; GSE-სთან გადასამოწმებელია.",
+     "status": "open"}
+  ]
+}

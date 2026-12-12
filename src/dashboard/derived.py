@@ -90,6 +90,6 @@ def compute_quality(_frame):
         "duplicates": int(duplicated.sum()), "bad_hour_labels": int((~frame.source_hour.between(1, 24)).sum()),
         "non_positive": int((frame.source_value <= 0).sum()), "by_year": by_year,
         "completeness_month": completeness_month, "missing_list": missing.to_frame(index=False).head(500),
-        "flat_runs": analytics.flat_runs(data), "hourly_anomalies": analytics.hourly_anomalies(data),
+        "flat_runs": analytics.flat_runs(data), "identical_days": analytics.identical_days(frame), "hourly_anomalies": analytics.hourly_anomalies(data),
         "fractional_share": float(data.fractional.mean() * 100), "workbooks": frame.workbook_sha256.nunique(),
     }

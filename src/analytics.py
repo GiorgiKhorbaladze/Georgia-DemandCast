@@ -348,3 +348,16 @@ def main(argv=None):
 
 if __name__ == "__main__":
     main()
+
+
+def identical_days(frame):
+    """Groups of complete days whose 24 hourly source values are exactly identical (a possible
+    copied profile). For review only: values are never changed. Columns: profile, dates, days."""
+    full = frame[frame.groupby("source_date").source_hour.transform("size") == 24]
+    if full.empty:
+        return pd.DataFrame(columns=["profile", "dates", "days"])
+    keyed = full.sort_values(["source_date", "source_hour"]).groupby("source_date").source_value.agg(lambda s: tuple(s.tolist()))
+    groups = [sorted(d.date().isoformat() for d in dates) for dates in keyed.groupby(keyed).groups.values() if len(dates) > 1]
+    groups.sort()
+    return pd.DataFrame({"profile": range(1, len(groups) + 1), "dates": [", ".join(g) for g in groups],
+                         "days": [len(g) for g in groups]})

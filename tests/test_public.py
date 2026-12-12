@@ -60,7 +60,7 @@ class Manifest(unittest.TestCase):
 
     def test_synthetic_archive_is_marked_and_complete(self):
         archive = datasource.from_text(public.synthetic_text(), "synthetic", "demo")
-        self.assertEqual(len(archive.frame), 50880)
+        self.assertEqual(len(archive.frame), 52080)
         self.assertEqual(set(archive.frame.workbook_sha256), {"SYNTHETIC"})
 
 

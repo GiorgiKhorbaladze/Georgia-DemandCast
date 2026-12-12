@@ -16,7 +16,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "config/public_datasets.json"
-SYNTHETIC_FIRST, SYNTHETIC_LAST = "2021-01-01", "2026-10-21"
+SYNTHETIC_FIRST, SYNTHETIC_LAST = "2021-01-01", "2026-12-10"
 
 
 def enabled(secrets=None, env=None):

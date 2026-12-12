@@ -631,6 +631,8 @@ def quality(ctx):
         (T(ka, f"არასწორი საათის ნიშნული: {q['bad_hour_labels']}", f"Invalid hour labels: {q['bad_hour_labels']}"), level(q["bad_hour_labels"])),
         (T(ka, f"არადადებითი მნიშვნელობები: {q['non_positive']}", f"Non-positive values: {q['non_positive']}"), level(q["non_positive"])),
         (T(ka, f"ერთნაირი მნიშვნელობის სერიები: {len(q['flat_runs'])}", f"Flat runs: {len(q['flat_runs'])}"), "warn" if len(q["flat_runs"]) else "ok"),
+        (T(ka, f"იდენტური დღიური პროფილები: {len(q['identical_days'])}", f"Identical daily profiles: {len(q['identical_days'])}"),
+         "warn" if len(q["identical_days"]) else "ok"),
         (T(ka, f"უჩვეულო საათები: {len(q['hourly_anomalies'])}", f"Unusual hours: {len(q['hourly_anomalies'])}"), "warn" if len(q["hourly_anomalies"]) else "ok"),
     ])
     cards([
@@ -654,6 +656,14 @@ def quality(ctx):
         st.dataframe(q["flat_runs"], hide_index=True)
     else:
         empty(ka, "არ მოიძებნა.", "None found.")
+    st.markdown("##### " + T(ka, "იდენტური დღიური პროფილები", "Identical daily profiles"))
+    st.caption(T(ka, "დღეები, რომელთა 24-ვე საათობრივი მნიშვნელობა ზუსტად ემთხვევა: შესაძლო კოპირებული პროფილი, წყაროსთან გადასამოწმებელი. მნიშვნელობები არ შეცვლილა.",
+                 "Days whose 24 hourly values match exactly: a possible copied profile, to be checked with the source. Values were not changed."))
+    if len(q["identical_days"]):
+        st.dataframe(q["identical_days"], hide_index=True)
+    else:
+        empty(ka, "არ მოიძებნა.", "None found.")
+    quality_notes(ctx)
     st.markdown("##### " + T(ka, "უჩვეულო საათები", "Unusual hours"))
     st.caption(T(ka, "იმავე საათის ნიშნულთან შედარებით ±7 დღეში (რობასტული ქულა ≥ 6). მიზეზი დაუდგენელია.",
                  "Against the same hour label ±7 days (robust score ≥ 6). No cause is assumed."))
@@ -664,6 +674,28 @@ def quality(ctx):
     a = ctx.archive
     st.markdown(f"- {T(ka, 'წყარო', 'Source')}: `{a.label}`\n- SHA-256: `{a.sha256}`\n"
                 f"- {T(ka, 'წყაროს დრო', 'Source time')}: {a.source_time or '-'}\n- {T(ka, 'ჩატვირთვა (UTC)', 'Loaded (UTC)')}: {a.loaded_utc}")
+
+
+def quality_notes(ctx):
+    """Recorded data-quality notes (config/data_quality_notes.json): findings for the record,
+    never corrections. Shown only for the archive they were recorded against (same coverage)."""
+    import json
+    from pathlib import Path
+    ka = ctx.ka
+    st.markdown("##### " + T(ka, "აღრიცხული ხარისხის შენიშვნები", "Recorded quality notes"))
+    try:
+        notes = json.loads((Path(__file__).resolve().parents[2] / "config/data_quality_notes.json").read_text(encoding="utf-8"))["notes"]
+    except (OSError, ValueError, KeyError):
+        empty(ka, "შენიშვნების ფაილი მიუწვდომელია.", "The notes file is unavailable.")
+        return
+    last = ctx.frame.source_date.max().date().isoformat() if ctx.frame is not None else ""
+    rows = [n for n in notes if n["date"] <= last]
+    if not rows:
+        empty(ka, "ამ არქივზე შენიშვნა არ არის.", "No notes for this archive.")
+        return
+    st.dataframe([{T(ka, "თარიღი", "Date"): n["date"], T(ka, "ტიპი", "Type"): n["type"],
+                   T(ka, "აღწერა", "Description"): n["ka" if ka else "en"], T(ka, "სტატუსი", "Status"): n["status"]}
+                  for n in rows], hide_index=True)
 
 
 def system_events(ctx):
