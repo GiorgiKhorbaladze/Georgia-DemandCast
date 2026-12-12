@@ -42,6 +42,7 @@ DEFAULT = ROOT / "data/forecasts/registry.jsonl"
 TBILISI_UTC_OFFSET_HOURS = 4  # Georgia has no daylight saving time
 BATCH_SIZE = {"rolling24": 24, "day_ahead": 24, "d7": 7 * 24, "d30": 30 * 24}
 UNSUPPORTED = {"m12": "the 12-month (monthly sums) horizon is not supported by this registry"}
+FORECAST_ONLY = {"day_ahead"}  # routes that may hold no target already started at issue
 DECISION = {"day_ahead": (1, 12)}  # (days before the target day, local hour): EXPERIMENTAL cutoff
 SCORING_ENABLED = False
 
@@ -131,9 +132,20 @@ def expected_grid(horizon, cutoff, targets):
     return grid
 
 
+def timing(issued, targets):
+    """Per target: 'nowcast' if the target hour had already started when the batch was issued (the
+    hour in progress), else 'forecast'. Forecast-only performance excludes nowcast targets."""
+    return ["nowcast" if issued >= label_start_utc(*t) else "forecast" for t in targets]
+
+
+def forecast_positions(batch):
+    """Indexes of the batch's forecast (not nowcast) targets: the only ones forecast metrics may use."""
+    return [i for i, kind in enumerate(batch["timing"]) if kind == "forecast"]
+
+
 def _canonical(batch):
     keys = ("run_id", "issued_at", "model", "model_version", "horizon", "input_cutoff", "weather_vintage",
-            "targets", "values")
+            "targets", "timing", "values")
     return json.dumps({k: batch[k] for k in keys}, sort_keys=True, separators=(",", ":")).encode()
 
 
@@ -158,6 +170,10 @@ def check_batch(batch, at=None):
         # the first target's actual was already complete: retroactive. (rolling24's first target is
         # the hour in progress at issue, as in the backtest; the cutoff's end is that hour's start)
         return "issued_after_target_ended"
+    if batch.get("timing") != timing(issued, targets):
+        return "timing_mismatch"
+    if batch["horizon"] in FORECAST_ONLY and "nowcast" in batch["timing"]:
+        return "target_already_started"
     decision = decision_utc(batch["horizon"], targets[0][0])
     if decision is not None and issued > decision:
         return "issued_after_decision_time"
@@ -187,7 +203,8 @@ def issue(path, model, version, cutoff, targets, values, horizon, weather_vintag
              "model_version": str(version), "horizon": horizon,
              "input_cutoff": {"date": cutoff[0].isoformat(), "label": cutoff[1]},
              "weather_vintage": str(weather_vintage),
-             "targets": [[d.isoformat(), h] for d, h in parsed], "values": [float(v) for v in values]}
+             "targets": [[d.isoformat(), h] for d, h in parsed],
+             "timing": timing(now.replace(microsecond=0), parsed), "values": [float(v) for v in values]}
     batch["sha256"] = hashlib.sha256(_canonical(batch)).hexdigest()
     reason = check_batch(batch)
     if reason:

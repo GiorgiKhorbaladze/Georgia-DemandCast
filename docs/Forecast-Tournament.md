@@ -274,6 +274,15 @@ window is measured in hours between the window positions of the two maxima.
 
 ## Prospective registry (scoring disabled)
 
+**Nowcast vs forecast (QA 2026-12-12).** Every batch stores a per-target `timing` list inside its
+checksum: `nowcast` when the target hour had already started at `issued_at` (the hour in progress),
+otherwise `forecast`. `check_batch` recomputes it and rejects a mismatch (`timing_mismatch`).
+Fixed day-ahead is a forecast-only route: any started target is refused (`target_already_started`).
+Rolling 24h, 7 d and 30 d keep the backtest grid, so their first target (the hour in progress) is a
+nowcast; `forecast_positions(batch)` gives the targets that forecast metrics may use, and any future
+scoring must report nowcast and forecast separately. Lock, append, fsync and SHA-256 give local
+integrity and recovery only, not authenticated issuance or actual-arrival provenance.
+
 **Prospective scoring is explicitly disabled** (`registry.evaluate` raises
 `ProspectiveScoringDisabled`). It stays disabled until a trusted durable store with authenticated
 issuance and actual-receipt provenance exists; activating such a store needs an owner/CENTRAL
