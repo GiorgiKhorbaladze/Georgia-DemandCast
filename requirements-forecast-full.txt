@@ -1,0 +1,8 @@
+# Full historical tournament (research venv only; not needed by the Streamlit app or CI).
+# Versions used for the reported runs: scikit-learn 1.10, statsmodels 0.15, lightgbm 4.7,
+# xgboost 3.4.1, catboost 1.2.10, prophet 1.6.0. All free and open-source.
+-r requirements-forecast.txt
+lightgbm>=4.3
+xgboost>=2.0
+catboost>=1.2
+prophet>=1.1
