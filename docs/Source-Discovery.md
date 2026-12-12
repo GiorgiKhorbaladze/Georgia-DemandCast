@@ -1,0 +1,98 @@
+# Milestone 1 - Source discovery and governance
+
+Status: **partial**. Workbook structure and integrity are verified. Unit, demand definition
+and hour-interval convention are **UNCONFIRMED** and stay so until documentary evidence is
+recorded here. Questions that need the data provider, the public GSE site or the owner are
+open and listed with what would close them. External data that has not been verified is
+not used.
+
+Evidence date: 2026-12-06. This file holds no observation values, totals, file hashes or
+sizes: those stay in the owner's private environment (SECURITY.md; CLAUDE.md).
+
+## 1. Status of the key definitions
+
+| Item | Status | Evidence so far |
+|---|---|---|
+| Unit of hourly values | **UNCONFIRMED** | No unit appears anywhere in the workbooks. The daily column equals the hourly sum divided by 1000; this is internal arithmetic only and identifies no unit |
+| Demand definition (what is included) | **UNCONFIRMED** | No definition in the workbooks or the package |
+| Hour-interval convention (meaning of labels 1-24, time zone) | **UNCONFIRMED** | Labels 1-24 are kept as source labels. Every day has 24 values, so no clock change appears in the data; that alone does not establish the convention |
+| Publication rights | **UNCONFIRMED** | No terms seen; public sites not reachable from the development session (section 4) |
+| Revision practice | **UNCONFIRMED** | Unknown; any change to a registered file is now detected (section 5) |
+| 2026 coverage | **NOT SUPPLIED** | No 2026 workbook; a new file is reported as `unregistered` until authorized |
+
+## 2. Verified: owner-supplied workbooks
+
+Checked locally on the five workbooks in `data/raw/gse/`.
+
+| Item | Finding |
+|---|---|
+| Files | `2021.xlsx` to `2025.xlsx` |
+| Layout | 12 sheets `01`-`12`; row 2 holds headers `პერიოდი`, `0`, `1`-`24`, `Max`, `Min`; one row per calendar day; 30-day months end with one fully empty row; no summary rows |
+| Coverage | 1,826 days, 43,824 hourly values (8,760 per year; 8,784 in 2024), no duplicates, no gaps |
+| Daily column `0` | Equals the sum of the 24 hourly values / 1000 on every day (tolerance 1e-6) |
+| `Max` / `Min` columns | Equal the maximum and minimum of the 24 values on every day (0 mismatches); enforced by `src/ingest.py` |
+| Text in workbooks | Only `პერიოდი`, `Max`, `Min`: no unit, source name, definition or issue date |
+| File metadata | No author; all five last modified 2026-03-26 (13:10-13:15). These are prepared copies; that they are unaltered provider originals is not shown |
+| Reproducibility | `python src/ingest.py` rebuilds the packaged `data/processed/demand.csv` byte for byte with the validation in this PR |
+| Owner audit file | Annual row counts, minima, maxima and sums in `docs/private-audit.csv` match the processed data exactly |
+
+### Precision and the non-integer values
+
+Values are kept exactly as stored. `src/ingest.py` writes each value with Python's
+shortest round-trip representation, the dashboard loads it with round-trip precision and
+its CSV download copies the archive lines byte for byte. Nothing is rounded.
+
+Values to 2022 are integers. Non-integer values appear from November 2023:
+
+| Period | Non-integer hourly values |
+|---|---|
+| 2023-11 | 192 (8 whole days) |
+| 2024 | 311, mostly in whole-day blocks of 24 |
+| 2025-01 to 2025-05 | 118 |
+| 2025-06 to 2025-12 | 4,912 (almost every hour) |
+
+They are stored with up to 17 significant digits; some trailing digits are typical of
+binary floating-point results (for example a value ending in `...00001`). Whole-day
+blocks and long fractional parts are consistent with computed values (estimated,
+corrected or aggregated) and with a change of method around June 2025. This is an
+inference, not a finding. The values are not altered; the provider must explain them
+before these hours are treated as equivalent to earlier ones in training or evaluation.
+
+## 3. Open: needs the data provider or the owner
+
+| # | Question | What closes it |
+|---|---|---|
+| Q1 | Demand definition: inclusion of transmission and distribution losses, exports, generator own use, pumping, consumption in Abkhazia, large direct consumers | Written definition from the provider |
+| Q2 | Unit of the hourly values and of the daily column | Provider documentation |
+| Q3 | Hour convention and time zone of labels 1-24 | Provider documentation |
+| Q4 | Rights to publish the series, derived statistics and forecasts | Provider terms or written permission; owner decision |
+| Q5 | Revision practice and how revisions are announced | Provider practice |
+| Q6 | Origin of the non-integer values (section 2) | Provider explanation |
+| Q7 | Authorized 2026 source | Owner authorization |
+| Q8 | Independent source for monthly and annual reconciliation (Backlog 2) | Owner selects a source after the check in docs/GSE-Source-Check.md |
+
+## 4. Public sources: blocked in the development session
+
+`www.gse.com.ge`, `gse.com.ge`, `esco.ge`, `geostat.ge`, `gnerc.org` and `matsne.gov.ge` are
+all refused by the session's network policy (direct requests and the fetch tool). Web
+search returned no GSE page offering hourly demand data; it pointed to monthly electricity
+balance pages on `esco.ge` and annual energy balances on `geostat.ge`. These are leads only:
+none was opened, so nothing about their content, units or terms is recorded as fact.
+docs/GSE-Source-Check.md is the manual check to close this.
+
+## 5. Governance and controls
+
+- Repository: private, GitHub Free. Branch protection and rulesets are unavailable (API
+  answers 403). Owner decision: stay on the free plan. The rules are therefore procedural
+  and written in CLAUDE.md: no direct push to `main`, no force-push, no self-approval, no
+  merge without independent QA of the exact HEAD.
+- Private manifest: `python -m src.manifest --write` registers the raw workbooks by size
+  and SHA-256 in `data/manifest/raw_gse_manifest.csv`, which is ignored by Git.
+  `--check` fails on a changed, missing or unregistered file and should run before
+  `python src/ingest.py`.
+- Validation: `src/ingest.py` rejects Excel booleans and text, missing or extra rows,
+  changed headers, daily-total and `Max`/`Min` mismatches; the last good `demand.csv` is kept.
+- CI uses synthetic workbooks only, and fails if a tracked file matches a private pattern.
+
+Parquet and DuckDB layers are deferred until Q1-Q3 are answered, as CLAUDE.md requires
+schema verification first.
