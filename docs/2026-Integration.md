@@ -25,7 +25,7 @@ changed; `expected_normal` is an ESTIMATE (reference × level of the 24 hours be
 
 ## 3. Frozen 2026 test (models and parameters as fixed before 2026; no weather)
 Weather vintage could not be fetched (Open-Meteo previous-runs HTTP 429), so weather models were not run
-and the result is labelled "no weather". MAE (units UNCONFIRMED):
+in the first run (labelled "no weather"); see the rerun below. MAE (units UNCONFIRMED):
 
 | Horizon | daily naive | ridge | LightGBM | CatBoost |
 |---|---|---|---|---|
@@ -37,6 +37,12 @@ and the result is labelled "no weather". MAE (units UNCONFIRMED):
 2025 test (full year, with weather) vs 2026 (Jan-Oct, no weather), day-ahead MAE: ridge 57.1 -> 63.5,
 LightGBM 58.0 -> 61.9, CatBoost 57.5 -> 62.1; 30-day MAE improved (LightGBM 111.1 -> 81.1). Periods differ
 in season mix and weather input, so this is indicative only. Day-ahead bias is negative in both years.
+
+**Rerun with weather (same frozen configuration, 2026-12-12, after the rate limit cleared).** Weather
+vintage: Open-Meteo previous_runs day 2, Tbilisi; coverage 100%. Models without weather give identical
+results. Fixed day-ahead MAE: LightGBM+weather 57.1 (without 61.9, -7.8%; 2025: 54.5), Ridge+weather 61.8
+(2025: 55.8). Persistent negative day-ahead bias (LightGBM+weather -18.2) remains, as in 2025.
+
 Intervals calibrated on 2025 residuals: 80% coverage 0.75-0.79 on 2026 (slightly under-covering), 0 on
 blackout hours.
 
@@ -59,7 +65,7 @@ Treatments (A all data, B exclude flagged training targets, C weight 0.1, D esti
 r = 0.982, bias -2.64 °C; summer mean never above 22 °C, so the location/definition is UNCONFIRMED.
 Workday sensitivity (base 18 °C, blackout days excluded): winter +26.5 per HDD (r 0.73), summer +82.9 per
 CDD (r 0.73). The 2024/2025 blocks are inconsistent (2025: 77 days with tmax < tmean; 2024 biased +4-5 °C)
-and are not used. Forecast tests use only vintage forecasts; none were available for this run.
+and are not used. Forecast tests use only vintage forecasts; the day-ahead rerun uses the previous_runs vintage.
 
 ## 6. Data after 2026-10-21
 GSE 3-minute exports: on 2026-12-12 slots from 2026-11-12 exist, 2026-11-10 and earlier do not (~30-day
