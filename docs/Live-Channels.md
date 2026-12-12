@@ -286,3 +286,9 @@ run once on the storage host, not on a hosted runner.
   When the accepted record is Pipeworx (failover), GSE is `degraded` if it named a latest slot whose
   payload is not stored, and `down` if none of its downloads succeeded; it is never `ok`. The reason
   `gse_latest_payload_not_stored` is listed with the failed gates. Tests: `AuditDecember12Health`.
+- Overall acceptance and GSE health are separate (CENTRAL 2026-12-12): `acceptance.passed` depends on
+  the fatal gates only (a validated fresh record from either channel; `accepted_channel` names it);
+  GSE's own state and reasons are in the status file (`failed_gates`). A 404 on the **latest** slot
+  GSE named now also gets a labelled Pipeworx fallback (older 404 slots stay `source_gap` evidence).
+  End-to-end tests `FailoverEndToEnd`: missing, malformed and wrong-time latest payloads pass on
+  Pipeworx with GSE `degraded`; a later healthy run returns GSE to `ok` with a new last success.

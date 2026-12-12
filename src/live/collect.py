@@ -385,9 +385,12 @@ def run(mode, days=1, forecast_days=7, pipeworx_calls=3, refresh=False, db=None,
                                                  expired_at_edge=len(expired), deferred_by_cap=deferred, **counts)
             gse_info.update(latest_actual_slot=slot_key(latest), actual_lag_minutes=report["checks"]["lag_minutes_vs_clock"],
                             slot_failures=len(failed))
-            # labelled fallback where GSE was unreachable or its reply unusable; not for a 404
+            # labelled fallback where GSE was unreachable or its reply unusable; not for a 404, except
+            # for the latest slot GSE itself named: that one is needed for freshness (failover)
+            latest_key = report["checks"].get("latest_slot")
             for key, meta in failed:
-                if classes[key] not in FALLBACK or not budget.allows():
+                wanted = classes[key] in FALLBACK or (key == latest_key and classes[key] == "not_found")
+                if not wanted or not budget.allows():
                     continue
                 record, pmeta = pipeworx.grid_at(key, budget, http)
                 store.log("pipeworx", "actual", key, pmeta, record is not None)
@@ -435,8 +438,12 @@ def run(mode, days=1, forecast_days=7, pipeworx_calls=3, refresh=False, db=None,
     summarise(store, report)
     if mode != "crosscheck":
         gates = acceptance(report, store)
+        # Overall acceptance: the fatal gates only (a validated fresh record from either channel).
+        # GSE's own health is judged separately and never decides acceptance (QA/CENTRAL 2026-12-12).
+        fatal_failed = [n for n, g in gates.items() if g["fatal"] and not g["ok"]]
         state, failed_gates = gse_state(gates, report)
-        report["acceptance"] = {"passed": not failed_gates, "failed": failed_gates, "gates": gates}
+        report["acceptance"] = {"passed": not fatal_failed, "failed": fatal_failed, "gates": gates,
+                                "accepted_channel": (report["checks"].get("accepted_candidate") or {}).get("channel")}
         gse_info["status"] = state
         gse_info["failed_gates"] = failed_gates
         if state == "ok":

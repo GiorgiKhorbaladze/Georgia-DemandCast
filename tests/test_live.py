@@ -1093,5 +1093,70 @@ class AuditDecember12Health(unittest.TestCase):
         self.assertEqual(self.state(None, latest=None)[0], "down")
 
 
+class FailoverEndToEnd(unittest.TestCase):
+    """CENTRAL 2026-12-12: end-to-end through run(): a missing or malformed latest GSE payload with a
+    fresh Pipeworx fallback reports GSE truthfully (never ok); a later healthy run recovers to ok."""
+
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.dir = Path(self.temp.name)
+        self.now = datetime(2026, 12, 5, 14, 1)
+        self.latest = datetime(2026, 12, 5, 13, 57)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def go(self, http, now):
+        return run("probe", db=self.dir / "live.sqlite", status_path=self.dir / "status.json", http=http,
+                   now=now, forecast_days=0)
+
+    def check_failover(self, **broken):
+        report = self.go(FakeHTTP(self.latest, **broken), self.now)
+        gse = report["status"]["channels"]["gse"]
+        candidate = report["checks"].get("accepted_candidate") or {}
+        self.assertNotEqual(gse["status"], "ok", (broken, candidate))
+        self.assertIn(gse["status"], ("degraded", "down"))
+        # the run itself passes, on a validated fresh Pipeworx record; GSE's state is reported apart
+        self.assertTrue(report["acceptance"]["passed"], report["acceptance"]["failed"])
+        self.assertEqual(report["acceptance"]["accepted_channel"], "pipeworx")
+        self.assertEqual(candidate.get("key"), slot_key(self.latest))
+        self.assertLessEqual(candidate["lag_minutes"], 15)
+        self.assertNotIn("gse_latest_payload_not_stored", report["acceptance"]["failed"])
+        self.assertIn("gse_latest_payload_not_stored", gse["failed_gates"])
+        self.assertEqual(gse["last_success_utc"], "")
+        return report
+
+    def test_missing_latest_gse_payload_with_fresh_fallback(self):
+        report = self.check_failover(missing={slot_key(self.latest)})
+        self.assertEqual(report["status"]["channels"]["gse"]["status"], "degraded")
+
+    def test_malformed_latest_gse_payload_with_fresh_fallback(self):
+        report = self.check_failover(garbled={slot_key(self.latest)})
+        self.assertEqual(report["status"]["channels"]["gse"]["status"], "degraded")
+
+    def test_wrong_time_latest_gse_payload_is_not_ok(self):
+        report = self.check_failover(wrong_time={slot_key(self.latest)})
+        self.assertEqual(report["status"]["channels"]["gse"]["status"], "degraded")
+
+    def test_older_404_slots_keep_source_gap_evidence_without_fallback(self):
+        older = slot_key(self.latest - timedelta(minutes=30))
+        report = self.go(FakeHTTP(self.latest, missing={older}), self.now)
+        self.assertTrue(report["acceptance"]["passed"])
+        self.assertEqual(report["acceptance"]["accepted_channel"], "gse")
+        # a failed slot inside the window marks GSE degraded (existing rule), never a fallback
+        self.assertEqual(report["status"]["channels"]["gse"]["status"], "degraded")
+        self.assertNotIn(older, [f["key"] for f in report["fallback_used"] if f["kind"] == "actual"])
+
+    def test_recovery_after_failover_returns_gse_to_ok(self):
+        first = self.check_failover(missing={slot_key(self.latest)})
+        self.assertEqual(first["status"]["channels"]["gse"]["last_success_utc"], "")
+        later_latest = self.latest + timedelta(minutes=3)
+        second = self.go(FakeHTTP(later_latest), later_latest + timedelta(minutes=4))
+        self.assertTrue(second["acceptance"]["passed"], second["acceptance"])
+        self.assertEqual(second["checks"]["accepted_candidate"]["channel"], "gse")
+        self.assertEqual(second["status"]["channels"]["gse"]["status"], "ok")
+        self.assertNotEqual(second["status"]["channels"]["gse"]["last_success_utc"], "")
+
+
 if __name__ == "__main__":
     unittest.main()
