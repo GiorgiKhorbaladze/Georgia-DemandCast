@@ -22,6 +22,7 @@ class Context:
     archive: object = None            # datasource.Archive or None
     results: dict = field(default_factory=dict)
     today: object = None              # date used for freshness, UTC
+    live: dict = None                 # src.live.dashboard_feed.load(...) result, after the viewer gate
 
     @property
     def frame(self):
@@ -146,8 +147,7 @@ def actual(ctx):
     ka = ctx.ka
     st.subheader(T(ka, "ფაქტობრივი მოთხოვნა", "Actual Demand"))
     status_badges(ctx)
-    empty(ka, "ოპერატიული (3-წუთიანი) მონაცემები ამ ვერსიაში ჯერ არ არის ჩართული: GSE-ის პირდაპირი მიღება ელოდება PR #8-ის დამოუკიდებელ QA-ს.",
-          "Live (3-minute) data is not connected in this version: direct GSE ingestion awaits independent QA of PR #8.")
+    live_section(ctx)
     if ctx.frame is None:
         _no_archive(ctx)
         return
@@ -180,6 +180,50 @@ def actual(ctx):
             (T(ka, "მაქსიმუმი", "Peak"), fmt(part.source_value.max()), ""),
             (T(ka, "მინიმუმი", "Minimum"), fmt(part.source_value.min()), ""),
         ])
+
+
+LIVE_STATES = {
+    "missing": ("ოპერატიული საცავი არ არის დაკავშირებული: მონაცემები არ ჩანს.", "No live store is connected: no live data is shown.", "off"),
+    "unreadable": ("ოპერატიული საცავი ვერ წაიკითხა.", "The live store could not be read.", "bad"),
+    "empty": ("ოპერატიულ საცავში ფაქტობრივი ჩანაწერები ჯერ არ არის.", "The live store holds no actual records yet.", "warn"),
+    "stale": ("ოპერატიული მონაცემები მოძველებულია.", "Live data is stale.", "warn"),
+    "degraded": ("ოპერატიული მონაცემები შეზღუდულია (არასრული საათი ან სარეზერვო არხი).", "Live data is degraded (incomplete hour or failover channel).", "warn"),
+    "ok": ("ოპერატიული მონაცემები განახლებულია.", "Live data is current.", "ok"),
+}
+
+
+def live_section(ctx):
+    """Live hourly means from the read-only store bridge. Research display: the 3-minute series
+    is not confirmed to match the historical demand definition, and the hour convention is UNCONFIRMED."""
+    ka = ctx.ka
+    st.markdown("##### " + T(ka, "ოპერატიული მონაცემები (GSE, 3-წუთიანი → საათური)", "Live data (GSE, 3-minute → hourly)"))
+    feed = ctx.live or {"state": "missing", "hours": []}
+    ka_text, en_text, level = LIVE_STATES.get(feed["state"], LIVE_STATES["unreadable"])
+    items = [(T(ka, ka_text, en_text), level)]
+    if feed.get("latest_slot"):
+        lag = feed.get("lag_minutes")
+        items += [(T(ka, f"ბოლო სლოტი {feed['latest_slot']} (თბილისი)", f"Latest slot {feed['latest_slot']} (Tbilisi)"), level),
+                  (T(ka, f"დაყოვნება {lag:,.0f} წთ", f"Lag {lag:,.0f} min") if lag is not None else "-", level),
+                  (T(ka, f"არხი: {feed['latest_channel']}", f"Channel: {feed['latest_channel']}"), "ok" if feed["latest_channel"] == "gse" else "warn")]
+    badges(items)
+    if not feed["hours"]:
+        return
+    hours = pd.DataFrame(feed["hours"])
+    fig = go.Figure()
+    x = pd.to_datetime(hours.date) + pd.to_timedelta(hours.hour_label - 1, unit="h")
+    fig.add_scatter(x=x, y=hours["mean"], name=T(ka, "საათური საშუალო", "Hourly mean"), line=dict(color=TEAL, width=2))
+    bad = hours[~hours.complete]
+    if len(bad):
+        fig.add_scatter(x=x[~hours.complete], y=bad["mean"], mode="markers", name=T(ka, "არასრული საათი", "Incomplete hour"),
+                        marker=dict(color=AMBER, size=8))
+    chart(style(fig, T(ka, "ბოლო საათები (ოპერატიული)", "Recent hours (live)"), 320), "act_live")
+    shown = hours[["date", "hour_label", "mean", "slots", "complete", "channels"]].copy()
+    shown["channels"] = shown.channels.map(lambda c: ", ".join(f"{k}:{v}" for k, v in c.items()))
+    st.dataframe(shown.iloc[::-1], hide_index=True)
+    st.caption(T(ka, f"წყარო: GSE-ის 3-წუთიანი ექსპორტი (სარეზერვო: Pipeworx); მიღების დრო (UTC): {feed.get('latest_received_utc', '-')}. "
+                     "საათის კონვენცია (ბოლოს მთავრდება) და ისტორიულ არქივთან თანხვედრა დადასტურებული არ არის; გამოტოვებული სლოტები არ ივსება.",
+                 f"Source: GSE 3-minute export (failover: Pipeworx); received (UTC): {feed.get('latest_received_utc', '-')}. "
+                 "Hour convention ('end') and equivalence with the historical archive are UNCONFIRMED; missing slots are never filled."))
 
 
 # ---------------- 3. Forecasts ----------------

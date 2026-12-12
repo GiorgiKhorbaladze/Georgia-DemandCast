@@ -1,4 +1,5 @@
 """Dashboard states, checked with Streamlit's AppTest on synthetic archives."""
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -25,10 +26,12 @@ class Dashboard(unittest.TestCase):
         self.temp = TemporaryDirectory()
         self.path = Path(self.temp.name) / "demand.csv"
         os.environ["DEMANDCAST_ARCHIVE"] = str(self.path)
+        os.environ["DEMANDCAST_LIVE_STATUS"] = str(Path(self.temp.name) / "status.json")
         os.environ["DEMANDCAST_ALLOW_LOCAL_UNGATED"] = "1"
 
     def tearDown(self):
         os.environ.pop("DEMANDCAST_ARCHIVE", None)
+        os.environ.pop("DEMANDCAST_LIVE_STATUS", None)
         os.environ.pop("DEMANDCAST_ALLOW_LOCAL_UNGATED", None)
         self.temp.cleanup()
 
@@ -38,6 +41,34 @@ class Dashboard(unittest.TestCase):
             app = app.sidebar.radio[0].set_value("English").run()
         self.assertFalse(app.exception, app.exception)
         return app
+
+    def test_channel_panel_without_status_explains_how_to_probe(self):
+        app = self.run_app(english=True)
+        self.assertIn("src.live.collect probe", " ".join(i.value for i in app.sidebar.info))
+
+    def test_channel_panel_shows_both_channels_with_lag_and_last_success(self):
+        Path(os.environ["DEMANDCAST_LIVE_STATUS"]).write_text(json.dumps({
+            "priority": ["gse", "pipeworx"], "channels": {
+                "gse": {"status": "ok", "last_success_utc": "2026-12-05T10:00:00Z", "latest_actual_slot": "2026-12-05T13:57"},
+                "pipeworx": {"status": "degraded", "last_success_utc": "2026-12-05T09:00:00Z",
+                             "latest_actual_slot": "2026-12-05T12:57", "budget": {"remaining": 47, "limit": 50}}}}),
+            encoding="utf-8")
+        app = self.run_app(english=True)
+        text = " ".join(m.value for m in app.sidebar.markdown) + " ".join(c.value for c in app.sidebar.caption)
+        for expected in ("A · GSE (official, primary)", "B · Pipeworx (reserve, third party)", "2026-12-05 14:00",
+                         "2026-12-05 13:57", "Actual data lag", "47/50", "UNCONFIRMED"):
+            self.assertIn(expected, text)
+
+    def test_channel_panel_is_hidden_before_the_viewer_gate(self):
+        Path(os.environ["DEMANDCAST_LIVE_STATUS"]).write_text(json.dumps({
+            "priority": ["gse"], "channels": {"gse": {"status": "ok", "latest_actual_slot": "2026-12-05T13:57"}}}),
+            encoding="utf-8")
+        os.environ.pop("DEMANDCAST_ALLOW_LOCAL_UNGATED", None)
+        app = AppTest.from_file(APP, default_timeout=30).run()
+        self.assertFalse(app.exception, app.exception)
+        text = " ".join(m.value for m in app.sidebar.markdown) + " ".join(c.value for c in app.sidebar.caption)
+        self.assertNotIn("2026-12-05 13:57", text)
+        self.assertNotIn("GSE", text)
 
     def test_missing_archive_shows_bilingual_info(self):
         self.assertIn("ისტორიული მონაცემები ჯერ დაკავშირებული არ არის", self.run_app().info[0].value)

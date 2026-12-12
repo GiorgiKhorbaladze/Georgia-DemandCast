@@ -11,6 +11,8 @@ docs/private-audit.csv
 *.rar
 *.parquet
 *.duckdb
+*.sqlite
+*.sqlite-journal
 *.csv
 # Secrets and local environments.
 .env
