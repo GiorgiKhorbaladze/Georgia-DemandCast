@@ -94,6 +94,25 @@ class Sensitivity(unittest.TestCase):
         self.assertGreater(weights["tbilisi"], 0.8)
         self.assertAlmostEqual(sum(weights.values()), 1.0)
 
+    def test_weightings_are_compared_on_the_same_holdout_days(self):
+        # QA #11 P3: one weighting has no temperature for part of 2024; its own MAE would be on fewer days
+        days, temp = synthetic()
+        hours = pd.date_range("2021-01-01", periods=len(temp) * 24, freq="h")
+        good = pd.DataFrame({"time": hours, "region": "tbilisi", "temperature_2m": np.repeat(temp.to_numpy(), 24)})
+        gappy = good.assign(region="kutaisi").copy()
+        gap = (gappy.time >= "2024-01-01") & (gappy.time < "2024-07-01")
+        gappy.loc[gap, "temperature_2m"] = np.nan
+        weather = pd.concat([good, gappy])
+        results, best, summary = analysis.compare_weightings(
+            days, weather, {"full": {"tbilisi": 1.0}, "gappy": {"kutaisi": 1.0}}, [2021, 2022, 2023], 2024)
+        self.assertLess(results["gappy"]["holdout_days"], results["full"]["holdout_days"])
+        self.assertEqual(summary["common_days"], results["gappy"]["holdout_days"])
+        self.assertEqual(results["full"]["common_days"], results["gappy"]["common_days"])
+        self.assertLess(summary["common_days"], summary["holdout_days_total"])
+        self.assertIn("exploratory", summary["selection"])
+        self.assertIn(best, ("full", "gappy"))
+        self.assertNotIn("_errors", results["full"])
+
 
 if __name__ == "__main__":
     unittest.main()

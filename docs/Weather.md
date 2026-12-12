@@ -44,6 +44,12 @@ Daily mean demand, training years 2021-2024, holdout 2025, no holidays applied:
 | Tbilisi only | 15.5 / 18.0 | 0.756 | 25.2 | 31.1 | 89.6 | -64.2 |
 | NNLS (train) | 16.5 / 19.0 | 0.774 | 25.2 | 35.6 | 87.3 | -63.5 |
 
+All three weightings are scored on the **same** 365 holdout days (common sample; re-run
+2026-12-12 after QA #11 P3, figures unchanged: no weighting had missing days in 2025). The code
+now always scores on the common days and reports `holdout_days`, `common_days` and `common_mae`.
+Choosing the weighting with the lowest 2025 MAE is **exploratory**: 2025 is then used to choose,
+so it is not an independent validation of the chosen weighting.
+
 Slopes are source units of daily mean demand per °C. Reading (inference, for review):
 - Temperature explains about three quarters of the daily variation together with weekday
   and year levels; demand rises below about 16 °C and above about 19 °C.
