@@ -148,13 +148,18 @@ $$;
 
 -- ---------- public read-only projection ----------
 CREATE OR REPLACE VIEW public_observations AS
-  SELECT o.dataset, o.source_date, o.hour_label, o.value FROM observations_current o
+  SELECT o.dataset, o.source_date, o.hour_label, o.value, o.workbook_sha256 FROM observations_current o
   JOIN datasets d ON d.name = o.dataset WHERE d.published;
+
+-- live channels are published as datasets too: 'live_gse' (actuals) and 'gse_day_ahead' (forecasts)
+CREATE OR REPLACE VIEW public_live AS
+  SELECT l.kind, l.key, l.channel, l.content, l.received_utc, l.source_last_modified_utc FROM live_current l
+  JOIN datasets d ON d.name = CASE l.kind WHEN 'actual' THEN 'live_gse' ELSE 'gse_day_ahead' END WHERE d.published;
 
 -- ---------- grants ----------
 REVOKE ALL ON ALL TABLES IN SCHEMA demandcast FROM PUBLIC;
 GRANT USAGE ON SCHEMA demandcast TO demandcast_reader, demandcast_ingest;
-GRANT SELECT ON public_observations TO demandcast_reader;
+GRANT SELECT ON public_observations, public_live TO demandcast_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA demandcast TO demandcast_ingest;
 GRANT INSERT ON ingest_batches, observations, live_records TO demandcast_ingest;
 GRANT USAGE ON SEQUENCE live_records_id_seq TO demandcast_ingest;

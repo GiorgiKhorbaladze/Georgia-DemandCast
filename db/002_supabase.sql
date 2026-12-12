@@ -8,7 +8,10 @@ DO $$ BEGIN
   IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN GRANT demandcast_reader TO anon; END IF;
   IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticated') THEN GRANT demandcast_reader TO authenticated; END IF;
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'demandcast_writer') THEN
-    CREATE ROLE demandcast_writer LOGIN IN ROLE demandcast_ingest;   -- password: ALTER ROLE ... PASSWORD, by the owner
+    CREATE ROLE demandcast_writer LOGIN IN ROLE demandcast_ingest;   -- GitHub Actions; password set by the owner
+  END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'demandcast_app') THEN
+    CREATE ROLE demandcast_app LOGIN IN ROLE demandcast_reader;      -- the public Streamlit app: read-only
   END IF;
 END $$;
 

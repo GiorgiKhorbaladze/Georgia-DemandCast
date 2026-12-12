@@ -99,6 +99,47 @@ def issue_forecast(conn, model, model_version, horizon, input_cutoff, values, we
         return conn.execute("SELECT issue_forecast(%s::jsonb)", (json.dumps(payload),)).fetchone()[0]
 
 
+def sync_sqlite(conn, path):
+    """Copy live records from the runner's SQLite store (src/live/store.py `records`) into
+    live_records. Idempotent: the (channel, kind, key, content_sha256) key makes repeats no-ops.
+    Content and its hash are carried over unchanged. Returns the number of new rows."""
+    import sqlite3
+    src = sqlite3.connect(f"file:{Path(path)}?mode=ro", uri=True)
+    try:
+        rows = src.execute("SELECT channel, kind, key, content, content_sha256, source_url, last_modified_utc "
+                           "FROM records ORDER BY id").fetchall()
+    finally:
+        src.close()
+    added = 0
+    with conn.transaction():
+        for channel, kind, key, content, sha, url, modified in rows:
+            cur = conn.execute("INSERT INTO live_records (channel, kind, key, content, content_sha256, source_url, "
+                               "source_last_modified_utc) VALUES (%s, %s, %s, %s::jsonb, %s, %s, %s) "
+                               "ON CONFLICT (channel, kind, key, content_sha256) DO NOTHING",
+                               (channel, kind, key, content, sha, url, modified or None))
+            added += cur.rowcount
+    return added
+
+
+def public_archive_text(conn, dataset="historical"):
+    """The published archive as the dashboard's CSV text (header of src/datasource.py). Values are
+    NUMERIC rendered as text, so the source digits come back exactly. Read-only role suffices."""
+    rows = conn.execute("SELECT source_date::text, hour_label::text, value::text, workbook_sha256 "
+                        "FROM demandcast.public_observations p WHERE dataset = %s ORDER BY p.source_date, p.hour_label",
+                        (dataset,)).fetchall()
+    conn.rollback()
+    if not rows:
+        return None
+    return "source_date,source_hour,source_value,workbook_sha256\n" + "".join(",".join(r) + "\n" for r in rows)
+
+
+def last_received(conn):
+    """Newest receipt time of published live data (UTC), for the freshness display."""
+    value = conn.execute("SELECT max(received_utc) FROM demandcast.public_live").fetchone()[0]
+    conn.rollback()
+    return value
+
+
 def storage_report(conn, limit_mb=500):
     return conn.execute("SELECT object, bytes, share_of_limit FROM storage_report(%s) ORDER BY bytes DESC",
                         (limit_mb,)).fetchall()
@@ -142,11 +183,12 @@ def restore(conn, folder):
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["schema", "import", "report", "backup", "restore"])
+    parser.add_argument("command", choices=["schema", "import", "sync-live", "report", "backup", "restore"])
     parser.add_argument("--dsn")
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--dataset", default="historical")
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--sqlite", type=Path)
     parser.add_argument("--from", dest="source", type=Path)
     args = parser.parse_args(argv)
     conn = connect(args.dsn)
@@ -155,6 +197,8 @@ def main(argv=None):
     elif args.command == "import":
         register_dataset(conn, args.dataset, "hourly archive")
         print(import_archive(conn, args.archive.read_text(encoding="utf-8"), args.dataset))
+    elif args.command == "sync-live":
+        print({"new_live_records": sync_sqlite(conn, args.sqlite)})
     elif args.command == "report":
         for row in storage_report(conn):
             print(*row)

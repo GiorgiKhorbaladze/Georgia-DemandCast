@@ -28,7 +28,7 @@ class PgStore(unittest.TestCase):
         self.conn = pgstore.connect(DSN)
         self.conn.execute("DROP SCHEMA IF EXISTS demandcast CASCADE")
         self.conn.commit()
-        pgstore.apply_schema(self.conn)
+        pgstore.apply_schema(self.conn, pgstore.SCHEMA_FILES + [pgstore.ROOT / "db/002_supabase.sql"])
         pgstore.register_dataset(self.conn, "synthetic", "synthetic test archive")
 
     def tearDown(self):
@@ -135,6 +135,69 @@ class PgStore(unittest.TestCase):
                 f.write("x\n")
             with self.assertRaises(ValueError):
                 self.pg.restore(self.conn, folder)
+
+    def test_sync_sqlite_idempotent_and_unchanged(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "live.sqlite")
+            db = sqlite3.connect(path)
+            db.execute("CREATE TABLE records (id INTEGER PRIMARY KEY, channel TEXT, kind TEXT, key TEXT, content TEXT, "
+                       "content_sha256 TEXT, source_url TEXT, last_modified_utc TEXT)")
+            db.execute("INSERT INTO records VALUES (1, 'gse', 'actual', '2025-01-01T10:00', '{\"mw\": 1234.5}', ?, NULL, NULL)",
+                       ("a" * 64,))
+            db.execute("INSERT INTO records VALUES (2, 'gse', 'forecast', '2025-01-02', '{\"h\": [1]}', ?, NULL, "
+                       "'2025-01-01T12:00:00Z')", ("b" * 64,))
+            db.commit()
+            db.close()
+            self.assertEqual(self.pg.sync_sqlite(self.conn, path), 2)
+            self.assertEqual(self.pg.sync_sqlite(self.conn, path), 0)
+        self.assertEqual(self.scalar("SELECT content_sha256 FROM live_records WHERE kind = 'actual'"), "a" * 64)
+        self.assertEqual(str(self.scalar("SELECT content->>'mw' FROM live_records WHERE kind = 'actual'")), "1234.5")
+
+    def test_public_archive_text_exact_and_published_only(self):
+        text = archive(DAY)
+        self.pg.import_archive(self.conn, text, "synthetic")
+        self.conn.commit()
+        self.assertIsNone(self.pg.public_archive_text(self.conn, "synthetic"))
+        self.conn.execute("UPDATE datasets SET published = true, approved_by = 'test', approved_on = '2025-01-02'")
+        self.conn.commit()
+        self.conn.execute("SET ROLE demandcast_app")
+        self.assertEqual(self.pg.public_archive_text(self.conn, "synthetic"), text)
+
+    def test_public_live_needs_publication(self):
+        self.pg.ingest_live(self.conn, "gse", "actual", "k", {"mw": 1})
+        self.conn.commit()
+        self.assertIsNone(self.pg.last_received(self.conn))
+        self.conn.execute("INSERT INTO datasets VALUES ('live_gse', 'GSE actuals', true, 'test', '2025-01-02')")
+        self.conn.commit()
+        self.assertIsNotNone(self.pg.last_received(self.conn))
+
+    def test_app_role_is_read_only(self):
+        import psycopg
+        self.conn.execute("SET ROLE demandcast_app")
+        for sql in ("SELECT * FROM live_records", "INSERT INTO datasets VALUES ('x', 'y')", "SELECT issue_forecast('{}')"):
+            with self.assertRaises(psycopg.Error, msg=sql):
+                self.conn.execute(sql)
+            self.conn.rollback()
+            self.conn.execute("SET ROLE demandcast_app")
+
+    def test_dashboard_reads_published_archive(self):
+        from src import datasource
+        self.pg.import_archive(self.conn, archive(DAY), "synthetic")
+        self.conn.execute("UPDATE datasets SET published = true, approved_by = 'test', approved_on = '2025-01-02'")
+        self.conn.commit()
+        archive_, problems = datasource.resolve(secrets={"postgres": {"dsn_readonly": DSN, "dataset": "synthetic"}},
+                                                env={"DEMANDCAST_ARCHIVE": "/nonexistent"})
+        self.assertEqual(archive_.origin, "postgres")
+        self.assertEqual(archive_.text, archive(DAY))
+
+    def test_dashboard_unreachable_postgres_does_not_leak_dsn(self):
+        from src import datasource
+        secret = "postgresql://u:topsecret@127.0.0.1:1/db?connect_timeout=2"
+        archive_, problems = datasource.resolve(secrets={"postgres": {"dsn_readonly": secret}},
+                                                env={"DEMANDCAST_ARCHIVE": "/nonexistent"})
+        self.assertIsNone(archive_)
+        self.assertNotIn("topsecret", repr(problems))
 
     def test_storage_report(self):
         rows = self.pg.storage_report(self.conn, 500)
