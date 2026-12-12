@@ -652,7 +652,7 @@ METHODOLOGY_KA = """
 
 **ნაწილობრივი წელი.** ნაწილობრივი წელი სრულ წელს არ ედარება: წლიური ზრდა და CAGR ითვლება მხოლოდ სრულ წლებზე, ხოლო შედარება ხდება იგივე კალენდარული პერიოდით.
 
-**სისტემური მოვლენები.** ავარიის თარიღები (2026-07-24, 2026-07-25, 2026-08-05) დადასტურებულია მფლობელის მიერ; საათობრივი საზღვრები მხოლოდ კანდიდატებია (ნორმალურ დღეებთან თანაფარდობის წესი). საათის ნიშნული არ არის მოვლენის დაწყების დრო. ფაქტობრივი მნიშვნელობები არასოდეს იშლება და არ იცვლება; „მოსალოდნელი ნორმალური“ სერია შეფასებაა.
+**სისტემური მოვლენები.** ავარიის თარიღები მფლობელის მიერ დადასტურებულია და ინახება კერძო რეესტრში; საათობრივი საზღვრები მხოლოდ კანდიდატებია (ნორმალურ დღეებთან თანაფარდობის წესი). საათის ნიშნული არ არის მოვლენის დაწყების დრო. ფაქტობრივი მნიშვნელობები არასოდეს იშლება და არ იცვლება; „მოსალოდნელი ნორმალური“ სერია შეფასებაა.
 
 **დასადასტურებელი საკითხები.** ერთეული, მოთხოვნის განმარტება და საათის კონვენცია (ნიშნულები 1-24) დადასტურებული არ არის, სანამ არ აისახება `docs/Source-Discovery.md`-ში. ამიტომ საათის ნიშნულები არ გარდაიქმნება საათობრივ დროის ნიშნულებად.
 
@@ -670,7 +670,7 @@ METHODOLOGY_EN = """
 
 **Partial year.** A partial year is never compared with a full year: annual growth and CAGR use complete years only; comparisons use the same calendar period.
 
-**System events.** Blackout dates (2026-07-24, 2026-07-25, 2026-08-05) are confirmed by the owner; hour bounds are CANDIDATES only (ratio to normal days). An hour label is not the event start time. Actual values are never removed or changed; the 'expected normal' series is an ESTIMATE.
+**System events.** Blackout dates are confirmed by the owner and kept in a private registry; hour bounds are CANDIDATES only (ratio to normal days). An hour label is not the event start time. Actual values are never removed or changed; the 'expected normal' series is an ESTIMATE.
 
 **Open items.** The unit, the demand definition and the hour convention (labels 1-24) are UNCONFIRMED until documented in `docs/Source-Discovery.md`. Hour labels are therefore never turned into clock timestamps.
 
