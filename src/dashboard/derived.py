@@ -24,18 +24,22 @@ def _session_cached(name, compute, sha256, *args):
 
 def tables(sha256, frame, use_holidays=False, origin=None):
     if origin == "upload":
-        return _session_cached("tables", lambda: _tables.__wrapped__(sha256, frame, use_holidays), sha256, use_holidays)
+        return _session_cached("tables", lambda: compute_tables(frame, use_holidays), sha256, use_holidays)
     return _tables(sha256, frame, use_holidays)
 
 
 def quality(sha256, frame, origin=None):
     if origin == "upload":
-        return _session_cached("quality", lambda: _quality.__wrapped__(sha256, frame), sha256)
+        return _session_cached("quality", lambda: compute_quality(frame), sha256)
     return _quality(sha256, frame)
 
 
 @st.cache_data(show_spinner=False, max_entries=4)
 def _tables(sha256, _frame, use_holidays=False):
+    return compute_tables(_frame, use_holidays)
+
+
+def compute_tables(_frame, use_holidays=False):
     years = sorted(_frame.source_date.dt.year.unique())
     holidays = holiday_dates(years) if use_holidays else ()
     data = analytics.prepare(_frame, holidays)
@@ -59,6 +63,10 @@ def _tables(sha256, _frame, use_holidays=False):
 
 @st.cache_data(show_spinner=False, max_entries=4)
 def _quality(sha256, _frame):
+    return compute_quality(_frame)
+
+
+def compute_quality(_frame):
     """Completeness and plausibility checks. Flags are for review: nothing is removed."""
     frame = _frame
     first, last = frame.source_date.min(), frame.source_date.max()
