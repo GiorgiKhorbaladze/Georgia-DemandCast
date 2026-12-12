@@ -53,6 +53,9 @@ if da_ok:
     day_ahead = dashboard_feed.load_day_ahead_postgres(_pg) if _pg else dashboard_feed.load_day_ahead(live_db)
 else:
     day_ahead = {"state": "not_approved", "days": []}
+if gate == "public" and public.approved("direct_gse"):
+    from src.published import direct_feeds
+    live, day_ahead = direct_feeds()
 results = get_results(gate) or {}
 RENDER[page](Context(ka=ka, archive=archive, results=results, live=live, day_ahead=day_ahead, public=gate == "public"))
 with st.sidebar.expander(T(ka, "სისტემის სტატუსი", "System status")):
