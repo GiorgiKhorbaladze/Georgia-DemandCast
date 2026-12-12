@@ -174,6 +174,12 @@ def control_report(path):
             "days": rows}
 
 
+def workbook_observations(path):
+    """The one dispatcher for every entry point (CLI build and dashboard upload): headed
+    (2026-layout) workbooks use headed_observations, all others the original strict parser."""
+    return headed_observations(path) if is_headed(path) else observations(path)
+
+
 def is_headed(path):
     """A 2026-layout workbook: its first sheet carries a Deviation column."""
     book = load_workbook(path, read_only=True, data_only=True)
@@ -201,7 +207,7 @@ def build(root):
             for path in files:
                 # 2021-2025 keep their own strict parser (unchanged bytes); headed files use the
                 # header-driven parser. A year must appear once.
-                writer.writerows(headed_observations(path) if is_headed(path) else observations(path))
+                writer.writerows(workbook_observations(path))
         except BaseException:
             temp_path.unlink()
             raise

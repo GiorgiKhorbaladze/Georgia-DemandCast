@@ -47,18 +47,36 @@ Intervals calibrated on 2025 residuals: 80% coverage 0.75-0.79 on 2026 (slightly
 blackout hours.
 
 ## 4. Slices and blackout treatments (`src/forecast/blackout_study.py`)
-Slices by target hour: normal 6,648 h, blackout 7 h, recovery 3 h, after7 (normal hours within 7 days
-after an event) 357 h. Blackout hours are not forecastable by any model (MAE ≈ 1,200-1,300) and must be
-reported separately, never mixed into a headline figure without a note.
+Slices by target hour now partition every hour (QA 2026-12-12): normal, event_day_normal (NORMAL hours
+on the three event days), blackout, recovery, after7 (NORMAL hours in the 7 days after an event day,
+event days excluded), suspected_anomaly. Hours in 2026: 6,648 + 62 + 7 + 3 + 336 + 0 = 7,056.
+The earlier after7 (357 h) included the 21 NORMAL hours of 25.07, which is itself an event day.
+The complete regime table (`events.regimes`) labels every hour of the archive; the slices are its
+target-hour view for the test period only.
 
-Treatments (A all data, B exclude flagged training targets, C weight 0.1, D estimated-normal history):
-- B and C change almost nothing (10 flagged hours among ~50,000 training targets).
-- D removes most of the lag contamination after events: after7 MAE, rolling 24h ridge 73.9 -> 48.9,
-  daily naive 84.7 -> 57.1; day-ahead daily naive 93.7 -> 66.1, ridge 82.5 -> 62.4, LightGBM 70.7 -> 61.0.
-  Normal-slice MAE is unchanged; full MAE improves by about 1-2%.
-- Conclusion (research): the damage comes from lag24/lag168 and recent means reading blackout hours as
-  history. Replacing them in model inputs with a labelled estimate helps; scoring stays on actuals.
-  D in operation would need the event flagged in near real time; that is not available today.
+Sample counts (pairs / origins, every model of the horizon on the same grid):
+
+| Horizon | full | normal | event_day_normal | blackout | recovery | after7 |
+|---|---|---|---|---|---|---|
+| Rolling 24h | 169,344 / 7,079 | 159,552 / 6,717 | 1,488 / 114 | 168 / 76 | 72 / 72 | 8,064 / 382 |
+| Fixed day-ahead | 7,056 / 294 | 6,648 / 277 | 62 / 3 | 7 / 3 | 3 / 3 | 336 / 14 |
+| 7 days | 49,392 / 300 | 46,536 / 295 | 434 / 15 | 49 / 15 | 21 / 15 | 2,352 / 24 |
+| 30 days | 30,240 / 47 | 28,488 / 47 | 269 / 6 | 30 / 6 | 13 / 6 | 1,440 / 7 |
+
+Blackout and recovery slices are tiny (3 events); their MAE (≈ 1,200-1,300 on blackout hours) only
+shows that no model forecasts an outage. They are reported apart, never inside a headline figure.
+
+Treatments: A all data; B exclude flagged training targets; C weight 0.1; D estimated-normal history.
+- B and C change little (10 flagged hours among ~50,000 training targets); C helps LightGBM day-ahead
+  after events (after7 66.5 -> 62.9).
+- **D is an ORACLE SENSITIVITY, not a deployable method.** The retrospective registry has no
+  verifiable known_at / receipt time and flags are selected by hour position, so D assumes the event
+  was known when the hour was observed. D is excluded from deployable performance and model
+  selection. Under that assumption, after7 MAE: rolling 24h daily naive 75.5 -> 58.3, ridge 67.2 -> 48.6,
+  LightGBM 56.4 -> 51.5; day-ahead ridge 76.4 -> 60.1, LightGBM 66.5 -> 57.3.
+- Reading: the damage after an event comes from lag24/lag168 and recent means. A deployable version
+  needs a real-time, time-stamped event flag (not available today); CENTRAL decides whether to build one.
+- Weather is the Open-Meteo previous_runs day-2 lead-time proxy without exact receipt provenance.
 
 ## 5. Temperatures in the workbook
 2026: complete (294/294), integers, tmax ≥ tmean everywhere. Against the Open-Meteo 10-point mean:

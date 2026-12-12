@@ -3,8 +3,14 @@
     python -m src.forecast.blackout_study --archive <private demand.csv> --run <folder of the frozen
         test2026 run> --calibration <folder of the 2025 test run> --out <private folder>
 
-Slices (by target hour): full, normal (NORMAL and not within 7 days after a blackout day),
-blackout, recovery, after7 (NORMAL hours in the 7 days after a blackout day: lag contamination).
+Slices (by target hour) partition `full`: normal (NORMAL, not on an event day and not within 7 days
+after one), event_day_normal (NORMAL hours on an event day), blackout, recovery, after7 (NORMAL hours
+in the 7 days after an event day: lag contamination), suspected_anomaly (review flags). Each slice reports n pairs and origins.
+
+Treatment D is an ORACLE SENSITIVITY only: the retrospective registry has no verifiable known_at /
+receipt time, and flags and estimates are selected by hour position. D is excluded from deployable
+performance and from model selection. Weather is the Open-Meteo previous_runs day-2 lead-time proxy,
+without exact receipt provenance.
 Regimes come from src.events (dates CONFIRMED by the owner, hour bounds are CANDIDATES from a ratio
 rule). Every score is against ACTUAL values; the treatment changes only what the model learns from
 (B, C) or reads as history (D). Outputs stay private; nothing here issues a forecast.
@@ -37,9 +43,16 @@ def slices(series, table):
     after = np.zeros(series.n, bool)
     for d in event_days:
         after |= (day > d) & (day <= d + AFTER_DAYS)
-    normal = (regime == "NORMAL") & ~after & ~np.isin(day, event_days)
-    return {"full": np.ones(series.n, bool), "normal": normal, "blackout": regime == "BLACKOUT",
-            "recovery": regime == "RECOVERY", "after7": after & (regime == "NORMAL")}
+    on_event_day = np.isin(day, event_days)
+    normal = (regime == "NORMAL") & ~after & ~on_event_day
+    masks = {"full": np.ones(series.n, bool), "normal": normal,
+             "event_day_normal": (regime == "NORMAL") & on_event_day, "blackout": regime == "BLACKOUT",
+             "recovery": regime == "RECOVERY", "after7": after & (regime == "NORMAL") & ~on_event_day,
+             "suspected_anomaly": regime == "SUSPECTED_ANOMALY"}
+    parts = sum(masks[k].astype(int) for k in masks if k != "full")
+    if (parts != 1).any():
+        raise ValueError("slices must partition the series")
+    return masks
 
 
 def sliced(actual, forecast, cutoffs, targets, masks, peak_by):
@@ -47,9 +60,10 @@ def sliced(actual, forecast, cutoffs, targets, masks, peak_by):
     for name, mask in masks.items():
         m = mask[targets]
         if not m.any():
-            out[name] = {"n": 0}
+            out[name] = {"n": 0, "origins": 0}
             continue
         point = metrics(actual[m], forecast[m])
+        point["origins"] = int(len(np.unique(cutoffs[m & ~np.isnan(forecast)])))
         if name in ("full", "normal"):  # peaks need complete windows
             point.update({k: v for k, v in metrics(actual[m], forecast[m], cutoffs[m], targets[m], peak_by).items()
                           if k.startswith("peak")})
@@ -72,6 +86,8 @@ def main(argv=None):
     research, flagged = events.research_series(frame, table)
     report = {"status": "RESEARCH - not an operational forecast; units UNCONFIRMED; blackout hour bounds are "
                         "CANDIDATES (ratio rule), dates CONFIRMED by owner",
+              "treatment_D": "ORACLE SENSITIVITY: no known_at provenance for the event registry; excluded from "
+                             "deployable performance and model selection",
               "slice_hours": {k: int(v[(series.dates >= PERIODS['test2026'][0]).repeat(24)].sum()) for k, v in masks.items()},
               "frozen": {}, "treatments": {}}
     first, last = PERIODS["test2026"]
@@ -109,7 +125,7 @@ def main(argv=None):
                     continue  # no training step: B/C do not apply
                 fc = run_model(source, hname, model, cutoffs, targets, 0, None, treatment,
                                flagged if treatment in ("B", "C") else None)
-                key = f"{treatment}:{model}"
+                key = f"{treatment}:{model}" + (" (oracle)" if treatment == "D" else "")
                 report["treatments"][hname][key] = sliced(actual, fc, cutoffs, targets, masks, peak_by)
                 print(hname, key, round(report["treatments"][hname][key]["full"]["mae"], 2), flush=True)
     args.out.mkdir(parents=True, exist_ok=True)

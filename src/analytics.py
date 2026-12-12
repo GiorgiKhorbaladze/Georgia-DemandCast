@@ -63,7 +63,7 @@ def annual(data):
     result["peak"], result["peak_date"], result["peak_hour_label"] = peak.value, peak.date, peak.hour_label
     result["min"], result["min_date"], result["min_hour_label"] = low.value, low.date, low.hour_label
     result["load_factor"] = result["mean"] / result["peak"]
-    calendar_hours = pd.Series([pd.Timestamp(y, 12, 31).dayofyear * 24 for y in result.index], index=result.index)
+    calendar_hours = pd.Series([pd.Timestamp(y, 12, 31).day_of_year * 24 for y in result.index], index=result.index)
     result["coverage_pct"] = result["hours"] / calendar_hours * 100
     result["complete"] = result["hours"] == calendar_hours
     # growth only between two complete consecutive years: a partial year (e.g. 2026 to October)

@@ -182,3 +182,59 @@ class PartialYear(unittest.TestCase):
         self.assertEqual(list(sp.hours), [69 * 24, 69 * 24])
         self.assertAlmostEqual(sp.loc[2026, "growth_mean_pct"], 20.0)
         self.assertEqual(sp.attrs["window"], "01-01..03-10")
+
+
+class Upload2026EndToEnd(unittest.TestCase):
+    """QA #14 P2: the dashboard upload path must accept a headed 2026 workbook, through the same
+    dispatcher as the CLI build, and only after the viewer gate."""
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.root = Path(self._dir.name)
+        (self.root / "raw/gse").mkdir(parents=True)
+        from tests.workbooks import make_workbook
+        make_workbook(self.root / "raw/gse/2025.xlsx", 2025)
+        headed_book(self.root / "raw/gse/2026.xlsx", months=2, last_day=10)
+        self.files = [(f"{y}.xlsx", (self.root / f"raw/gse/{y}.xlsx").read_bytes()) for y in (2026, 2025)]
+
+    def tearDown(self):
+        self._dir.cleanup()
+
+    def test_upload_path_equals_cli_build_for_legacy_and_headed_workbooks(self):
+        from src.ui_data import process_upload
+        ingest.build(self.root)
+        expected = (self.root / "processed/demand.csv").read_bytes().decode()
+        text = process_upload(self.files)
+        self.assertEqual(text, expected)
+        self.assertEqual(text.count("\n") - 1, (365 + 31 + 10) * 24)
+        self.assertIn("2026-01-01,1,", text)  # January accepted (the legacy parser rejected it)
+
+    def test_uploaded_2026_archive_renders_only_after_the_viewer_gate(self):
+        from src.dashboard.pages import PAGES
+        from src.ui_data import process_upload
+        from tests.test_app import data_visible, gated_app
+        text = process_upload(self.files)
+        denied = gated_app(viewer="wrong", session={"uploaded_archive": text})
+        self.assertFalse(data_visible(denied))
+        app = gated_app(session={"uploaded_archive": text})
+        for key, _, _ in PAGES:
+            app = app.sidebar.radio(key="page").set_value(key).run()
+            self.assertFalse(app.exception, key)
+            self.assertEqual(app.session_state["page"], key)
+        app = app.sidebar.radio(key="page").set_value("overview").run()
+        cards = " ".join(str(m.value) for m in app.markdown)
+        self.assertIn("2026", cards)
+        self.assertTrue(data_visible(app))
+
+
+class Slices(unittest.TestCase):
+    def test_slices_partition_every_hour_including_normal_hours_on_event_days(self):
+        from src.forecast.blackout_study import slices
+        from src.forecast.data import from_frame
+        frame, registry, day = synthetic_frame()
+        table = events.regimes(frame, registry)
+        masks = slices(from_frame(frame), table)
+        parts = sum(masks[k].sum() for k in masks if k != "full")
+        self.assertEqual(parts, masks["full"].sum())
+        self.assertEqual(masks["event_day_normal"].sum(), 24 - 3)
+        self.assertEqual(masks["after7"].sum(), 7 * 24)
