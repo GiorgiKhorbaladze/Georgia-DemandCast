@@ -1,5 +1,6 @@
 """#8 QA: gated, read-only delivery of live store records to the dashboard (synthetic data only)."""
 from datetime import datetime, timedelta, timezone
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -123,3 +124,44 @@ class DashboardEndToEnd(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PostgresReadPath(unittest.TestCase):
+    """The hosted app's path: public_live through the read-only login (stubbed connection here;
+    the real-database round trip runs in the PostgreSQL CI job of the release branch)."""
+
+    class Conn:
+        def __init__(self, rows=None, fail=False):
+            self.rows, self.fail, self.sql = rows or [], fail, None
+
+        def execute(self, sql):
+            if self.fail:
+                raise RuntimeError("connection refused")
+            self.sql = sql
+            return self
+
+        def fetchall(self):
+            return self.rows
+
+        def close(self):
+            pass
+
+    def test_reads_public_live_only_and_summarizes(self):
+        from datetime import datetime, timezone
+        rows = [(f"2026-12-12T10:{m:02d}", "gse", json.dumps({"slot": f"2026-12-12T10:{m:02d}", "values": [
+                    {"block": "TOTAL CONSUMPTION", "b3": "", "value": MARKER, "quality": "ACT"}]}),
+                 datetime(2026, 12, 12, 7, m, 30, tzinfo=timezone.utc)) for m in range(0, 60, 3)]
+        conn = self.Conn(rows)
+        out = dashboard_feed.load_postgres("postgresql://demandcast_app@x/db", connect=lambda dsn: conn)
+        self.assertIn("demandcast.public_live", conn.sql)
+        self.assertIn("kind = 'actual'", conn.sql)
+        self.assertEqual(out["slots"], 20)
+        self.assertEqual(out["latest_channel"], "gse")
+
+    def test_unreachable_never_echoes_dsn(self):
+        out = dashboard_feed.load_postgres("postgresql://u:topsecret@x/db", connect=lambda dsn: self.Conn(fail=True))
+        self.assertEqual(out["state"], "unreadable")
+        self.assertNotIn("topsecret", repr(out))
+
+    def test_no_dsn_is_missing(self):
+        self.assertEqual(dashboard_feed.load_postgres("")["state"], "missing")

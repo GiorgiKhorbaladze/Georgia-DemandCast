@@ -18,3 +18,4 @@
 # #8 re-audit (2026-12-12): GSE channel health judged on its own record; Pipeworx failover reports GSE degraded or down, never ok.
 # #8 (2026-12-12, CENTRAL): overall acceptance from fatal gates only, GSE health reported apart; latest-slot 404 gets a labelled fallback; end-to-end failover and recovery tests.
 # #8 QA (2026-12-12): read-only, gated live-store bridge to the Actual Demand page with source and receipt times, lag and missing/empty/stale/degraded/ok states; no store is created or written by the dashboard.
+# QA #8 (P2): the hosted app reads live actuals from PostgreSQL public_live (read-only [postgres] dsn_readonly) instead of a runner-local SQLite file; same summary and states; DSN never echoed.
