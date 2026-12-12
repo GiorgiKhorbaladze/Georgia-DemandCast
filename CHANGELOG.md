@@ -14,3 +14,4 @@
 # Live ingestion, audit fixes for the 2026-12-11 re-audit of PR #8: acceptance gates and truthful status; nondestructive identity quarantine; fail-closed Pipeworx headers and owner confirmation before a token is sent; finite/complete/unique payload checks; manifest-required restore and referential verify; stale status labelling.
 # #8 re-audit (2026-12-12): GSE channel health judged on its own record; Pipeworx failover reports GSE degraded or down, never ok.
 # #8 (2026-12-12, CENTRAL): overall acceptance from fatal gates only, GSE health reported apart; latest-slot 404 gets a labelled fallback; end-to-end failover and recovery tests.
+# #8 QA (2026-12-12): read-only, gated live-store bridge to the Actual Demand page with source and receipt times, lag and missing/empty/stale/degraded/ok states; no store is created or written by the dashboard.

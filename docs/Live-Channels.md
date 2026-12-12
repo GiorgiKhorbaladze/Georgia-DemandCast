@@ -292,3 +292,16 @@ run once on the storage host, not on a hosted runner.
   GSE named now also gets a labelled Pipeworx fallback (older 404 slots stay `source_gap` evidence).
   End-to-end tests `FailoverEndToEnd`: missing, malformed and wrong-time latest payloads pass on
   Pipeworx with GSE `degraded`; a later healthy run returns GSE to `ok` with a new last success.
+
+## Dashboard delivery (QA 2026-12-12, P2)
+`src/live/dashboard_feed.py` is the only path from the live store to the dashboard. It opens
+`DEMANDCAST_LIVE_DB` (default `data/live/live.sqlite`, git-ignored) with SQLite's read-only URI mode,
+so the dashboard never creates, migrates or writes a store: no storage is activated by viewing.
+Records come from `Store.selected("actual")` (GSE first, Pipeworx failover, quarantine excluded) and
+are aggregated by `hourly.aggregate` (convention "end", UNCONFIRMED); missing slots are never filled.
+`app.py` calls it after the viewer gate; the Actual Demand page shows the last 48 hours with
+latest slot (Tbilisi), receipt time (UTC), lag, channel and per-hour slot counts.
+States: missing, unreadable, empty, stale (lag > 15 min), degraded (closed hour incomplete or
+failover channel), ok. Runner-to-app delivery of the file (e.g. a private store) is not built and
+needs CENTRAL approval; until then the dashboard shows "missing". Tests: `tests/test_live_dashboard.py`
+(store written by the ingestion code, read-only check, every state, gate on direct links).

@@ -6,7 +6,7 @@ import streamlit as st
 
 from src.dashboard.pages import PAGES, RENDER, Context
 from src.dashboard.theme import T, apply_css
-from src.live import status_view
+from src.live import dashboard_feed, status_view
 from src.ui_data import get_archive, get_results, require_viewer, source_caption, upload_panel
 
 st.set_page_config(page_title="Georgia DemandCast", page_icon="⚡", layout="wide", initial_sidebar_state="auto")
@@ -33,4 +33,6 @@ upload_panel(ka, gate)
 archive = get_archive(ka, gate)
 if archive is not None:
     st.caption(source_caption(archive, ka))
-RENDER[page](Context(ka=ka, archive=archive, results=get_results(gate)))
+# Live records (#8): read-only, after the viewer gate; nothing is created or written.
+live = dashboard_feed.load(environ.get("DEMANDCAST_LIVE_DB", Path(__file__).parent / "data/live/live.sqlite"))
+RENDER[page](Context(ka=ka, archive=archive, results=get_results(gate), live=live))
