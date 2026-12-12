@@ -246,6 +246,36 @@ class Registry(unittest.TestCase):
         self.assertEqual(len(self.issue(grid(168), horizon="d7", at="2026-01-01T07:05:00Z")["values"]), 168)
         self.assertRefused("complete batch of 720", targets=grid(719), horizon="d30", at="2026-01-01T07:05:00Z")
 
+    # nowcast vs forecast (QA 2026-12-12, P2)
+    def grid(self, n):
+        start = self.dt.date(2026, 1, 1).toordinal() * 24 + 10 + 1
+        return [(self.dt.date.fromordinal(p // 24).isoformat(), p % 24 + 1) for p in range(start, start + n)]
+
+    def test_in_progress_first_hour_is_labelled_nowcast_and_left_out_of_forecasts(self):
+        for horizon, n in (("rolling24", 24), ("d7", 168), ("d30", 720)):
+            batch = self.issue(self.grid(n), horizon=horizon, at="2026-01-01T07:30:00Z")  # 30 min into label 12
+            self.assertEqual(batch["timing"][0], "nowcast", horizon)
+            self.assertEqual(set(batch["timing"][1:]), {"forecast"}, horizon)
+            self.assertEqual(self.R.forecast_positions(batch), list(range(1, n)), horizon)
+
+    def test_issued_exactly_at_the_cutoff_end_has_no_nowcast(self):
+        batch = self.issue(self.grid(24), horizon="rolling24", at="2026-01-01T07:00:00Z")
+        self.assertEqual(batch["timing"][0], "nowcast")  # label 12 starts at 07:00 UTC: already started
+
+    def test_day_ahead_is_forecast_only(self):
+        import hashlib
+        import json
+        batch = self.issue()
+        self.assertEqual(set(batch["timing"]), {"forecast"})
+        late = dict(batch, issued_at="2026-01-01T20:30:00Z")  # 30 min into label 1 of 2 January
+        late["timing"] = self.R.timing(self.dt.datetime(2026, 1, 1, 20, 30, tzinfo=self.dt.timezone.utc),
+                                       [(self.dt.date.fromisoformat(d), h) for d, h in batch["targets"]])
+        late["sha256"] = hashlib.sha256(self.R._canonical(late)).hexdigest()
+        self.assertEqual(self.R.check_batch(late), "target_already_started")
+        relabelled = dict(batch, timing=["nowcast"] + batch["timing"][1:])
+        relabelled["sha256"] = hashlib.sha256(self.R._canonical(relabelled)).hexdigest()
+        self.assertEqual(self.R.check_batch(relabelled), "timing_mismatch")
+
     def test_annual_horizon_is_unsupported(self):
         self.assertRefused("not supported", targets=self.DAY, horizon="m12")
 
