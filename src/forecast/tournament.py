@@ -32,7 +32,15 @@ from src.forecast import models as M
 from src.forecast.data import from_archive
 
 ROOT = Path(__file__).resolve().parents[2]
-PERIODS = {"validation": ("2024-01-01", "2024-12-31"), "test": ("2025-01-01", "2025-12-31")}
+PERIODS = {"validation": ("2024-01-01", "2024-12-31"), "test": ("2025-01-01", "2025-12-31"),
+           # additional independent historical test: never used for training choices, model or
+           # setting selection; models and parameters stay exactly as frozen for 2025
+           "test2026": ("2026-01-01", "2026-10-21")}
+# Blackout treatments (src/events.py): A all actuals; B flagged hours excluded as training targets;
+# C flagged training targets down-weighted; D research series with ESTIMATED normal values for
+# flagged hours (features and training targets). Evaluation is always against the actual values.
+TREATMENTS = ("A", "B", "C", "D")
+DOWN_WEIGHT = 0.1
 MIN_HISTORY = 5 * 168  # positions before the first usable cutoff
 STATUS = ("HISTORICAL BACKTEST (simulated cutoffs; actuals assumed available after `latency` hours); "
           "unit UNCONFIRMED; hour labels are source labels (interval convention UNCONFIRMED)")
@@ -91,9 +99,11 @@ def make_model(name):
     return cls(weather=True) if weather else cls() if not issubclass(cls, M._Direct) else cls(weather=False)
 
 
-def run_model(series, horizon, name, cutoffs, targets, latency=0, weather=None):
+def run_model(series, horizon, name, cutoffs, targets, latency=0, weather=None, treatment="A", flags=None):
     """Forecasts for all (cutoff, target) pairs; direct models are refitted every refit_days
-    on pairs whose targets are at or before the first cutoff of each block."""
+    on pairs whose targets are at or before the first cutoff of each block.
+    treatment B/C use `flags` (bool per position) only for training targets at or before the refit
+    cutoff, i.e. events that had already happened; D expects `series` to be the research series."""
     model = make_model(name)
     if not model.needs_fit:
         return model.predict(series, cutoffs, targets, weather)
@@ -109,7 +119,13 @@ def run_model(series, horizon, name, cutoffs, targets, latency=0, weather=None):
             tc, tt = plan(series, horizon, series.dates[MIN_HISTORY // 24 + 7], last_train_day, latency,
                           HORIZONS[horizon].train_stride)
             keep = tt <= first_cut  # only targets known at the refit cutoff
-            model.fit(series, tc[keep], tt[keep], weather)
+            weights = None
+            if flags is not None and treatment == "B":
+                keep &= ~flags[tt]
+            elif flags is not None and treatment == "C":
+                weights = np.where(flags[tt[keep]], DOWN_WEIGHT, 1.0)
+            extra = {"weights": weights} if weights is not None else {}
+            model.fit(series, tc[keep], tt[keep], weather, **extra)
             out[in_block] = model.predict(series, cutoffs[in_block], targets[in_block], weather)
         start += block
     return out
@@ -182,8 +198,13 @@ def interval_coverage(table, actual, forecast, targets):
 # ---------- monthly (m12) ----------
 
 def monthly_totals(series):
+    """Monthly sums of complete months only: a month the archive does not cover in full (e.g.
+    October 2026, published to the 21st) is dropped, never compared as if it were whole."""
     frame = pd.DataFrame({"date": np.repeat(series.dates, 24), "v": series.values})
-    return frame.groupby(frame.date.dt.to_period("M")).v.sum()
+    month = frame.date.dt.to_period("M")
+    sums, hours = frame.groupby(month).v.sum(), frame.groupby(month).v.size()
+    complete = hours == hours.index.days_in_month * 24
+    return sums[complete]
 
 
 def monthly_forecast(name, history, steps):
