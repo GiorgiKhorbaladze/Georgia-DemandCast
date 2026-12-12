@@ -242,10 +242,21 @@ def acceptance(report, store):
 
 
 def gse_state(gates, report):
-    """State of channel A; the run itself may still pass on a fresh labelled Pipeworx fallback."""
+    """State of channel A, judged on GSE's own latest validated record, separately from overall
+    acceptance (QA 2026-12-12): the run may pass on a fresh labelled Pipeworx fallback while GSE
+    itself is degraded. 'down': GSE gave no latest slot, or none of its downloads succeeded;
+    'degraded': it named a latest slot whose payload is not stored (failover), or another fatal
+    gate failed; 'stale': only the
+    freshness of GSE's own record failed; 'ok': GSE's record was accepted and every gate passed."""
     failed = [n for n, g in gates.items() if g["fatal"] and not g["ok"]]
-    if not report["checks"].get("latest_slot") or not gates["latest_slot_stored"]["ok"]:
+    checks = report["checks"]
+    if not checks.get("latest_slot"):
         return "down", failed
+    candidate = checks.get("accepted_candidate") or {}
+    if candidate.get("channel") != "gse":
+        # every GSE download failed -> down; some GSE payloads arrived but not the latest -> degraded
+        state = "down" if not gates.get("slot_downloads", {}).get("ok", True) else "degraded"
+        return state, failed + ["gse_latest_payload_not_stored"]
     if not failed:
         return "ok", failed
     if failed == ["lag_within_limit"]:

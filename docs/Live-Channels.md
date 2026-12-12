@@ -279,3 +279,10 @@ run once on the storage host, not on a hosted runner.
   computed from its own slot key against the run clock. The lag must be finite and 0 <= lag <= 15 min.
   The accepted candidate (channel, key, lag) is written to `checks.accepted_candidate`.
   Tests: `AuditDecember12` (QA reproduction: unstored fresh GSE label + day-old fallback now fails).
+
+## Re-audit fix (2026-12-12, final integration QA)
+
+- P2 channel health: `gse_state` is judged on GSE's own record, separately from overall acceptance.
+  When the accepted record is Pipeworx (failover), GSE is `degraded` if it named a latest slot whose
+  payload is not stored, and `down` if none of its downloads succeeded; it is never `ok`. The reason
+  `gse_latest_payload_not_stored` is listed with the failed gates. Tests: `AuditDecember12Health`.

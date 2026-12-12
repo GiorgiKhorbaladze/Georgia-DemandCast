@@ -1061,5 +1061,37 @@ class AuditDecember12(unittest.TestCase):
         self.assertFalse(gates["lag_within_limit"]["ok"])
 
 
+class AuditDecember12Health(unittest.TestCase):
+    """QA 2026-12-12 final (P2): GSE health is judged on GSE's own record, not on acceptance."""
+
+    def state(self, candidate, slot_downloads_ok=True, latest="2026-12-05T13:57", lag_ok=True):
+        from src.live.collect import gse_state
+        gates = {"latest_slot_found": {"ok": True, "fatal": True}, "latest_slot_stored": {"ok": True, "fatal": True},
+                 "lag_within_limit": {"ok": lag_ok, "fatal": True},
+                 "slot_downloads": {"ok": slot_downloads_ok, "fatal": True},
+                 "comparison_made": {"ok": True, "fatal": False}}
+        report = {"checks": {"latest_slot": latest, "accepted_candidate": candidate}}
+        return gse_state(gates, report)
+
+    def test_qa_reproduction_pipeworx_failover_is_not_reported_as_gse_ok(self):
+        # latest GSE label without payload; six-minute-old Pipeworx record accepted; acceptance passes
+        state, failed = self.state({"channel": "pipeworx", "key": "2026-12-05T13:54", "lag_minutes": 6.0})
+        self.assertEqual(state, "degraded")
+        self.assertIn("gse_latest_payload_not_stored", failed)
+
+    def test_failover_with_no_gse_download_at_all_is_down(self):
+        state, _ = self.state({"channel": "pipeworx", "key": "2026-12-05T13:54", "lag_minutes": 6.0},
+                              slot_downloads_ok=False)
+        self.assertEqual(state, "down")
+
+    def test_gse_record_accepted_is_ok_and_stale_when_old(self):
+        gse = {"channel": "gse", "key": "2026-12-05T13:57", "lag_minutes": 3.0}
+        self.assertEqual(self.state(gse)[0], "ok")
+        self.assertEqual(self.state(dict(gse, lag_minutes=40.0), lag_ok=False)[0], "stale")
+
+    def test_no_gse_label_is_down(self):
+        self.assertEqual(self.state(None, latest=None)[0], "down")
+
+
 if __name__ == "__main__":
     unittest.main()
