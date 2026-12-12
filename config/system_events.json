@@ -2,6 +2,11 @@
   "about": "Project analytical classification of electricity system events (Georgia DemandCast). Not GSE QUALITY codes and not an official incident record. Dates only: no demand values are stored here. Hour bounds stay null until documentary evidence is recorded.",
   "categories": ["NORMAL", "BLACKOUT", "RECOVERY", "SUSPECTED_ANOMALY", "MISSING_DATA"],
   "events": [
+    {"id": "2025-04-09-blackout", "category": "BLACKOUT", "date": "2025-04-09",
+     "start": null, "end": null, "recovery_end": null,
+     "source": "Owner statement in this session, 2026-12-12",
+     "confirmation": "date CONFIRMED by owner; start, end and recovery UNCONFIRMED",
+     "note": "The hour label of the lowest value is not the time the event began."},
     {"id": "2025-04-19-blackout", "category": "BLACKOUT", "date": "2025-04-19",
      "start": null, "end": null, "recovery_end": null,
      "source": "Owner statement in this session, 2026-12-12",
