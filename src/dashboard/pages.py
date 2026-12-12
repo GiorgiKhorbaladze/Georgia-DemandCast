@@ -598,12 +598,11 @@ def models(ctx):
 
 
 def test2026_split(ctx):
-    """test2026 split at 2026-10-22: the earlier 7,056 h and the 1,200 h added by the final workbook,
-    same frozen models and parameters. Historical backtest, not prospective accuracy."""
+    """Historical evaluation by subperiod as defined by the approved results bundle."""
     ka = ctx.ka
     split = ctx.results["test2026_split"]
-    st.markdown("##### " + T(ka, "დამატებული 1,200 საათი (2026-10-22 - 2026-12-10), ცალკე",
-                             "Added 1,200 hours (2026-10-22 to 2026-12-10), separately"))
+    st.markdown("##### " + T(ka, "ისტორიული ტესტის შედეგები პერიოდების მიხედვით",
+                             "Historical backtest results by subperiod"))
     rows = []
     for h, parts in split.items():
         for part, values in parts.items():

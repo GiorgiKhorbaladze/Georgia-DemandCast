@@ -23,7 +23,7 @@ class Builder(unittest.TestCase):
                 for h in results.HORIZONS:
                     with gzip.open(tour / f"forecasts_{period}_{h}.csv.gz", "wt") as f:
                         f.write("cutoff,target,actual,ridge\n0,1,1001.5,1000.12345\n")
-            (tour / "test2026_split.json").write_text(json.dumps({"day_ahead": {"added_2026-10-22_to_12-10": {
+            (tour / "test2026_split.json").write_text(json.dumps({"day_ahead": {"synthetic_extension": {
                 "pairs": 1, "ridge": {"MAE": 1.4, "RMSE": 1.4, "WAPE_pct": 0.1, "bias": -1.4}}}}))
             bundle = results_bundle.build(tmp / "a.csv", tour, tmp / "out")
             self.assertEqual(len([f for f in bundle["files"] if f.startswith("forecasts_")]), 12)
