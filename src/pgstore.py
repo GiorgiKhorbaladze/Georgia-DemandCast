@@ -89,6 +89,37 @@ def ingest_live(conn, channel, kind, key, content, source_url=None, last_modifie
         return cur.rowcount == 1
 
 
+def grid(horizon, now_utc, cutoff=None):
+    """(input_cutoff, [(target, timing)]) for a batch issued at `now_utc` under the database
+    contract: the cutoff is the last hour (month for m12) ended at issue; targets are the exact
+    grid after it; timing 'nowcast' for a target already started (Tbilisi UTC+4 label bounds)."""
+    import datetime as dt
+    local = now_utc.astimezone(dt.timezone.utc).replace(tzinfo=None) + dt.timedelta(hours=4)
+    if horizon == "m12":
+        month = dt.date(local.year, local.month, 1)
+        prev = (month - dt.timedelta(days=1)).replace(day=1)
+        out, m = [], month
+        for _ in range(12):
+            out.append((m.strftime("%Y-%m"), "nowcast" if m <= local.date() else "forecast"))
+            m = (m + dt.timedelta(days=32)).replace(day=1)
+        return cutoff or prev.strftime("%Y-%m"), out
+    hour_start = local.replace(minute=0, second=0, microsecond=0)
+    last_ended = hour_start - dt.timedelta(hours=1)
+    cut = cutoff or f"{last_ended.date()}/{last_ended.hour + 1}"
+    cut_date, cut_label = cut.split("/")
+    base = dt.datetime.fromisoformat(cut_date) + dt.timedelta(hours=int(cut_label) - 1)
+    if horizon == "day_ahead":
+        day = local.date() + dt.timedelta(days=1 if local.hour < 12 else 2)
+        starts = [dt.datetime.combine(day, dt.time()) + dt.timedelta(hours=k) for k in range(24)]
+    else:
+        starts = [base + dt.timedelta(hours=k) for k in range(1, horizon_sizes()[horizon] + 1)]
+    return cut, [(f"{s.date()}/{s.hour + 1}", "nowcast" if s <= local else "forecast") for s in starts]
+
+
+def horizon_sizes():
+    return {"rolling24": 24, "day_ahead": 24, "d7": 168, "d30": 720, "m12": 12}
+
+
 def issue_forecast(conn, model, model_version, horizon, input_cutoff, values, weather_vintage="none"):
     """values: list of {'target', 'timing', 'value', optional 'lower_80', 'upper_80'}. The database
     sets issued_at and checks the horizon contract; the whole batch is stored or nothing."""
@@ -101,13 +132,15 @@ def issue_forecast(conn, model, model_version, horizon, input_cutoff, values, we
 
 def sync_sqlite(conn, path):
     """Copy live records from the runner's SQLite store (src/live/store.py `records`) into
-    live_records. Idempotent: the (channel, kind, key, content_sha256) key makes repeats no-ops.
+    live_records; quarantined records (malformed or identity mismatch) are never copied. Idempotent: the (channel, kind, key, content_sha256) key makes repeats no-ops.
     Content and its hash are carried over unchanged. Returns the number of new rows."""
     import sqlite3
     src = sqlite3.connect(f"file:{Path(path)}?mode=ro", uri=True)
     try:
+        quarantine = src.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'quarantine'").fetchone()
         rows = src.execute("SELECT channel, kind, key, content, content_sha256, source_url, last_modified_utc "
-                           "FROM records ORDER BY id").fetchall()
+                           "FROM records" + (" WHERE id NOT IN (SELECT record_id FROM quarantine)" if quarantine else "")
+                           + " ORDER BY id").fetchall()
     finally:
         src.close()
     added = 0
