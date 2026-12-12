@@ -7,7 +7,12 @@ Free-tier limits quoted below must be re-checked on the provider's page on the d
 
 1. `[viewer_access]` absent -> the app loads **no** real data (message `gate_not_configured`).
 2. Viewer not invited and wrong/no passphrase -> nothing is loaded (`access_required`).
-3. Only then: owner upload (this session only) -> private store -> local file.
+   Any archive already held in the session is dropped (covers revoked access).
+3. Only then: the owner upload panel is shown, and data is read: owner upload (this session only)
+   -> private store -> local file.
+4. Pinning: if the private store is pinned (`sha256`) and serves other content, the app **stops**
+   (`hash_mismatch`); it never falls back to a local or older copy. Unreachable or 5xx stores do
+   fall back.
 `DEMANDCAST_ALLOW_LOCAL_UNGATED=1` exists for tests and local development only; never set it in a deployment.
 
 ## 2. Owner configuration steps
@@ -48,6 +53,6 @@ billing-account condition. The app reads one file (~1.5 MB); request volume is n
 |---|---|---|
 | Store unreachable / 5xx | falls back to owner upload or local; bilingual error, no URL shown | wait or upload for the session |
 | Redirect (3xx) | refused; credentials are never sent to the new location | check the endpoint configuration |
-| Hash mismatch | refused (`hash_mismatch`) | restore the pinned file or update the hash deliberately |
+| Hash mismatch | refused (`hash_mismatch`), no fallback to any other copy | restore the pinned file or update the hash deliberately |
 | Streamlit Cloud down | no service | run locally with the same Secrets file outside Git |
 | Key leaked | - | revoke in the provider, rotate in Secrets, review access logs |

@@ -89,7 +89,7 @@ def overview(ctx):
     if ctx.frame is None:
         _no_archive(ctx)
         return
-    t = derived.tables(ctx.archive.sha256, ctx.frame)
+    t = derived.tables(ctx.archive.sha256, ctx.frame, origin=ctx.archive.origin)
     a = t["annual"]
     year = int(a.index.max())
     row = a.loc[year]
@@ -236,7 +236,7 @@ def history(ctx):
     if ctx.frame is None:
         _no_archive(ctx)
         return
-    t = derived.tables(ctx.archive.sha256, ctx.frame)
+    t = derived.tables(ctx.archive.sha256, ctx.frame, origin=ctx.archive.origin)
     a = t["annual"]
     years = [str(y) for y in a.index]
     fig = go.Figure()
@@ -306,7 +306,7 @@ def history(ctx):
     st.dataframe(t["unusual_days"].style.format({"mean": "{:,.1f}", "neighbour_median": "{:,.1f}", "ratio": "{:.3f}",
                                                  "robust_score": "{:+.1f}"}))
     if _holiday_toggle(ctx, "hi_hol"):
-        h = derived.tables(ctx.archive.sha256, ctx.frame, True)["holiday_impact"]
+        h = derived.tables(ctx.archive.sha256, ctx.frame, True, origin=ctx.archive.origin)["holiday_impact"]
         st.caption(T(ka, f"დღესასწაულის დღის საშუალო / იმავე კვირის დღის მედიანა: მედიანა {h.ratio.median():.2f} ({len(h)} დღე). სია გადაუმოწმებელია.",
                      f"Holiday daily mean / same-weekday median: median {h.ratio.median():.2f} ({len(h)} days). The list is UNVERIFIED."))
         st.dataframe(h.style.format({"mean": "{:,.1f}", "neighbour_median": "{:,.1f}", "ratio": "{:.3f}"}))
@@ -373,7 +373,7 @@ def profiles(ctx):
         _no_archive(ctx)
         return
     use_holidays = _holiday_toggle(ctx, "pr_hol")
-    t = derived.tables(ctx.archive.sha256, ctx.frame, use_holidays)
+    t = derived.tables(ctx.archive.sha256, ctx.frame, use_holidays, origin=ctx.archive.origin)
     by = st.radio(T(ka, "დაჯგუფება", "Group by"), ["season", "month", "year"], horizontal=True, key="pr_by",
                   format_func=lambda v: {"season": T(ka, "სეზონი", "Season"), "month": T(ka, "თვე", "Month"),
                                          "year": T(ka, "წელი", "Year")}[v])
@@ -494,7 +494,7 @@ def downloads(ctx):
                 st.download_button(f"{year}.csv", year_text(ctx.archive.text, year), file_name=f"demand-{year}.csv",
                                    mime="text/csv", key=f"dl_{year}")
         st.markdown("##### " + T(ka, "ანალიტიკური ცხრილები", "Analytics tables"))
-        t = derived.tables(ctx.archive.sha256, ctx.frame)
+        t = derived.tables(ctx.archive.sha256, ctx.frame, origin=ctx.archive.origin)
         names = ["annual", "monthly", "seasonality", "weekly_profile", "day_types", "duration_summary", "monthly_yoy", "unusual_days"]
         cols = st.columns(4)
         for i, name in enumerate(names):
@@ -518,7 +518,7 @@ def quality(ctx):
     if ctx.frame is None:
         _no_archive(ctx)
         return
-    q = derived.quality(ctx.archive.sha256, ctx.frame)
+    q = derived.quality(ctx.archive.sha256, ctx.frame, origin=ctx.archive.origin)
     completeness = (q["expected"] - q["missing"]) / q["expected"] * 100
     level = lambda bad: "ok" if bad == 0 else "bad"
     badges([

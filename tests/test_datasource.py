@@ -79,6 +79,18 @@ class PrivateStore(unittest.TestCase):
         self.assertIsNone(archive)
         self.assertEqual(problems[0][:2], ("private_store", "hash_mismatch"))
 
+    def test_pinned_mismatch_never_falls_back_to_a_local_copy(self):
+        # Documented policy (docs/Private-Deployment.md): a pinned store serving other content is an
+        # integrity alarm; the app stops instead of showing a local or older copy.
+        config = dict(S3, sha256=hashlib.sha256(b"other").hexdigest())
+        with TemporaryDirectory() as folder:
+            local = Path(folder) / "demand.csv"
+            local.write_text(VALID, encoding="utf-8")
+            archive, problems = datasource.resolve({"private_store": config}, env={"DEMANDCAST_ARCHIVE": str(local)},
+                                                   opener=FakeOpener(VALID.encode()))
+        self.assertIsNone(archive)
+        self.assertEqual([p[:2] for p in problems], [("private_store", "hash_mismatch")])
+
     def test_unreachable_store_falls_back_to_local_without_leaking_the_url(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "demand.csv"
