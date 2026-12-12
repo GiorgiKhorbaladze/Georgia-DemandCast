@@ -1000,5 +1000,66 @@ class AuditDecember11(unittest.TestCase):
         self.assertEqual(status_view.rows(fresh, False, now)[0]["state"], "ok")
 
 
+
+
+class AuditDecember12(unittest.TestCase):
+    """QA 2026-12-12 (P2): the stored and freshness gates must judge the same record."""
+
+    class Stored:
+        def __init__(self, *pairs):
+            self.pairs = set(pairs)
+
+        def latest(self, channel, kind, key):
+            return {"key": key} if (channel, key) in self.pairs else None
+
+    def report(self, fallback_keys, lag=3.0, latest="2026-12-05T13:57"):
+        return {"checks": {"latest_slot": latest, "lag_minutes_vs_clock": lag, "clock_local": "2026-12-05T14:00",
+                           "gse_slots": {"new": 1, "failed": 1}},
+                "fallback_used": [{"kind": "actual", "key": k, "channel": "pipeworx"} for k in fallback_keys],
+                "comparisons": []}
+
+    def gates(self, report, store):
+        from src.live.collect import acceptance
+        return acceptance(report, store)
+
+    def test_qa_reproduction_old_fallback_with_fresh_unstored_gse_label_fails(self):
+        report = self.report(["2026-12-04T13:57"])  # GSE payload not stored; day-old fallback stored
+        gates = self.gates(report, self.Stored(("pipeworx", "2026-12-04T13:57")))
+        self.assertTrue(gates["latest_slot_stored"]["ok"])
+        self.assertFalse(gates["lag_within_limit"]["ok"], gates["lag_within_limit"])
+        self.assertEqual(report["checks"]["accepted_candidate"]["key"], "2026-12-04T13:57")
+        self.assertEqual(report["checks"]["accepted_candidate"]["lag_minutes"], 24 * 60 + 3)
+
+    def test_fresh_stored_fallback_is_the_candidate_and_passes(self):
+        report = self.report(["2026-12-04T13:57", "2026-12-05T13:54"])
+        store = self.Stored(("pipeworx", "2026-12-04T13:57"), ("pipeworx", "2026-12-05T13:54"))
+        gates = self.gates(report, store)
+        self.assertTrue(gates["lag_within_limit"]["ok"])
+        self.assertEqual(report["checks"]["accepted_candidate"],
+                         {"channel": "pipeworx", "key": "2026-12-05T13:54", "lag_minutes": 6.0})
+
+    def test_stored_gse_record_is_preferred_and_judged_on_its_own_lag(self):
+        report = self.report(["2026-12-05T13:54"])
+        store = self.Stored(("gse", "2026-12-05T13:57"), ("pipeworx", "2026-12-05T13:54"))
+        self.assertTrue(self.gates(report, store)["lag_within_limit"]["ok"])
+        self.assertEqual(report["checks"]["accepted_candidate"]["channel"], "gse")
+
+    def test_negative_or_missing_lag_fails(self):
+        for lag in (-1.0, None):
+            report = self.report([], lag=lag)
+            gates = self.gates(report, self.Stored(("gse", "2026-12-05T13:57")))
+            self.assertFalse(gates["lag_within_limit"]["ok"], lag)
+
+    def test_future_fallback_slot_fails(self):
+        report = self.report(["2026-12-05T14:30"])
+        gates = self.gates(report, self.Stored(("pipeworx", "2026-12-05T14:30")))
+        self.assertFalse(gates["lag_within_limit"]["ok"])
+
+    def test_nothing_stored_fails_both(self):
+        gates = self.gates(self.report(["2026-12-05T13:54"]), self.Stored())
+        self.assertFalse(gates["latest_slot_stored"]["ok"])
+        self.assertFalse(gates["lag_within_limit"]["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

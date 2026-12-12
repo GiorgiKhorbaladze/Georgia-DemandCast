@@ -194,6 +194,15 @@ def spread(items, n):
     return [items[round(i * (len(items) - 1) / (n - 1))] for i in range(n)]
 
 
+def _lag_of(key, clock_local):
+    """Minutes from a slot key to the run's local clock; None when either is unknown."""
+    try:
+        fmt = "%Y-%m-%dT%H:%M"
+        return (datetime.strptime(clock_local, fmt) - datetime.strptime(key, fmt)).total_seconds() / 60
+    except (TypeError, ValueError):
+        return None
+
+
 def acceptance(report, store):
     """Evaluate the gates in the module docstring. Returns {gate: {"ok", "fatal", "detail"}}."""
     c, gates = report["checks"], {}
@@ -204,13 +213,26 @@ def acceptance(report, store):
     fallback_actual = [x for x in report["fallback_used"] if x["kind"] == "actual"]
     gate("latest_slot_found", latest or fallback_actual, True,
          latest or (f"GSE none; Pipeworx fallback {fallback_actual[0]['key']}" if fallback_actual else "no slot found"))
-    stored = bool(latest) and store.latest("gse", "actual", latest) is not None
-    stored_any = stored or any(store.latest("pipeworx", "actual", x["key"]) is not None for x in fallback_actual)
-    gate("latest_slot_stored", stored_any, True,
-         "stored from GSE" if stored else ("stored from Pipeworx (fallback)" if stored_any else "not stored"))
-    lag = c.get("lag_minutes_vs_clock", c.get("fallback_lag_minutes"))
-    gate("lag_within_limit", lag is not None and lag <= MAX_LAG_MINUTES, True,
-         f"{lag:.1f} min (limit {MAX_LAG_MINUTES})" if lag is not None else "unknown")
+    # One candidate record drives both the stored and the freshness gate (QA 2026-12-12):
+    # the GSE slot if its record is stored, else a stored Pipeworx fallback with its own lag.
+    candidate = None
+    if latest and store.latest("gse", "actual", latest) is not None:
+        candidate = ("gse", latest, c.get("lag_minutes_vs_clock"))
+    else:
+        # newest stored fallback by its key; gap-fill records of old slots never count as fresh
+        for x in sorted(fallback_actual, key=lambda x: x["key"], reverse=True):
+            if store.latest("pipeworx", "actual", x["key"]) is not None:
+                candidate = ("pipeworx", x["key"], _lag_of(x["key"], c.get("clock_local")))
+                break
+    gate("latest_slot_stored", candidate is not None, True,
+         f"stored from {candidate[0]}: {candidate[1]}" if candidate else "not stored")
+    lag = candidate[2] if candidate else None
+    fresh = isinstance(lag, (int, float)) and 0 <= lag <= MAX_LAG_MINUTES
+    gate("lag_within_limit", fresh, True,
+         (f"{candidate[0]} {candidate[1]}: {lag:.1f} min (limit {MAX_LAG_MINUTES})"
+          if isinstance(lag, (int, float)) else "unknown: no stored candidate with a lag"))
+    report["checks"]["accepted_candidate"] = (
+        {"channel": candidate[0], "key": candidate[1], "lag_minutes": lag} if candidate else None)
     slots = c.get("gse_slots") or {}
     attempted = sum(slots.get(k, 0) for k in ("new", "revision", "reverted", "duplicate")) + slots.get("failed", 0)
     succeeded = attempted - slots.get("failed", 0)
@@ -313,6 +335,7 @@ def run(mode, days=1, forecast_days=7, pipeworx_calls=3, refresh=False, db=None,
             compare_forecast_day(store, datetime.strptime(key, "%Y-%m-%d").date(), budget, report, http)
         gse_info.update(status="not used", error="crosscheck compares GSE records already stored")
     else:
+        report["checks"]["clock_local"] = now.strftime("%Y-%m-%dT%H:%M")
         # 1, 5: newest slot and publication lag
         latest = gse.latest_slot(now, http=http)
         report["checks"]["latest_slot"] = slot_key(latest) if latest else None
@@ -371,10 +394,12 @@ def run(mode, days=1, forecast_days=7, pipeworx_calls=3, refresh=False, db=None,
             store.log("pipeworx", "actual", "now", pmeta, record is not None)
             if record is not None:
                 store.put("pipeworx", "actual", record["slot"], record, pmeta)
-                report["fallback_used"].append({"kind": "actual", "key": record["slot"], "channel": "pipeworx"})
-                pw_info["latest_actual_slot"] = record["slot"]
                 slot = datetime.strptime(record["slot"], "%Y-%m-%dT%H:%M")
-                report["checks"]["fallback_lag_minutes"] = (now - slot).total_seconds() / 60
+                lag_fb = (now - slot).total_seconds() / 60
+                report["fallback_used"].append({"kind": "actual", "key": record["slot"], "channel": "pipeworx",
+                                                "lag_minutes": lag_fb})
+                pw_info["latest_actual_slot"] = record["slot"]
+                report["checks"]["fallback_lag_minutes"] = lag_fb
 
         # 3: forecasts from today-N to today+FORECAST_AHEAD; every distinct version kept
         if forecast_history if forecast_history is not None else mode == "probe":

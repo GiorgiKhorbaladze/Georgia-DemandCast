@@ -271,3 +271,11 @@ run once on the storage host, not on a hosted runner.
   whose newest slot is older than 15 minutes is shown as `stale`, never green. In the workflows `status.json`
   is written under `RUNNER_TEMP` and is discarded with the runner: it is not a dashboard input. A persistent,
   authorised status handoff needs the owner's storage decision before any deployment.
+
+## Re-audit fix (2026-12-12)
+
+- P2 freshness gate: `latest_slot_stored` and `lag_within_limit` are now judged on **one** candidate
+  record: the GSE slot if its record is stored, else the newest stored Pipeworx fallback, whose lag is
+  computed from its own slot key against the run clock. The lag must be finite and 0 <= lag <= 15 min.
+  The accepted candidate (channel, key, lag) is written to `checks.accepted_candidate`.
+  Tests: `AuditDecember12` (QA reproduction: unstored fresh GSE label + day-old fallback now fails).
