@@ -1,0 +1,366 @@
+"""Historical forecast tournament with common information cutoffs (research, private outputs).
+
+    python -m src.forecast.tournament --archive data/processed/demand.csv --period validation
+    python -m src.forecast.tournament --archive ... --period test        # run once, configuration frozen
+
+HISTORICAL BACKTEST, not a record of forecasts issued in real time: actuals are assumed
+available `latency` hours after the hour (default 0, as in Issue #6's experiment), and
+weather inputs come from Open-Meteo `previous_runs` vintages (approximate run times).
+Periods are defined by TARGET time: validation = targets in 2024, test = targets in 2025.
+Hyperparameters are fixed in code before any run; nothing is tuned on either period.
+
+Horizons (hour labels are source labels; interval convention UNCONFIRMED):
+- rolling24: cutoff every hour, targets the next 24 hours;
+- day_ahead: cutoff at hour label 12 of D-1 (minus latency), targets the 24 hours of D;
+- d7: cutoff at the end of D-1, targets D .. D+6 hourly;
+- d30: cutoff at the end of D-1 every 7th day, targets the next 30 days hourly;
+- m12: monthly sums of source values (unit UNCONFIRMED), cutoff at a month end, months 1-12 ahead.
+Metrics: MAE, RMSE, WAPE, bias (forecast - actual), and per target day the daily peak
+magnitude error and the peak timing error (hours between the hour labels of the maxima).
+"""
+import argparse
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import time
+import warnings
+
+import numpy as np
+import pandas as pd
+
+from src.forecast import models as M
+from src.forecast.data import from_archive
+
+ROOT = Path(__file__).resolve().parents[2]
+PERIODS = {"validation": ("2024-01-01", "2024-12-31"), "test": ("2025-01-01", "2025-12-31")}
+MIN_HISTORY = 5 * 168  # positions before the first usable cutoff
+STATUS = ("HISTORICAL BACKTEST (simulated cutoffs; actuals assumed available after `latency` hours); "
+          "unit UNCONFIRMED; hour labels are source labels (interval convention UNCONFIRMED)")
+
+
+@dataclass
+class Horizon:
+    name: str
+    eval_stride: int = 1      # origins (rolling24) or days (others) between evaluated cutoffs
+    train_stride: int = 1
+    refit_days: int = 30      # direct models are refitted this often (expanding window)
+    models: tuple = ()
+
+
+HORIZONS = {
+    "rolling24": Horizon("rolling24", eval_stride=1, train_stride=6, refit_days=91,
+                         models=("daily_naive", "weekly_naive", "naive_blend", "ridge", "lightgbm", "xgboost", "catboost")),
+    "day_ahead": Horizon("day_ahead", refit_days=30,
+                         models=("daily_naive", "weekly_naive", "naive_blend", "ridge", "lightgbm", "xgboost", "catboost",
+                                 "ridge_weather", "lightgbm_weather", "ets", "sarima", "prophet")),
+    "d7": Horizon("d7", refit_days=91, models=("daily_naive", "weekly_naive", "naive_blend", "ridge", "lightgbm",
+                                               "xgboost", "catboost", "ets", "sarima", "prophet")),
+    "d30": Horizon("d30", eval_stride=7, train_stride=7, refit_days=91,
+                   models=("daily_naive", "weekly_naive", "naive_blend", "ridge", "lightgbm", "ets", "sarima", "prophet")),
+}
+
+
+def plan(series, horizon, first_target_day, last_target_day, latency=0, stride=1):
+    """Arrays (cutoffs, targets) for every evaluated origin whose targets fall in the day range."""
+    lo, hi = series.position(first_target_day, 1), series.position(last_target_day, 24)
+    cut, tgt = [], []
+    if horizon == "rolling24":
+        for c in range(max(lo - 24, MIN_HISTORY), hi, stride):
+            t = np.arange(c + 1 + latency, c + 25 + latency)
+            keep = (t >= lo) & (t <= hi)
+            cut.append(np.full(keep.sum(), c)), tgt.append(t[keep])
+    else:
+        span = {"day_ahead": 1, "d7": 7, "d30": 30}[horizon]
+        start_day = series.dates.get_loc(pd.Timestamp(first_target_day)) - (span - 1)
+        end_day = series.dates.get_loc(pd.Timestamp(last_target_day))
+        for d in range(max(start_day, 1), end_day + 1, stride):
+            c = (d - 1) * 24 + (11 if horizon == "day_ahead" else 23) - latency
+            if c < MIN_HISTORY:
+                continue
+            t = np.arange(d * 24, min((d + span) * 24, series.n))
+            keep = (t >= lo) & (t <= hi)
+            cut.append(np.full(keep.sum(), c)), tgt.append(t[keep])
+    if not cut:
+        return np.array([], int), np.array([], int)
+    return np.concatenate(cut).astype(int), np.concatenate(tgt).astype(int)
+
+
+def make_model(name):
+    weather = name.endswith("_weather")
+    cls = M.HOURLY[name.removesuffix("_weather")]
+    return cls(weather=True) if weather else cls() if not issubclass(cls, M._Direct) else cls(weather=False)
+
+
+def run_model(series, horizon, name, cutoffs, targets, latency=0, weather=None):
+    """Forecasts for all (cutoff, target) pairs; direct models are refitted every refit_days
+    on pairs whose targets are at or before the first cutoff of each block."""
+    model = make_model(name)
+    if not model.needs_fit:
+        return model.predict(series, cutoffs, targets, weather)
+    out = np.full(len(targets), np.nan)
+    block = HORIZONS[horizon].refit_days * 24
+    order = np.unique(cutoffs)
+    start = order[0]
+    while start <= order[-1]:
+        in_block = (cutoffs >= start) & (cutoffs < start + block)
+        if in_block.any():
+            first_cut = cutoffs[in_block].min()
+            last_train_day = series.dates[first_cut // 24]
+            tc, tt = plan(series, horizon, series.dates[MIN_HISTORY // 24 + 7], last_train_day, latency,
+                          HORIZONS[horizon].train_stride)
+            keep = tt <= first_cut  # only targets known at the refit cutoff
+            model.fit(series, tc[keep], tt[keep], weather)
+            out[in_block] = model.predict(series, cutoffs[in_block], targets[in_block], weather)
+        start += block
+    return out
+
+
+PEAK_WINDOW = 24  # hours in a peak window: a calendar day, or one rolling origin's 24 targets
+
+
+def metrics(actual, forecast, cutoffs=None, targets=None, peak_by="day"):
+    """Point metrics plus peak metrics. peak_by="day": per (origin, calendar day) with all 24
+    labels forecast (fixed horizons). peak_by="origin": per rolling origin over its own 24 targets,
+    whatever calendar days they span (QA #13: day grouping dropped every non-aligned rolling
+    window). peak_windows / peak_windows_total / peak_coverage report how many were scored."""
+    ok = ~np.isnan(forecast)
+    a, f = actual[ok], forecast[ok]
+    err = f - a
+    result = {"n": int(ok.sum()), "coverage": float(ok.mean()) if len(ok) else 0.0,
+              "mae": float(np.abs(err).mean()), "rmse": float(np.sqrt((err ** 2).mean())),
+              "wape_pct": float(np.abs(err).sum() / np.abs(a).sum() * 100), "bias": float(err.mean())}
+    if cutoffs is None:
+        return result
+    if peak_by == "origin":
+        keys_all = [cutoffs]
+        frame = pd.DataFrame({"c": cutoffs[ok], "pos": targets[ok], "a": a, "f": f})
+        group = ["c"]
+    elif peak_by == "day":
+        keys_all = [cutoffs, targets // 24]
+        frame = pd.DataFrame({"c": cutoffs[ok], "day": targets[ok] // 24, "pos": targets[ok] % 24, "a": a, "f": f})
+        group = ["c", "day"]
+    else:
+        raise ValueError(f"peak_by must be 'day' or 'origin', not {peak_by!r}")
+    total = int(len(pd.DataFrame(dict(zip(group, keys_all))).drop_duplicates()))
+    full = frame[frame.groupby(group).pos.transform("size") == PEAK_WINDOW]
+    result.update(peak_windows=0, peak_windows_total=total, peak_coverage=0.0)
+    if len(full):
+        g = full.groupby(group)
+        peak_a, peak_f = g.a.max(), g.f.max()
+        idx_a = full.loc[g.a.idxmax(), "pos"].to_numpy()
+        idx_f = full.loc[g.f.idxmax(), "pos"].to_numpy()
+        result.update(peak_mae=float((peak_f - peak_a).abs().mean()), peak_bias=float((peak_f - peak_a).mean()),
+                      peak_timing_mae_hours=float(np.abs(idx_f - idx_a).mean()), days=int(len(peak_a)),
+                      peak_windows=int(len(peak_a)), peak_coverage=float(len(peak_a) / total) if total else 0.0)
+    return result
+
+
+def interval_table(actual, forecast, targets, levels=(0.8, 0.95)):
+    """Empirical residual quantiles per target hour label (calibration on one period)."""
+    resid = pd.Series(actual - forecast).dropna()
+    hours = pd.Series(targets % 24)[resid.index]
+    table = {}
+    for level in levels:
+        lo, hi = (1 - level) / 2, 1 - (1 - level) / 2
+        q = resid.groupby(hours.to_numpy()).quantile([lo, hi]).unstack()
+        table[level] = q.rename(columns={lo: "lo", hi: "hi"})
+    return table
+
+
+def interval_coverage(table, actual, forecast, targets):
+    out = {}
+    hours = targets % 24
+    for level, q in table.items():
+        lo = forecast + q["lo"].reindex(hours).to_numpy()
+        hi = forecast + q["hi"].reindex(hours).to_numpy()
+        ok = ~np.isnan(forecast)
+        inside = (actual[ok] >= lo[ok]) & (actual[ok] <= hi[ok])
+        out[str(level)] = {"coverage": float(inside.mean()), "mean_width": float((hi - lo)[ok].mean())}
+    return out
+
+
+# ---------- monthly (m12) ----------
+
+def monthly_totals(series):
+    frame = pd.DataFrame({"date": np.repeat(series.dates, 24), "v": series.values})
+    return frame.groupby(frame.date.dt.to_period("M")).v.sum()
+
+
+def monthly_forecast(name, history, steps):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        if name == "seasonal_naive":
+            return np.array([history.iloc[-12 + (k % 12)] for k in range(steps)])
+        if name == "ets":
+            from statsmodels.tsa.holtwinters import ExponentialSmoothing
+            return ExponentialSmoothing(history.to_numpy(), trend="add", damped_trend=True, seasonal="mul",
+                                        seasonal_periods=12).fit().forecast(steps)
+        if name == "sarima":
+            from statsmodels.tsa.statespace.sarimax import SARIMAX
+            return SARIMAX(history.to_numpy(), order=(0, 1, 1), seasonal_order=(0, 1, 1, 12)).fit(disp=False).forecast(steps)
+        if name == "prophet":
+            import logging
+            from prophet import Prophet
+            logging.getLogger("cmdstanpy").setLevel(logging.ERROR)
+            m = Prophet(yearly_seasonality=True, weekly_seasonality=False, daily_seasonality=False)
+            m.fit(pd.DataFrame({"ds": history.index.to_timestamp(), "y": history.to_numpy()}))
+            future = pd.DataFrame({"ds": pd.period_range(history.index[-1] + 1, periods=steps, freq="M").to_timestamp()})
+            return m.predict(future).yhat.to_numpy()
+    raise KeyError(name)
+
+
+def run_monthly(series, period, names=("seasonal_naive", "ets", "sarima", "prophet")):
+    totals = monthly_totals(series)
+    first, last = (pd.Period(p, "M") for p in PERIODS[period])
+    results = {}
+    for name in names:
+        started = time.process_time()
+        rows = []
+        try:
+            for origin in totals.index:
+                if origin >= last or origin < totals.index[0] + 24:
+                    continue
+                history = totals[:origin]
+                steps = 12
+                fc = monthly_forecast(name, history, steps)
+                for k in range(steps):
+                    target = origin + 1 + k
+                    if first <= target <= last and target in totals.index:
+                        rows.append((k + 1, totals[target], fc[k]))
+        except ImportError as exc:
+            results[name] = {"status": f"not run: {exc}"}
+            continue
+        frame = pd.DataFrame(rows, columns=["lead", "a", "f"])
+        result = metrics(frame.a.to_numpy(), frame.f.to_numpy())
+        result["by_lead_mae"] = frame.assign(e=(frame.f - frame.a).abs()).groupby("lead").e.mean().round(1).to_dict()
+        result["cpu_seconds"] = round(time.process_time() - started, 2)
+        results[name] = result
+    return results
+
+
+# ---------- weather vintage ----------
+
+def weather_vintage(series, lead_days=2, region="tbilisi"):
+    """Temperature per position from Open-Meteo previous_runs (forecast `lead_days` days before),
+    averaged over the two clock hours around each hour label. NaN where not available."""
+    from src.weather import openmeteo
+    start, end = series.dates[0].date(), series.dates[-1].date()
+    table = openmeteo.frame([region], start, end, "previous_runs", lead_days=lead_days)
+    hourly = table.set_index("time").temperature_2m
+    clock = pd.DatetimeIndex(np.repeat(series.dates, 24)) + pd.to_timedelta(np.tile(np.arange(24), len(series.dates)), "h")
+    before = hourly.reindex(clock).to_numpy()
+    after = hourly.reindex(clock + pd.Timedelta(hours=1)).to_numpy()
+    return np.nanmean(np.vstack([before, after]), axis=0)
+
+
+def ensembles(forecasts, validation_mae=None):
+    """Equal mean of the direct ML models, and of all non-naive models present."""
+    out = {}
+    ml = [forecasts[k] for k in ("ridge", "lightgbm", "xgboost", "catboost") if k in forecasts]
+    if len(ml) >= 2:
+        out["ensemble_ml_mean"] = np.nanmean(np.vstack(ml), axis=0)
+    stat = [forecasts[k] for k in ("ets", "sarima", "prophet") if k in forecasts]
+    if ml and stat:
+        out["ensemble_all_mean"] = np.nanmean(np.vstack(ml + stat), axis=0)
+    return out
+
+
+def run(archive, period, horizons=None, latency=0, out=None, use_weather=True, only=None):
+    series = from_archive(archive)
+    first, last = PERIODS[period]
+    weather = None
+    if use_weather:
+        try:
+            weather = weather_vintage(series, lead_days=2)
+        except Exception as exc:  # network or cache problem: weather models are then not run
+            print(f"weather unavailable: {exc}")
+    report = {"status": STATUS, "period": period, "target_range": [first, last], "latency_hours": latency,
+              "weather": "Open-Meteo previous_runs day 2, Tbilisi, mean of the two clock hours around each label"
+                         if weather is not None else "not used", "horizons": {}}
+    store = {}
+    for hname in horizons or HORIZONS:
+        h = HORIZONS[hname]
+        cutoffs, targets = plan(series, hname, first, last, latency, h.eval_stride)
+        actual = series.values[targets]
+        peak_by = "origin" if hname == "rolling24" else "day"
+        forecasts, results = {}, {}
+        for name in h.models:
+            if only and name not in only:
+                continue
+            if name.endswith("_weather") and weather is None:
+                results[name] = {"status": "not run: no weather vintage"}
+                continue
+            started, wall = time.process_time(), time.time()
+            try:
+                fc = run_model(series, hname, name, cutoffs, targets, latency, weather)
+            except ImportError as exc:
+                results[name] = {"status": f"not run: {exc}"}
+                continue
+            forecasts[name] = fc
+            results[name] = dict(metrics(actual, fc, cutoffs, targets, peak_by), cpu_seconds=round(time.process_time() - started, 1),
+                                 wall_seconds=round(time.time() - wall, 1))
+            print(f"{period} {hname} {name}: MAE {results[name]['mae']:.1f} ({results[name]['cpu_seconds']} s CPU)", flush=True)
+        for name, fc in ensembles(forecasts).items():
+            forecasts[name] = fc
+            results[name] = metrics(actual, fc, cutoffs, targets, peak_by)
+        if forecasts:  # fair comparison: the pairs every model forecast
+            common = ~np.isnan(np.vstack(list(forecasts.values()))).any(axis=0)
+            for name, fc in forecasts.items():
+                masked = np.where(common, fc, np.nan)
+                results[name]["common_pairs"] = {k: v for k, v in metrics(actual, masked, cutoffs, targets, peak_by).items()
+                                                 if k in ("n", "mae", "rmse", "wape_pct", "bias", "peak_mae",
+                                                          "peak_timing_mae_hours", "peak_windows", "peak_coverage")}
+        report["horizons"][hname] = {"pairs": int(len(targets)), "origins": int(len(np.unique(cutoffs))),
+                                     "peak_by": peak_by, "models": results}
+        store[hname] = (cutoffs, targets, actual, forecasts)
+    if not only or "monthly" in only:
+        report["horizons"]["m12"] = {"models": run_monthly(series, period)}
+    if out:
+        out = Path(out)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / f"tournament_{period}.json").write_text(json.dumps(report, indent=2))
+        for hname, (c, t, a, fcs) in store.items():
+            frame = pd.DataFrame({"cutoff": c, "target": t, "actual": a, **fcs})
+            frame.to_csv(out / f"forecasts_{period}_{hname}.csv.gz", index=False)
+    return report, store
+
+
+def calibrate_intervals(folder, horizons=("rolling24", "day_ahead", "d7", "d30"), levels=(0.8, 0.95)):
+    """Residual-quantile intervals per hour label, calibrated on the validation forecasts and
+    scored on the test forecasts (both written by run). Writes intervals.json."""
+    folder = Path(folder)
+    report = {}
+    for h in horizons:
+        val, test = (folder / f"forecasts_{p}_{h}.csv.gz" for p in ("validation", "test"))
+        if not (val.exists() and test.exists()):
+            continue
+        v, t = pd.read_csv(val), pd.read_csv(test)
+        report[h] = {}
+        for name in [c for c in v.columns if c not in ("cutoff", "target", "actual") and c in t.columns]:
+            table = interval_table(v.actual.to_numpy(), v[name].to_numpy(), v.target.to_numpy(), levels)
+            report[h][name] = {
+                "validation": interval_coverage(table, v.actual.to_numpy(), v[name].to_numpy(), v.target.to_numpy()),
+                "test": interval_coverage(table, t.actual.to_numpy(), t[name].to_numpy(), t.target.to_numpy())}
+    (folder / "intervals.json").write_text(json.dumps(report, indent=2))
+    return report
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Historical forecast tournament (research)")
+    parser.add_argument("--archive", type=Path, default=ROOT / "data/processed/demand.csv")
+    parser.add_argument("--period", choices=list(PERIODS), default="validation")
+    parser.add_argument("--horizons", nargs="*", choices=list(HORIZONS))
+    parser.add_argument("--latency", type=int, default=0)
+    parser.add_argument("--no-weather", action="store_true")
+    parser.add_argument("--out", type=Path, default=ROOT / "data/forecasts/tournament")
+    parser.add_argument("--intervals", action="store_true",
+                        help="only calibrate intervals on validation forecasts and score them on test forecasts in --out")
+    args = parser.parse_args(argv)
+    if args.intervals:
+        print(json.dumps(calibrate_intervals(args.out), indent=1)[:2000])
+        return
+    run(args.archive, args.period, args.horizons, args.latency, args.out, not args.no_weather)
+
+
+if __name__ == "__main__":
+    main()
