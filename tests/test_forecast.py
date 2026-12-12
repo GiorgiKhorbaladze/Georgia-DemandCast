@@ -165,72 +165,140 @@ class Intervals(unittest.TestCase):
         self.assertEqual(saved["day_ahead"]["m"]["test"]["0.8"]["mean_width"], cov["test"]["0.8"]["mean_width"])
 
 
+def _issue_in_process(args):
+    path, k = args
+    import datetime as dt
+    from src.forecast import registry as R
+    cutoff = (dt.date(2026, 1, 1), 11)
+    targets = [(dt.date(2026, 1, 2), h) for h in range(1, 25)]
+    clock = lambda: dt.datetime(2026, 1, 1, 7, 30, tzinfo=dt.timezone.utc)
+    for _ in range(5):
+        R.issue(path, f"m{k}", "v", cutoff, targets, [float(k)] * 24, "day_ahead", clock=clock)
+
+
 class Registry(unittest.TestCase):
-    """QA 2026-12-12 (#13 P2): no silent truncation, no retroactive or post-decision issues."""
-    DAY = [("2026-01-02", h) for h in range(1, 25)]
+    """QA 2026-12-12 (#13 P2) and CENTRAL's final registry remediation."""
     CUTOFF = ("2026-01-01", 11)  # ends 11:00 local = 07:00 UTC; Day-Ahead decision 12:00 local = 08:00 UTC
+    DAY = [("2026-01-02", h) for h in range(1, 25)]
 
     def setUp(self):
+        import datetime as dt
         import tempfile
         from pathlib import Path
         from src.forecast import registry
-        self.R = registry
+        self.dt, self.R = dt, registry
         self.temp = tempfile.TemporaryDirectory()
         self.path = Path(self.temp.name) / "registry.jsonl"
-        self.version = registry.model_version("ridge", {"alpha": 1}, "0123456789abcdef")
 
     def tearDown(self):
         self.temp.cleanup()
 
     def clock(self, stamp):
-        return lambda: pd.Timestamp(stamp)
+        return lambda: self.dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
 
-    def issue(self, targets, values, at="2026-01-01T07:30:00Z", cutoff=None, horizon="day_ahead"):
-        return self.R.issue(self.path, "ridge", self.version, cutoff or self.CUTOFF, targets, values, horizon,
+    def issue(self, targets=None, values=None, at="2026-01-01T07:30:00Z", cutoff=None, horizon="day_ahead"):
+        targets = self.DAY if targets is None else targets
+        values = [100.0] * len(targets) if values is None else values
+        return self.R.issue(self.path, "ridge", "ridge@x", cutoff or self.CUTOFF, targets, values, horizon,
                             clock=self.clock(at))
 
     def assertRefused(self, text, **kw):
+        size = self.path.stat().st_size if self.path.exists() else 0
         with self.assertRaises(ValueError) as caught:
             self.issue(**kw)
         self.assertIn(text, str(caught.exception))
-        self.assertFalse(self.path.exists(), "nothing may be written for a refused batch")
+        self.assertEqual(self.path.stat().st_size if self.path.exists() else 0, size, "nothing may be written")
 
-    def test_qa_reproduction_two_targets_one_value_is_refused_not_truncated(self):
+    # prior independent reproductions
+    def test_qa_two_targets_one_value_is_refused_not_truncated(self):
         self.assertRefused("2 targets but 1 values", targets=self.DAY[:2], values=[1.0])
 
-    def test_incomplete_or_duplicate_batches_are_refused(self):
-        self.assertRefused("complete batch of 24", targets=self.DAY[:23], values=[1.0] * 23)
-        self.assertRefused("duplicate", targets=self.DAY[:23] + self.DAY[:1], values=[1.0] * 24)
-        self.assertRefused("finite", targets=self.DAY, values=[1.0] * 23 + [float("nan")])
-
-    def test_qa_reproduction_issue_on_jan_2_for_jan_1_is_refused(self):
+    def test_qa_issue_on_jan_2_for_jan_1_is_refused(self):
         day1 = [("2026-01-01", h) for h in range(1, 25)]
-        self.assertRefused("issued_after_target_start", targets=day1, values=[1.0] * 24,
-                           at="2026-01-02T06:00:00Z", cutoff=("2025-12-31", 11))
+        self.assertRefused("issued_after_target_ended", targets=day1, at="2026-01-02T06:00:00Z",
+                           cutoff=("2025-12-31", 11))
 
+    # strict labels and dates
+    def test_labels_are_never_coerced(self):
+        for bad in ("12", 12.0, True):
+            self.assertRefused("int 1-24", cutoff=("2026-01-01", bad))
+            self.assertRefused("int 1-24", targets=self.DAY[:23] + [("2026-01-02", bad)])
+        self.assertRefused("int 1-24", targets=self.DAY[:23] + [("2026-01-02", 25)])
+
+    def test_dates_must_be_plain_iso_days(self):
+        for bad in ("2026-01-02T00:00", "2026-1-2", self.dt.datetime(2026, 1, 2)):
+            self.assertRefused("YYYY-MM-DD", targets=self.DAY[:23] + [(bad, 24)])
+
+    # exact grids
+    def test_day_ahead_must_be_one_whole_day_in_order(self):
+        self.assertRefused("complete batch of 24", targets=self.DAY[:23])
+        self.assertRefused("duplicate", targets=self.DAY[:23] + self.DAY[:1])
+        self.assertRefused("exact grid", targets=list(reversed(self.DAY)))
+        self.assertRefused("exact grid", targets=self.DAY[:12] + [("2026-01-03", h) for h in range(13, 25)])
+        self.assertRefused("one whole day after the cutoff day",
+                           targets=[("2026-01-01", h) for h in range(1, 25)], cutoff=("2026-01-01", 11))
+
+    def test_rolling_and_multi_day_grids_are_contiguous_from_the_cutoff(self):
+        start = self.dt.date(2026, 1, 1).toordinal() * 24 + 10 + 1  # first position after label 11
+        grid = lambda n, s=start: [(self.dt.date.fromordinal(p // 24).isoformat(), p % 24 + 1) for p in range(s, s + n)]
+        self.assertEqual(len(self.issue(grid(24), horizon="rolling24", at="2026-01-01T07:05:00Z")["values"]), 24)
+        self.assertRefused("exact grid", targets=grid(24, start + 1), horizon="rolling24", at="2026-01-01T07:05:00Z")
+        self.assertEqual(len(self.issue(grid(168), horizon="d7", at="2026-01-01T07:05:00Z")["values"]), 168)
+        self.assertRefused("complete batch of 720", targets=grid(719), horizon="d30", at="2026-01-01T07:05:00Z")
+
+    def test_annual_horizon_is_unsupported(self):
+        self.assertRefused("not supported", targets=self.DAY, horizon="m12")
+
+    # issuance timing
     def test_after_decision_time_or_before_the_input_exists_is_refused(self):
-        self.assertRefused("issued_after_decision_time", targets=self.DAY, values=[1.0] * 24, at="2026-01-01T09:00:00Z")
-        self.assertRefused("cutoff_after_issue", targets=self.DAY, values=[1.0] * 24, at="2026-01-01T06:30:00Z")
+        self.assertRefused("issued_after_decision_time", at="2026-01-01T09:00:00Z")
+        self.assertRefused("cutoff_after_issue", at="2026-01-01T06:30:00Z")
+        self.assertRefused("finite", values=[1.0] * 23 + [float("nan")])
 
-    def test_hand_written_retroactive_lines_are_not_scored(self):
+    # durability
+    def test_one_line_per_batch_with_run_identity_and_checksum(self):
+        first, second = self.issue(), self.issue(at="2026-01-01T07:45:00Z")
+        self.assertNotEqual(first["run_id"], second["run_id"])
+        lines = self.path.read_text().splitlines()
+        self.assertEqual(len(lines), 2)
+        valid, rejected = self.R.read(self.path)
+        self.assertEqual((len(valid), rejected), (2, []))
+
+    def test_interrupted_write_is_detected_and_later_batches_survive(self):
+        self.issue()
+        whole = self.path.read_bytes()
+        with open(self.path, "ab") as handle:
+            handle.write(whole[: len(whole) // 2])  # a write cut off mid-line
+        self.issue(at="2026-01-01T07:45:00Z")
+        valid, rejected = self.R.read(self.path)
+        self.assertEqual(len(valid), 2)
+        self.assertEqual(len(rejected), 1)
+        self.assertIn("unparsable", rejected[0][1])
+
+    def test_tampered_or_hand_written_retroactive_lines_are_rejected(self):
+        import hashlib
         import json
-        line = {"issued_at": "2026-01-03T00:00:00Z", "model": "ridge", "model_version": self.version,
-                "input_cutoff_date": "2026-01-01", "input_cutoff_hour_label": 11, "weather_vintage": "none",
-                "target_date": "2026-01-02", "target_hour_label": 1, "horizon": "day_ahead", "value": 0.0}
-        self.path.write_text(json.dumps(line) + "\n")
-        frame = pd.DataFrame({"source_date": pd.to_datetime(["2026-01-02"]), "source_hour": [1], "source_value": [100.0]})
-        self.assertTrue(self.R.evaluate(self.path, frame).empty)
+        batch = self.issue()
+        tampered = dict(batch, values=[0.0] * 24)
+        retro = dict(batch, issued_at="2026-01-03T00:00:00Z")
+        retro["sha256"] = hashlib.sha256(self.R._canonical(retro)).hexdigest()  # a correct checksum
+        with open(self.path, "a") as handle:
+            handle.write(json.dumps(tampered) + "\n" + json.dumps(retro) + "\n")
+        valid, rejected = self.R.read(self.path)
+        self.assertEqual(len(valid), 1)
+        self.assertEqual([r for _, r in rejected], ["checksum", "issued_after_target_ended"])
 
-    def test_valid_batches_are_appended_and_the_first_issue_is_scored(self):
-        self.assertEqual(self.issue(self.DAY, [110.0] * 24), 24)
-        self.assertEqual(self.issue(self.DAY, [100.0] * 24, at="2026-01-01T07:50:00Z"), 24)
-        self.assertEqual(len(self.R.read(self.path)), 48)
-        frame = pd.DataFrame({"source_date": pd.to_datetime(["2026-01-02"] * 24), "source_hour": range(1, 25),
-                              "source_value": [100.0] * 24})
-        scores = self.R.evaluate(self.path, frame)
-        self.assertEqual(int(scores.loc[("ridge", "day_ahead"), "n"]), 24)
-        self.assertAlmostEqual(scores.loc[("ridge", "day_ahead"), "mae"], 10.0)  # first issue kept
-        self.assertTrue(self.R.model_version("ridge", {"alpha": 1}, "0123456789abcdef").startswith("ridge@0123456789ab+"))
+    def test_concurrent_writers_never_interleave(self):
+        import multiprocessing
+        with multiprocessing.get_context("fork").Pool(8) as pool:
+            pool.map(_issue_in_process, [(str(self.path), k) for k in range(8)])
+        valid, rejected = self.R.read(self.path)
+        self.assertEqual((len(valid), rejected), (40, []))
+
+    def test_prospective_scoring_is_explicitly_disabled(self):
+        self.issue()
+        with self.assertRaises(self.R.ProspectiveScoringDisabled):
+            self.R.evaluate(self.path, pd.DataFrame())
 
 
 class RollingPeaks(unittest.TestCase):

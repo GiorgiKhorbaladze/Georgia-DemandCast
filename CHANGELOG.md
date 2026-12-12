@@ -9,3 +9,4 @@
 # Dashboard (Issue #4): ten bilingual pages (Overview, Actual Demand, Forecasts, History, Weather & Demand, Load Profiles, Models & Accuracy, Downloads, Data Quality, Methodology), navy/teal Plotly theme, freshness and quality badges, explicit empty states; aggregate results folder (local or private store) built by src/results_bundle.py.
 # #12 re-audit (2026-12-12): viewer gate before every page, direct link, upload panel, archive and derived-results read; upload-derived tables kept in the session only; privacy tests on all ten pages in both languages.
 # #13 re-audit (2026-12-12): registry writes complete batches only and refuses retroactive or post-decision issues; rolling 24h peak metrics per origin with window coverage; research only.
+# #13 (2026-12-12, CENTRAL): registry stores whole batches with run identity and checksum under a lock; strict labels and exact horizon grids; prospective scoring explicitly disabled; annual registry unsupported.

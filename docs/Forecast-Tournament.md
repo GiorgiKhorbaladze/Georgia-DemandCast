@@ -272,18 +272,30 @@ models under-forecast the peak (bias about -22 to -33). The point-MAE ranking do
 peaks; any selection for peak use needs this metric (CENTRAL decision). Peak timing within a 24 h
 window is measured in hours between the window positions of the two maxima.
 
-## Prospective registry
+## Prospective registry (scoring disabled)
 
-`src/forecast/registry.py` is append-only JSONL: `issued_at`, input cutoff, weather vintage, model
-version, target and values. Rules (QA #13 P2, 2026-12-12):
-- a batch is written whole or not at all: equal target and value counts, the horizon's full size
-  (24, 24, 168, 720), unique targets, finite values;
-- `issued_at` is the clock at the call (no back-dating);
-- refused if the stated input cutoff had not ended (Tbilisi UTC+4), if any target had already begun
-  (conservative label start: local midnight + label - 1 h), or, for Day-Ahead, after D-1 12:00 local;
-- `evaluate` re-checks every line and scores only the first eligible issue per target.
-The hour convention is UNCONFIRMED; the label bounds are the strict (earlier) choice. No prospective
-forecast has been issued; nothing is scheduled.
+**Prospective scoring is explicitly disabled** (`registry.evaluate` raises
+`ProspectiveScoringDisabled`). It stays disabled until a trusted durable store with authenticated
+issuance and actual-receipt provenance exists; activating such a store needs an owner/CENTRAL
+decision and is not done here. What exists (CENTRAL 2026-12-12):
+- one JSON line per **complete batch** with `run_id`, `issued_at` (clock at the call, no back-dating),
+  model and version, horizon, input cutoff, weather vintage, targets, values and a SHA-256 of the
+  batch; written under an exclusive file lock with a single write and `fsync`;
+- strict inputs: hour labels must be ints 1-24 (no coercion of "12", 12.0 or True); dates plain
+  ISO days; exact grids: Day-Ahead = labels 1-24 of one day after the cutoff day; rolling 24 h,
+  7 d and 30 d = the 24 / 168 / 720 consecutive positions after the cutoff;
+- timing: refused if the input cutoff had not ended, if the first target's hour had already ended
+  (retroactive; rolling 24 h's first target is the hour in progress, as in the backtest) or, for
+  Day-Ahead, after D-1 12:00 local (Tbilisi UTC+4; the hour convention is UNCONFIRMED);
+- `read()` re-checks every line; a line cut short by an interrupted write, a tampered line
+  (checksum) or a hand-written retroactive line is rejected and reported, never used.
+Tests cover the independent reproductions, strictness, grids, an interrupted write and 8
+concurrent writer processes (40 batches, none interleaved).
+
+**Not supported / experimental:** the 12-month horizon (monthly sums) has no registry format; the
+D-1 12:00 Day-Ahead cutoff is experimental (labels 10 and 14 tested above). 2025 is the untouched
+test year: no model, setting or interval is tuned on it. No production model is selected and nothing
+issues forecasts.
 
 ## Not done / limitations
 
