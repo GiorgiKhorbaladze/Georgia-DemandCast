@@ -576,8 +576,32 @@ def models(ctx):
                 st.caption(T(ka, f"წყვილები: {horizon.get('pairs', '-')}, გაცემის მომენტები: {horizon.get('origins', '-')}.",
                              f"Pairs: {horizon.get('pairs', '-')}, issue times: {horizon.get('origins', '-')}."))
     st.caption(report.get("status", "") + " · " + T(ka, "ამინდი: ", "Weather: ") + str(report.get("weather", "")))
+    if period == "test2026" and res.has(ctx.results, "test2026_split"):
+        test2026_split(ctx)
     st.info(T(ka, "საწარმოო მოდელი არ არის არჩეული. ტესტ-პერიოდი (2025) გაშვებულია ერთხელ, ვალიდაციაზე დაფიქსირებული კონფიგურაციით.",
               "No production model is selected. The test period (2025) is run once with the configuration frozen on validation."))
+
+
+def test2026_split(ctx):
+    """test2026 split at 2026-10-22: the earlier 7,056 h and the 1,200 h added by the final workbook,
+    same frozen models and parameters. Historical backtest, not prospective accuracy."""
+    ka = ctx.ka
+    split = ctx.results["test2026_split"]
+    st.markdown("##### " + T(ka, "დამატებული 1,200 საათი (2026-10-22 - 2026-12-10), ცალკე",
+                             "Added 1,200 hours (2026-10-22 to 2026-12-10), separately"))
+    rows = []
+    for h, parts in split.items():
+        for part, values in parts.items():
+            if part == "all":
+                continue
+            for model, m in values.items():
+                if isinstance(m, dict):
+                    rows.append({T(ka, "ჰორიზონტი", "Horizon"): HORIZON_NAMES.get(h, (h, h))[0 if ka else 1],
+                                 T(ka, "ნაწილი", "Part"): part, T(ka, "მოდელი", "Model"): model,
+                                 "MAE": m["MAE"], "RMSE": m["RMSE"], "WAPE %": m["WAPE_pct"], "Bias": m["bias"]})
+    st.dataframe(pd.DataFrame(rows), hide_index=True)
+    st.caption(T(ka, "იგივე ფიქსირებული მოდელები და პარამეტრები; ისტორიული backtest, არა პროსპექტული სიზუსტე.",
+                 "Same frozen models and parameters; historical backtest, not prospective accuracy."))
 
 
 # ---------------- 8. Downloads ----------------

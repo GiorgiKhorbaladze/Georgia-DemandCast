@@ -32,19 +32,25 @@ def build(archive, tournament=None, out=ROOT / "data/results", weather=False):
               "series_start": str(frame.source_date.min().date()), "files": []}
     if tournament:
         tournament = Path(tournament)
-        for period in ("validation", "test"):
+        from src.results import HORIZONS, PERIODS
+        for period in PERIODS:
             source = tournament / f"tournament_{period}.json"
             if source.exists():
                 shutil.copyfile(source, out / source.name)
                 bundle["files"].append(source.name)
-            forecasts = tournament / f"forecasts_{period}_day_ahead.csv.gz"
-            if forecasts.exists():
-                table = pd.read_csv(gzip.open(forecasts))
-                models = [c for c in table.columns if c not in ("cutoff", "target", "actual")]
-                table[models] = table[models].round(3)
-                name = f"forecasts_{period}_day_ahead.csv"
-                table.to_csv(out / name, index=False)
-                bundle["files"].append(name)
+            for horizon in HORIZONS:
+                forecasts = tournament / f"forecasts_{period}_{horizon}.csv.gz"
+                if forecasts.exists():
+                    table = pd.read_csv(gzip.open(forecasts))
+                    models = [c for c in table.columns if c not in ("cutoff", "target", "actual")]
+                    table[models] = table[models].round(3)
+                    name = f"forecasts_{period}_{horizon}.csv.gz"  # gzip: the loader reads name or name.gz
+                    table.to_csv(out / name, index=False, compression="gzip")
+                    bundle["files"].append(name)
+        split = tournament / "test2026_split.json"
+        if split.exists():
+            shutil.copyfile(split, out / split.name)
+            bundle["files"].append(split.name)
     if weather:
         from src.weather import analysis
         report, slopes = analysis.run(archive, out / "_weather")
