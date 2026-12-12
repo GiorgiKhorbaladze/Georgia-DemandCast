@@ -12,3 +12,4 @@
 # #13 (2026-12-12, CENTRAL): registry stores whole batches with run identity and checksum under a lock; strict labels and exact horizon grids; prospective scoring explicitly disabled; annual registry unsupported.
 # #13 QA (2026-12-12): per-target nowcast/forecast timing inside the batch checksum; day-ahead forecast-only; forecast_positions for forecast-only metrics.
 # PostgreSQL/Supabase adapter (synthetic only): append-only versioned schema, role isolation, idempotent import, live receipt provenance, transactional five-horizon forecast batches, backup/restore with SHA-256 manifest, storage report, CI postgres job, owner setup guide.
+# QA #16 (P2): issue_forecast mirrors the Python registry contract in SQL (exact grid after input_cutoff, cutoff ended, first target not ended, per-target timing vs server issued_at, Day-Ahead forecast-only and D-1 12:00 decision time); pgstore.grid builds compliant batches.

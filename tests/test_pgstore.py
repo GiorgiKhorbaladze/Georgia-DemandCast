@@ -73,23 +73,67 @@ class PgStore(unittest.TestCase):
         self.assertEqual(self.scalar("SELECT channel FROM live_current"), "gse")
         self.assertIsNotNone(self.scalar("SELECT received_utc FROM live_records LIMIT 1"))
 
-    def test_five_horizon_contracts(self):
+    def batch(self, horizon, cutoff=None, now=None):
+        from datetime import datetime, timezone
+        cut, grid = self.pg.grid(horizon, now or datetime.now(timezone.utc), cutoff)
+        return cut, [{"target": t, "timing": k, "value": 1000 + i, "lower_80": 900, "upper_80": 1100}
+                     for i, (t, k) in enumerate(grid)]
+
+    def issue(self, horizon, cut, vals):
+        return self.pg.issue_forecast(self.conn, "naive", "1", horizon, cut, vals)
+
+    def rejected(self, horizon, cut, vals, reason):
         import psycopg
-        for horizon, n in (("rolling24", 24), ("day_ahead", 24), ("d7", 168), ("d30", 720), ("m12", 12)):
-            self.pg.issue_forecast(self.conn, "naive", "1", horizon, "2025-01-01/24", values(n))
-            with self.assertRaises(psycopg.Error, msg=horizon):
-                self.pg.issue_forecast(self.conn, "naive", "1", horizon, "2025-01-01/24", values(n - 1))
+        with self.assertRaises(psycopg.Error) as ctx:
+            self.issue(horizon, cut, vals)
+        self.assertIn(reason, str(ctx.exception))
+        self.conn.rollback()
+
+    def test_five_horizon_contracts(self):
+        for horizon in ("rolling24", "day_ahead", "d7", "d30", "m12"):
+            cut, vals = self.batch(horizon)
+            self.issue(horizon, cut, vals)
+            self.rejected(horizon, cut, vals[:-1], "needs")
         self.assertEqual(self.scalar("SELECT count(*) FROM forecast_batches"), 5)
         self.assertTrue(self.scalar("SELECT bool_and(research_only) FROM forecast_batches"))
+        self.assertTrue(self.scalar("SELECT bool_and(issued_at <= now()) FROM forecast_batches"))
 
-    def test_day_ahead_forecast_only_and_atomic(self):
-        import psycopg
-        with self.assertRaises(psycopg.Error):
-            self.pg.issue_forecast(self.conn, "naive", "1", "day_ahead", "x", values(24, "nowcast"))
-        dup = values(24)
-        dup[5]["target"] = "t0"
-        with self.assertRaises(psycopg.Error):
-            self.pg.issue_forecast(self.conn, "naive", "1", "rolling24", "x", dup)
+    def test_grid_must_follow_the_cutoff(self):
+        cut, vals = self.batch("rolling24")
+        shifted = [dict(v, target=w["target"]) for v, w in zip(vals, vals[1:] + vals[:1])]
+        self.rejected("rolling24", cut, shifted, "exact grid")
+        swapped = [dict(v) for v in vals]
+        swapped[3]["target"], swapped[4]["target"] = vals[4]["target"], vals[3]["target"]
+        self.rejected("rolling24", cut, swapped, "exact grid")
+        cut2, vals2 = self.batch("d7")
+        self.rejected("d7", "2000-01-01/24", vals2, "exact grid")       # targets far from the cutoff
+
+    def test_cutoff_and_retroactive_checks(self):
+        from datetime import datetime, timedelta, timezone
+        cut, vals = self.batch("rolling24", now=datetime.now(timezone.utc) + timedelta(hours=3))
+        self.rejected("rolling24", cut, vals, "cutoff_after_issue")     # cutoff not yet ended
+        cut, vals = self.batch("d7", now=datetime.now(timezone.utc) - timedelta(hours=5))
+        fixed = [dict(v, timing="nowcast" if i < 6 else v["timing"]) for i, v in enumerate(vals)]
+        self.rejected("d7", cut, fixed, "issued_after_target_ended")     # first target already over
+
+    def test_timing_is_checked_against_the_server_clock(self):
+        cut, vals = self.batch("rolling24")
+        self.assertEqual(vals[0]["timing"], "nowcast")                  # the hour in progress
+        relabelled = [dict(v, timing="forecast") for v in vals]
+        self.rejected("rolling24", cut, relabelled, "timing_mismatch")
+
+    def test_day_ahead_forecast_only_one_day_and_atomic(self):
+        cut, vals = self.batch("day_ahead")
+        self.assertTrue(all(v["timing"] == "forecast" for v in vals))
+        nowcast = [dict(v, timing="nowcast") for v in vals]
+        self.rejected("day_ahead", cut, nowcast, "timing_mismatch")
+        two_days = [dict(v) for v in vals]
+        two_days[23]["target"] = "2099-01-01/24"
+        self.rejected("day_ahead", cut, two_days, "one day after the cutoff day")
+        self.rejected("day_ahead", vals[0]["target"].split("/")[0] + "/1", vals, "cutoff_after_issue")
+        nan = [dict(v) for v in vals]
+        nan[0]["value"] = "1000"
+        self.rejected("day_ahead", cut, nan, "finite number")
         self.assertEqual(self.scalar("SELECT count(*) FROM forecast_batches"), 0)
         self.assertEqual(self.scalar("SELECT count(*) FROM forecast_values"), 0)
 
@@ -116,7 +160,8 @@ class PgStore(unittest.TestCase):
     def test_backup_restore_roundtrip(self):
         self.pg.import_archive(self.conn, archive(DAY), "synthetic")
         self.pg.ingest_live(self.conn, "gse", "actual", "k", {"mw": 1})
-        self.pg.issue_forecast(self.conn, "naive", "1", "m12", "2025-01", values(12))
+        cut, vals = self.batch("m12")
+        self.issue("m12", cut, vals)
         with tempfile.TemporaryDirectory() as folder:
             before = self.pg.backup(self.conn, folder)
             self.conn.execute("DROP SCHEMA demandcast CASCADE")

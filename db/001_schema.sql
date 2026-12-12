@@ -110,29 +110,95 @@ CREATE OR REPLACE FUNCTION horizon_size(h text) RETURNS integer LANGUAGE sql IMM
   SELECT CASE h WHEN 'rolling24' THEN 24 WHEN 'day_ahead' THEN 24 WHEN 'd7' THEN 168 WHEN 'd30' THEN 720 WHEN 'm12' THEN 12 END
 $$;
 
--- one whole batch in one transaction, or nothing
+-- Hour labels: conservative start = local midnight + (label - 1) h, Tbilisi UTC+4 (no DST); the
+-- hour convention is UNCONFIRMED. Mirrors src/forecast/registry.py (label_start_utc).
+CREATE OR REPLACE FUNCTION label_start_utc(d date, label int) RETURNS timestamptz LANGUAGE sql IMMUTABLE AS $$
+  SELECT ((d::timestamp + (label - 1) * interval '1 hour') - interval '4 hours') AT TIME ZONE 'UTC'
+$$;
+CREATE OR REPLACE FUNCTION month_start_utc(m date) RETURNS timestamptz LANGUAGE sql IMMUTABLE AS $$
+  SELECT (m::timestamp - interval '4 hours') AT TIME ZONE 'UTC'
+$$;
+
+-- One whole batch in one transaction, or nothing. The same contract as the Python registry:
+-- exact target grid after input_cutoff; the cutoff has ended at issue; the first target has not
+-- ended; per-target timing (nowcast = target already started) computed here against the server's
+-- issue time and compared with the caller's; Day-Ahead forecast-only and not after D-1 12:00 local.
 CREATE OR REPLACE FUNCTION issue_forecast(batch jsonb) RETURNS uuid LANGUAGE plpgsql AS $$
 DECLARE
   rid uuid := gen_random_uuid();
+  issued timestamptz := now();          -- the server's clock; stored as forecast_batches.issued_at
+  h text := batch->>'horizon';
   n integer := jsonb_array_length(batch->'values');
+  cut_date date; cut_label int; cut_end timestamptz; first_end timestamptz;
+  v record; i int := 0; t_date date; t_label int; t_start timestamptz; want text;
+  base bigint; pos bigint; target_day date;
 BEGIN
-  IF horizon_size(batch->>'horizon') IS NULL THEN RAISE EXCEPTION 'unknown horizon %', batch->>'horizon'; END IF;
-  IF n <> horizon_size(batch->>'horizon') THEN
-    RAISE EXCEPTION '% needs % targets, got %', batch->>'horizon', horizon_size(batch->>'horizon'), n;
+  IF horizon_size(h) IS NULL THEN RAISE EXCEPTION 'unknown horizon %', h; END IF;
+  IF n <> horizon_size(h) THEN RAISE EXCEPTION '% needs % targets, got %', h, horizon_size(h), n; END IF;
+  IF h = 'm12' THEN
+    IF batch->>'input_cutoff' !~ '^\d{4}-\d{2}$' THEN RAISE EXCEPTION 'invalid: m12 cutoff must be YYYY-MM'; END IF;
+    cut_date := to_date(batch->>'input_cutoff', 'YYYY-MM');
+    cut_end := month_start_utc((cut_date + interval '1 month')::date);
+  ELSE
+    IF batch->>'input_cutoff' !~ '^\d{4}-\d{2}-\d{2}/\d{1,2}$' THEN RAISE EXCEPTION 'invalid: cutoff must be YYYY-MM-DD/label'; END IF;
+    cut_date := split_part(batch->>'input_cutoff', '/', 1)::date;
+    cut_label := split_part(batch->>'input_cutoff', '/', 2)::int;
+    IF cut_label NOT BETWEEN 1 AND 24 THEN RAISE EXCEPTION 'invalid: cutoff label'; END IF;
+    cut_end := label_start_utc(cut_date, cut_label) + interval '1 hour';
+    base := (cut_date - date '2000-01-01')::bigint * 24 + cut_label - 1;
   END IF;
-  IF batch->>'horizon' = 'day_ahead' AND EXISTS (SELECT 1 FROM jsonb_array_elements(batch->'values') v WHERE v->>'timing' = 'nowcast') THEN
-    RAISE EXCEPTION 'day_ahead is forecast-only: no target may have started';
+  IF cut_end > issued THEN RAISE EXCEPTION 'cutoff_after_issue'; END IF;
+
+  FOR v IN SELECT e.value AS item, e.ordinality AS ord FROM jsonb_array_elements(batch->'values') WITH ORDINALITY e LOOP
+    i := v.ord - 1;
+    IF jsonb_typeof(v.item->'value') <> 'number' THEN RAISE EXCEPTION 'values: target % is not a finite number', i; END IF;
+    IF h = 'm12' THEN
+      IF v.item->>'target' IS DISTINCT FROM to_char((cut_date + (i + 1) * interval '1 month')::date, 'YYYY-MM') THEN
+        RAISE EXCEPTION 'm12 targets are not the exact grid at position %', i;
+      END IF;
+      t_start := month_start_utc((cut_date + (i + 1) * interval '1 month')::date);
+      IF i = 0 THEN first_end := month_start_utc((cut_date + interval '2 months')::date); END IF;
+    ELSE
+      IF v.item->>'target' !~ '^\d{4}-\d{2}-\d{2}/\d{1,2}$' THEN RAISE EXCEPTION 'invalid target at position %', i; END IF;
+      t_date := split_part(v.item->>'target', '/', 1)::date;
+      t_label := split_part(v.item->>'target', '/', 2)::int;
+      IF h = 'day_ahead' THEN
+        IF i = 0 THEN target_day := t_date; END IF;
+        IF t_date <> target_day OR t_label <> i + 1 OR target_day <= cut_date THEN
+          RAISE EXCEPTION 'day_ahead targets labels 1-24 of one day after the cutoff day';
+        END IF;
+      ELSE
+        pos := (t_date - date '2000-01-01')::bigint * 24 + t_label - 1;
+        IF t_label NOT BETWEEN 1 AND 24 OR pos <> base + 1 + i THEN
+          RAISE EXCEPTION '% targets are not the exact grid at position %', h, i;
+        END IF;
+      END IF;
+      t_start := label_start_utc(t_date, t_label);
+      IF i = 0 THEN first_end := t_start + interval '1 hour'; END IF;
+    END IF;
+    want := CASE WHEN issued >= t_start THEN 'nowcast' ELSE 'forecast' END;
+    IF v.item->>'timing' IS DISTINCT FROM want THEN
+      RAISE EXCEPTION 'timing_mismatch at position % (server: %)', i, want;
+    END IF;
+  END LOOP;
+
+  IF issued >= first_end THEN RAISE EXCEPTION 'issued_after_target_ended'; END IF;
+  IF h = 'day_ahead' THEN
+    IF EXISTS (SELECT 1 FROM jsonb_array_elements(batch->'values') e WHERE e->>'timing' = 'nowcast') THEN
+      RAISE EXCEPTION 'target_already_started: day_ahead is forecast-only';
+    END IF;
+    IF issued > ((target_day - 1)::timestamp + interval '12 hours' - interval '4 hours') AT TIME ZONE 'UTC' THEN
+      RAISE EXCEPTION 'issued_after_decision_time (D-1 12:00 Tbilisi, EXPERIMENTAL)';
+    END IF;
   END IF;
-  INSERT INTO forecast_batches (run_id, model, model_version, horizon, input_cutoff, weather_vintage, payload_sha256)
-  VALUES (rid, batch->>'model', batch->>'model_version', batch->>'horizon', batch->>'input_cutoff',
+
+  INSERT INTO forecast_batches (run_id, issued_at, model, model_version, horizon, input_cutoff, weather_vintage, payload_sha256)
+  VALUES (rid, issued, batch->>'model', batch->>'model_version', h, batch->>'input_cutoff',
           coalesce(batch->>'weather_vintage', 'none'), batch->>'payload_sha256');
   INSERT INTO forecast_values (run_id, position, target, timing, value, lower_80, upper_80)
   SELECT rid, (e.ord - 1)::int, e.v->>'target', e.v->>'timing', (e.v->>'value')::numeric,
          (e.v->>'lower_80')::numeric, (e.v->>'upper_80')::numeric
   FROM jsonb_array_elements(batch->'values') WITH ORDINALITY AS e(v, ord);
-  IF (SELECT count(DISTINCT target) FROM forecast_values WHERE run_id = rid) <> n THEN
-    RAISE EXCEPTION 'duplicate targets in the batch';
-  END IF;
   RETURN rid;
 END $$;
 
