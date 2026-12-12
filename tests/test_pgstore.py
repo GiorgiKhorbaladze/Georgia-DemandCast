@@ -1,3 +1,4 @@
+import json
 """PostgreSQL adapter, synthetic data only. Runs when DEMANDCAST_TEST_PG_DSN points at a disposable
 database (CI: a postgres:16 service); otherwise skipped. Each test gets a fresh schema."""
 import os
@@ -115,6 +116,39 @@ class PgStore(unittest.TestCase):
         cut, vals = self.batch("d7", now=datetime.now(timezone.utc) - timedelta(hours=5))
         fixed = [dict(v, timing="nowcast" if i < 6 else v["timing"]) for i, v in enumerate(vals)]
         self.rejected("d7", cut, fixed, "issued_after_target_ended")     # first target already over
+
+    def raw_rejected(self, payload, reason):
+        import psycopg
+        with self.assertRaises(psycopg.Error) as ctx:
+            self.conn.execute("SELECT issue_forecast(%s::jsonb)", (json.dumps(payload),))
+        self.assertIn(reason, str(ctx.exception))
+        self.conn.rollback()
+
+    def test_absent_null_or_non_array_values_are_rejected(self):
+        cut, _ = self.batch("rolling24")
+        base = {"model": "naive", "model_version": "1", "horizon": "rolling24", "input_cutoff": cut,
+                "weather_vintage": "none", "payload_sha256": "x"}
+        self.raw_rejected(base, "values must be a JSON array")                      # absent
+        self.raw_rejected(dict(base, values=None), "values must be a JSON array")   # JSON null
+        self.raw_rejected(dict(base, values={"a": 1}), "values must be a JSON array")
+        self.raw_rejected(dict(base, values=[]), "needs")
+        self.raw_rejected([base], "batch must be a JSON object")
+        with self.assertRaises(Exception):
+            self.conn.execute("SELECT issue_forecast(NULL)")
+        self.conn.rollback()
+        self.assertEqual(self.scalar("SELECT count(*) FROM forecast_batches"), 0)
+
+    def test_issue_time_is_call_time_inside_an_open_transaction(self):
+        start = self.scalar("SELECT now()")                  # transaction start of this open transaction
+        self.conn.execute("SELECT pg_sleep(1.2)")
+        cut, vals = self.batch("rolling24")
+        payload = {"model": "naive", "model_version": "1", "horizon": "rolling24", "input_cutoff": cut,
+                   "weather_vintage": "none", "values": vals, "payload_sha256": "0" * 64}
+        rid = self.conn.execute("SELECT issue_forecast(%s::jsonb)", (json.dumps(payload),)).fetchone()[0]
+        issued = self.scalar("SELECT issued_at FROM forecast_batches WHERE run_id = %s", rid)
+        self.assertGreaterEqual((issued - start).total_seconds(), 1.0)   # not the stale transaction start
+        self.assertEqual(self.scalar("SELECT count(*) FROM forecast_values WHERE run_id = %s", rid), 24)
+        self.conn.rollback()
 
     def test_timing_is_checked_against_the_server_clock(self):
         cut, vals = self.batch("rolling24")
