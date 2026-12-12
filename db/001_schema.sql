@@ -126,15 +126,18 @@ $$;
 CREATE OR REPLACE FUNCTION issue_forecast(batch jsonb) RETURNS uuid LANGUAGE plpgsql AS $$
 DECLARE
   rid uuid := gen_random_uuid();
-  issued timestamptz := now();          -- the server's clock; stored as forecast_batches.issued_at
+  issued timestamptz := clock_timestamp();  -- wall clock at the call (not transaction start); stored as issued_at
   h text := batch->>'horizon';
-  n integer := jsonb_array_length(batch->'values');
+  n integer;
   cut_date date; cut_label int; cut_end timestamptz; first_end timestamptz;
   v record; i int := 0; t_date date; t_label int; t_start timestamptz; want text;
   base bigint; pos bigint; target_day date;
 BEGIN
+  IF batch IS NULL OR jsonb_typeof(batch) <> 'object' THEN RAISE EXCEPTION 'invalid: batch must be a JSON object'; END IF;
+  IF jsonb_typeof(batch->'values') IS DISTINCT FROM 'array' THEN RAISE EXCEPTION 'invalid: values must be a JSON array'; END IF;
+  n := jsonb_array_length(batch->'values');
   IF horizon_size(h) IS NULL THEN RAISE EXCEPTION 'unknown horizon %', h; END IF;
-  IF n <> horizon_size(h) THEN RAISE EXCEPTION '% needs % targets, got %', h, horizon_size(h), n; END IF;
+  IF n IS DISTINCT FROM horizon_size(h) THEN RAISE EXCEPTION '% needs % targets, got %', h, horizon_size(h), n; END IF;
   IF h = 'm12' THEN
     IF batch->>'input_cutoff' !~ '^\d{4}-\d{2}$' THEN RAISE EXCEPTION 'invalid: m12 cutoff must be YYYY-MM'; END IF;
     cut_date := to_date(batch->>'input_cutoff', 'YYYY-MM');
@@ -182,6 +185,7 @@ BEGIN
     END IF;
   END LOOP;
 
+  IF i <> n - 1 OR first_end IS NULL THEN RAISE EXCEPTION 'incomplete batch'; END IF;
   IF issued >= first_end THEN RAISE EXCEPTION 'issued_after_target_ended'; END IF;
   IF h = 'day_ahead' THEN
     IF EXISTS (SELECT 1 FROM jsonb_array_elements(batch->'values') e WHERE e->>'timing' = 'nowcast') THEN
