@@ -1,0 +1,9 @@
+{
+  "about": "TEMPLATE. Project analytical classification of electricity system events (not GSE QUALITY codes, not an official incident record). The owner's registry is private: keep it at data/private/system_events.json (ignored by Git) or point DEMANDCAST_EVENTS to it. Dates only, never demand values; hour bounds stay null until documentary evidence is recorded.",
+  "categories": ["NORMAL", "BLACKOUT", "RECOVERY", "SUSPECTED_ANOMALY", "MISSING_DATA"],
+  "events": [],
+  "missing_periods": [],
+  "example_event": {"id": "YYYY-MM-DD-blackout", "category": "BLACKOUT", "date": "YYYY-MM-DD",
+                    "start": null, "end": null, "recovery_end": null,
+                    "source": "who confirmed it, when", "confirmation": "date CONFIRMED by owner; start, end and recovery UNCONFIRMED"}
+}

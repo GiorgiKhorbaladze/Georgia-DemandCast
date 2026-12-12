@@ -127,7 +127,7 @@ def archive_from_workbooks(files):
             path = Path(folder) / f"{Path(name).stem}.xlsx"
             path.write_bytes(data)
             try:
-                writer.writerows(ingest.observations(path))
+                writer.writerows(ingest.workbook_observations(path))
             except (ValueError, KeyError) as exc:  # ingest's own validation messages
                 raise SourceError("invalid_workbook", str(exc)) from None
             except Exception:  # not a readable xlsx

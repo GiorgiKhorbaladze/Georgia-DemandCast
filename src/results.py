@@ -22,7 +22,7 @@ from src import datasource
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL_DEFAULT = ROOT / "data/results"
-PERIODS = ("validation", "test")
+PERIODS = ("validation", "test", "test2026")
 HORIZONS = ("rolling24", "day_ahead", "d7", "d30")
 JSON_FILES = ["bundle.json", "weather_sensitivity.json"] + [f"tournament_{p}.json" for p in PERIODS]
 CSV_FILES = ["daily_temperature.csv"] + [f"forecasts_{p}_{h}.csv" for p in PERIODS for h in HORIZONS]
