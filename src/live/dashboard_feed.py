@@ -54,3 +54,40 @@ def load(path, now_utc=None, convention="end"):
 def _hour_closed(hour, latest_slot):
     """The latest hour is still filling while its last expected slot is after the latest slot."""
     return hourly.expected_slots(hour["date"], hour["hour_label"], hour["convention"])[-1] <= latest_slot
+
+
+DA_ROW = "Total Consumption"
+
+
+def load_day_ahead(path, now_utc=None):
+    """GSE's own published day-ahead consumption forecast (kind 'forecast'), read-only: per target
+    day the version current now, with its channel, receipt time (UTC) and source Last-Modified.
+    States as for load(); 'stale' when no forecast exists for today or later (Tbilisi)."""
+    from datetime import datetime, timedelta, timezone
+    path = Path(path)
+    if not path.is_file():
+        return {"state": "missing", "days": []}
+    try:
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            selected = Store.selected(SimpleNamespace(db=db), "forecast")
+        finally:
+            db.close()
+    except sqlite3.Error as exc:
+        return {"state": "unreadable", "days": [], "detail": type(exc).__name__}
+    days = []
+    for day, item in sorted(selected.items()):
+        rows = item["content"].get("rows", {})
+        if DA_ROW not in rows:
+            continue
+        days.append({"date": day, "values": rows[DA_ROW], "daily": item["content"].get("daily", {}).get(DA_ROW),
+                     "channel": item["channel"], "received_utc": item["available_utc"],
+                     "source_last_modified_utc": item["last_modified_utc"], "revision": item["revision"]})
+    if not days:
+        return {"state": "empty", "days": []}
+    now = now_utc or datetime.now(timezone.utc)
+    today = (now + timedelta(hours=4)).date().isoformat()  # Tbilisi, UTC+4
+    state = "ok" if days[-1]["date"] >= today else "stale"
+    if state == "ok" and days[-1]["channel"] != "gse":
+        state = "degraded"
+    return {"state": state, "days": days[-3:], "today": today}

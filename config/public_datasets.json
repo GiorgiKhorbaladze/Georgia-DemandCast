@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "rule": "Anonymous visitors see a dataset only when its status is 'approved' with approved_by and approved_on set (and, for files, the exact sha256). Approval is the owner's decision (rights, costs, methodology); nothing else changes this file.",
+  "datasets": {
+    "synthetic_demo": {"status": "approved", "kind": "synthetic", "approved_by": "built-in", "approved_on": "2026-12-12",
+                       "note": "Generated at run time; contains no real measurement."},
+    "historical_archive": {"status": "pending_owner_approval", "kind": "file", "sha256": null, "approved_by": null, "approved_on": null,
+                           "note": "2021-2026 hourly archive (50,880 h). Publication rights UNCONFIRMED."},
+    "results_bundle": {"status": "pending_owner_approval", "kind": "file", "sha256": null, "approved_by": null, "approved_on": null,
+                       "note": "Tournament metrics and backtest forecasts derived from the archive."},
+    "live_gse": {"status": "pending_owner_approval", "kind": "feed", "approved_by": null, "approved_on": null,
+                 "note": "GSE 3-minute actuals and Pipeworx failover."},
+    "gse_day_ahead": {"status": "pending_owner_approval", "kind": "feed", "approved_by": null, "approved_on": null,
+                      "note": "GSE published day-ahead consumption forecast."}
+  }
+}

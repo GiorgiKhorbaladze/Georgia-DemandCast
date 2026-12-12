@@ -7,7 +7,8 @@ import streamlit as st
 from src.dashboard.pages import PAGES, RENDER, Context
 from src.dashboard.theme import T, apply_css
 from src.live import dashboard_feed, status_view
-from src.ui_data import get_archive, get_results, require_viewer, source_caption, upload_panel
+from src import public, version
+from src.ui_data import _secrets, get_archive, get_results, require_viewer, source_caption, upload_panel
 
 st.set_page_config(page_title="Georgia DemandCast", page_icon="⚡", layout="wide", initial_sidebar_state="auto")
 apply_css()
@@ -20,19 +21,38 @@ st.query_params["page"] = page
 st.sidebar.markdown("---")
 
 st.markdown("## Georgia DemandCast")
-st.caption(T(ka, "ელექტროენერგიაზე მოთხოვნის ანალიტიკა და პროგნოზირება · კონფიდენციალური სამუშაო ვერსია",
-             "Electricity demand analytics and forecasting · confidential working version"))
 # Viewer gate first, on every page and every direct ?page= link: before the upload panel, the
 # session archive, the derived results, any cached read, display or download.
 gate = require_viewer(ka)
 if gate is None:
     st.stop()
-# Live channel status (#8): shown only after the viewer gate.
-status_view.render(st, environ.get("DEMANDCAST_LIVE_STATUS", Path(__file__).parent / "data/live/status.json"), ka)
+st.caption(T(ka, "ელექტროენერგიაზე მოთხოვნის ანალიტიკა და პროგნოზირება · " + ("საჯარო ვერსია (მხოლოდ წაკითხვა)" if gate == "public" else "მფლობელის ვერსია"),
+             "Electricity demand analytics and forecasting · " + ("public read-only version" if gate == "public" else "owner version")))
+# Live feeds (#8): after the viewer gate; anonymous visitors only when approved for publication.
+live_ok = gate != "public" or public.approved("live_gse")
+da_ok = gate != "public" or public.approved("gse_day_ahead")
+if live_ok:
+    status_view.render(st, environ.get("DEMANDCAST_LIVE_STATUS", Path(__file__).parent / "data/live/status.json"), ka)
 upload_panel(ka, gate)
 archive = get_archive(ka, gate)
 if archive is not None:
     st.caption(source_caption(archive, ka))
+    if archive.origin == "synthetic":
+        st.warning(T(ka, "სადემონსტრაციო რეჟიმი: ნაჩვენებია სინთეზური მონაცემები და არა რეალური მოხმარება. რეალური მონაცემები გამოქვეყნდება მფლობელის თანხმობის შემდეგ.",
+                     "Demo mode: SYNTHETIC data is shown, not real consumption. Real data will be published after the owner's approval."))
 # Live records (#8): read-only, after the viewer gate; nothing is created or written.
-live = dashboard_feed.load(environ.get("DEMANDCAST_LIVE_DB", Path(__file__).parent / "data/live/live.sqlite"))
-RENDER[page](Context(ka=ka, archive=archive, results=get_results(gate), live=live))
+live_db = environ.get("DEMANDCAST_LIVE_DB", Path(__file__).parent / "data/live/live.sqlite")
+live = dashboard_feed.load(live_db) if live_ok else {"state": "not_approved", "hours": []}
+day_ahead = dashboard_feed.load_day_ahead(live_db) if da_ok else {"state": "not_approved", "days": []}
+results = get_results(gate) or {}
+RENDER[page](Context(ka=ka, archive=archive, results=results, live=live, day_ahead=day_ahead))
+with st.sidebar.expander(T(ka, "სისტემის სტატუსი", "System status")):
+    st.caption(f"Georgia DemandCast v{version.VERSION} · build {version.build_sha()}")
+    if archive is not None:
+        st.caption(T(ka, f"მონაცემები: {archive.frame.source_date.max().date()}-მდე", f"Data: to {archive.frame.source_date.max().date()}"))
+    for name, active in ((T(ka, "ისტორიული მონაცემები", "Historical data"), archive is not None and archive.origin != "synthetic"),
+                         (T(ka, "ოპერატიული მონაცემები (GSE)", "Live data (GSE)"), live["state"] in ("ok", "degraded", "stale")),
+                         (T(ka, "GSE-ის დღით ადრე პროგნოზი", "GSE day-ahead forecast"), day_ahead["state"] in ("ok", "degraded", "stale")),
+                         (T(ka, "ტურნირის შედეგები", "Tournament results"), any(not k.startswith("_") for k in results)),
+                         (T(ka, "ოპერატიული პროგნოზების გაცემა", "Operational forecast issuance"), False)):
+        st.caption(("🟢 " if active else "⚪ ") + name + ": " + (T(ka, "აქტიური", "active") if active else T(ka, "არააქტიური", "inactive")))

@@ -75,10 +75,22 @@ def _viewer_email():
 
 
 def viewer_gate(ka):
-    """'ok', 'local_only', 'gate_not_configured' or 'access_required'. Real data is loaded only
-    after this passes; without a configured gate nothing but a local development file is read,
-    and only when DEMANDCAST_ALLOW_LOCAL_UNGATED=1."""
+    """'ok', 'public', 'local_only', 'gate_not_configured' or 'access_required'. Real data is loaded
+    only after 'ok'; without a configured gate nothing but a local development file is read, and only
+    when DEMANDCAST_ALLOW_LOCAL_UNGATED=1. In public mode an anonymous visitor gets 'public': the
+    read-only projection of approved datasets (src/public.py); the owner signs in for 'ok'."""
+    from src import public
     secrets = _secrets()
+    if public.enabled(secrets):
+        if datasource.viewer_gate_configured(secrets):
+            if datasource.viewer_allowed(secrets, email=_viewer_email()):
+                return "ok"
+            with st.sidebar.expander("მფლობელის შესვლა" if ka else "Owner sign-in"):
+                passphrase = st.text_input("წვდომის ფრაზა" if ka else "Access passphrase", type="password",
+                                           key="viewer_passphrase")
+            if datasource.viewer_allowed(secrets, passphrase=passphrase):
+                return "ok"
+        return "public"
     if not datasource.viewer_gate_configured(secrets):
         return "local_only" if os.environ.get("DEMANDCAST_ALLOW_LOCAL_UNGATED") == "1" else "gate_not_configured"
     if datasource.viewer_allowed(secrets, email=_viewer_email()):
@@ -92,6 +104,10 @@ def require_viewer(ka):
     """Run the viewer gate before anything else touches data. On denial (missing gate, wrong or
     revoked access) any archive already held in this session is dropped and nothing is read."""
     gate = viewer_gate(ka)
+    if gate == "public":  # anonymous: nothing owner-held may stay in the session
+        st.session_state.pop("uploaded_archive", None)
+        st.session_state.pop("_derived_upload", None)
+        return gate
     if gate in ("ok", "local_only"):
         return gate
     st.session_state.pop("uploaded_archive", None)
@@ -103,6 +119,8 @@ def require_viewer(ka):
 def get_archive(ka, gate):
     """The archive for this session, or None after showing a bilingual state.
     `gate` must come from require_viewer(); without it nothing is read."""
+    if gate == "public":
+        return public_archive(ka)
     if gate not in ("ok", "local_only"):
         return None
     uploaded = st.session_state.get("uploaded_archive") if gate == "ok" else None
@@ -121,8 +139,26 @@ def get_archive(ka, gate):
     return archive
 
 
+@st.cache_data(ttl=STORE_TTL, show_spinner=False)
+def _synthetic():
+    from src import public
+    return datasource.from_text(public.synthetic_text(), "synthetic", "synthetic demo")
+
+
+def public_archive(ka):
+    """The archive an anonymous visitor may see: the private-store archive only when its exact
+    SHA-256 is approved in config/public_datasets.json, otherwise the SYNTHETIC demo."""
+    from src import public
+    config = datasource.store_config(_secrets())
+    if config:
+        archive, _ = _cached_resolve(tuple(sorted(config.items())), ("public", 0))
+        if archive is not None and archive.origin == "private_store" and public.approved("historical_archive", archive.sha256):
+            return archive
+    return _synthetic() if public.approved("synthetic_demo") else None
+
+
 def source_caption(archive, ka):
-    origin = {"upload": ("ატვირთული (მხოლოდ ეს სესია)", "uploaded (this session only)"),
+    origin = {"synthetic": ("სინთეზური სადემონსტრაციო მონაცემები", "synthetic demo data"),"upload": ("ატვირთული (მხოლოდ ეს სესია)", "uploaded (this session only)"),
               "private_store": ("კერძო საცავი", "private store"), "local": ("ლოკალური ფაილი", "local file")}
     name = origin[archive.origin][0 if ka else 1]
     stamp = f" · {archive.source_time}" if archive.source_time else ""
@@ -140,6 +176,8 @@ def get_results(gate):
     """Aggregate results (tournament metrics, backtest forecasts, weather sensitivity), if any.
     Derived results are private like the archive: nothing is read unless the viewer gate passed;
     the private store is used only after a full pass ('ok'), the local folder also in 'local_only'."""
+    if gate == "public":
+        return public_results()
     if gate not in ("ok", "local_only"):
         return None
     from src import results
@@ -148,3 +186,14 @@ def get_results(gate):
     marker = (str(folder), max((p.stat().st_mtime for p in folder.glob("*")), default=0) if folder.exists() else 0)
     loaded, _ = _cached_results(tuple(sorted(config.items())), marker)
     return loaded
+
+
+def public_results():
+    """Derived results for anonymous visitors: only an approved bundle (its bundle.json SHA-256)."""
+    from src import public, results
+    config = datasource.store_config(_secrets())
+    if not config:
+        return None
+    loaded, _ = _cached_results(tuple(sorted(config.items())), ("public", 0))
+    digest = (loaded or {}).get("_sha256")
+    return loaded if digest and public.approved("results_bundle", digest) else None

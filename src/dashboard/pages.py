@@ -23,6 +23,7 @@ class Context:
     results: dict = field(default_factory=dict)
     today: object = None              # date used for freshness, UTC
     live: dict = None                 # src.live.dashboard_feed.load(...) result, after the viewer gate
+    day_ahead: dict = None            # src.live.dashboard_feed.load_day_ahead(...) result
 
     @property
     def frame(self):
@@ -208,6 +209,7 @@ def actual(ctx):
 
 
 LIVE_STATES = {
+    "not_approved": ("საჯარო გამოქვეყნება ელოდება მფლობელის თანხმობას: არააქტიური.", "Public display awaits the owner's approval: inactive.", "off"),
     "missing": ("ოპერატიული საცავი არ არის დაკავშირებული: მონაცემები არ ჩანს.", "No live store is connected: no live data is shown.", "off"),
     "unreadable": ("ოპერატიული საცავი ვერ წაიკითხა.", "The live store could not be read.", "bad"),
     "empty": ("ოპერატიულ საცავში ფაქტობრივი ჩანაწერები ჯერ არ არის.", "The live store holds no actual records yet.", "warn"),
@@ -251,11 +253,34 @@ def live_section(ctx):
                  "Hour convention ('end') and equivalence with the historical archive are UNCONFIRMED; missing slots are never filled."))
 
 
+def gse_day_ahead_section(ctx):
+    """GSE's own published day-ahead forecast (not ours), with receipt and source times."""
+    ka = ctx.ka
+    st.markdown("##### " + T(ka, "GSE-ის დღით ადრე პროგნოზი (GSE-ის გამოქვეყნებული)", "GSE day-ahead forecast (published by GSE)"))
+    feed = ctx.day_ahead or {"state": "missing", "days": []}
+    ka_text, en_text, level = LIVE_STATES.get(feed["state"], LIVE_STATES["unreadable"])
+    ka_text = ka_text.replace("ფაქტობრივი ჩანაწერები", "პროგნოზები")
+    en_text = en_text.replace("actual records", "forecasts")
+    badges([(T(ka, ka_text, en_text), level)])
+    if not feed["days"]:
+        return
+    fig = go.Figure()
+    for k, day in enumerate(feed["days"]):
+        fig.add_scatter(x=list(range(1, 25)), y=day["values"], name=day["date"],
+                        line=dict(color=[MUTED, COLORS[2], TEAL][k - len(feed["days"]) + 3], width=2))
+    fig.update_xaxes(title_text=T(ka, "საათის ნიშნული", "Hour label"), dtick=2)
+    chart(style(fig, T(ka, "საერთო მოხმარება - GSE-ის პროგნოზი", "Total consumption - GSE forecast"), 320), "fc_gse_da")
+    last = feed["days"][-1]
+    st.caption(T(ka, f"არხი: {last['channel']} · მიღებულია (UTC): {last['received_utc']} · წყაროს დრო: {last['source_last_modified_utc'] or '-'} · ვერსია {last['revision']}. ერთეული დასადასტურებელია.",
+                 f"Channel: {last['channel']} · received (UTC): {last['received_utc']} · source time: {last['source_last_modified_utc'] or '-'} · revision {last['revision']}. Unit UNCONFIRMED."))
+
+
 # ---------------- 3. Forecasts ----------------
 
 def forecasts(ctx):
     ka = ctx.ka
     st.subheader(T(ka, "პროგნოზები", "Forecasts"))
+    gse_day_ahead_section(ctx)
     st.markdown("##### " + T(ka, "გაცემული (პროსპექტული) პროგნოზები", "Issued (prospective) forecasts"))
     empty(ka, "ოპერატიული პროგნოზები ჯერ არ გაიცემა: საწარმოო მოდელის არჩევა და რეესტრის (issued_at, ამინდის ვერსია, მოდელის ვერსია, შეყვანის cutoff) ამოქმედება საჭიროებს CENTRAL-ის გადაწყვეტილებას.",
           "No operational forecasts are issued yet: selecting a production model and starting the registry (issued_at, weather vintage, model version, input cutoff) need a CENTRAL decision.")
