@@ -8,7 +8,7 @@ Three series are kept apart and never mixed:
 2. expected  - an ESTIMATE of normal-regime demand for flagged hours (research series, labelled);
 3. curtailed - actual - expected for flagged hours: an ESTIMATE of demand not served.
 
-Event dates come from config/system_events.json (owner-confirmed dates; hour bounds UNCONFIRMED).
+Event dates come from the private registry (registry_path(); owner-confirmed dates; hour bounds UNCONFIRMED).
 Because the bounds are unconfirmed, the hours inside an event day are DATA-DERIVED CANDIDATES:
     reference(label) = median of the same hour label on the previous REFERENCE_DAYS days of the same
                        day type (workday / Saturday / Sunday), skipping event days;
@@ -30,7 +30,8 @@ import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
-REGISTRY = ROOT / "config/system_events.json"
+PRIVATE_REGISTRY = ROOT / "data/private/system_events.json"   # owner's registry, ignored by Git
+TEMPLATE_REGISTRY = ROOT / "config/system_events.example.json"  # public template, no events
 CATEGORIES = ("NORMAL", "BLACKOUT", "RECOVERY", "SUSPECTED_ANOMALY", "MISSING_DATA")
 REFERENCE_DAYS = 4
 BLACKOUT_RATIO = 0.6
@@ -39,8 +40,18 @@ ANOMALY_LOW, ANOMALY_HIGH = 0.5, 1.6
 LEVEL_HOURS = 24  # hours before the event used to scale the reference profile
 
 
-def load_registry(path=REGISTRY):
-    registry = json.loads(Path(path).read_text(encoding="utf-8"))
+def registry_path(env=None):
+    """DEMANDCAST_EVENTS, else the private local registry, else the empty public template. The
+    owner-derived registry is not published in the repository (publication needs owner approval)."""
+    import os
+    env = os.environ if env is None else env
+    if env.get("DEMANDCAST_EVENTS"):
+        return Path(env["DEMANDCAST_EVENTS"])
+    return PRIVATE_REGISTRY if PRIVATE_REGISTRY.exists() else TEMPLATE_REGISTRY
+
+
+def load_registry(path=None):
+    registry = json.loads(Path(path or registry_path()).read_text(encoding="utf-8"))
     for event in registry["events"]:
         if event["category"] not in CATEGORIES:
             raise ValueError(f"unknown category {event['category']}")
