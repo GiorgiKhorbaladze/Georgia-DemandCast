@@ -98,11 +98,8 @@ Yes as a **comparison benchmark**, not as ground truth, and only under condition
 | Keep QUALITY flags of the 3-minute actuals; report hours with no `ACT` input separately | The consumption figure was never `ACT` on the day checked |
 | Treat 2026-04-23 onward as the only overlap; there is none with the 2021-2025 owner series | No historical backtest of the GSE forecast is possible now |
 
-**Pilot, 2026-12-05 (one Saturday, n = 24 hours; not evidence of general accuracy):** the
-hourly mean of the 3-minute consumption values was higher than GSE's forecast in 22 of 24
-hours. MAE 90 and bias -87 (forecast minus actual), WAPE 4.4 %, in the files' common unit
-(UNCONFIRMED). Peak hour label 19 in both. The two possible slot-to-hour mappings changed
-MAE by about 1. All 480 consumption values that day were `SUB`, `NRE` or `INV`.
+**Pilot comparison (2026-12-05):** done, results kept outside Git until GSE reuse/publication
+rights and an owner decision are recorded.
 
 ## 6. Remaining blockers
 
