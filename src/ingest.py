@@ -12,7 +12,7 @@ from tempfile import NamedTemporaryFile
 
 from openpyxl import load_workbook
 
-HEADER = ("პერიოდი", 0, *range(1, 25))
+HEADER = ("პერიოდი", 0, *range(1, 25), "Max", "Min")
 
 
 def is_number(value):
@@ -30,7 +30,7 @@ def observations(path):
             where = f"{path.name}/{sheet.title}"
             rows = iter(sheet.values)
             next(rows)
-            if tuple(next(rows)[1:27]) != HEADER:
+            if tuple(next(rows)[1:29]) != HEADER:
                 raise ValueError(f"Unexpected hour labels in {where}")
             for day in range(1, monthrange(year, month)[1] + 1):
                 row = next(rows, None)
@@ -42,6 +42,8 @@ def observations(path):
                     raise ValueError(f"Invalid observation: {path.name}/{month}/{day}")
                 if not is_number(row[2]) or not isclose(sum(hours)/1000, row[2], abs_tol=0.000001):
                     raise ValueError(f"Daily total mismatch: {year}/{month}/{day}")
+                if not all(is_number(v) for v in row[27:29]) or row[27:29] != (max(hours), min(hours)):
+                    raise ValueError(f"Daily Max/Min mismatch: {year}/{month}/{day}")
                 for hour, value in enumerate(hours, 1):
                     yield date(year, month, day), hour, value, digest
             # The supplied workbooks hold no summary rows: anything after the

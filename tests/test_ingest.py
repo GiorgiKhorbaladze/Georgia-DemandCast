@@ -48,19 +48,21 @@ class Workbooks(unittest.TestCase):
 
     def test_fractional_values_are_kept_exactly(self):
         # Full-precision floats as stored in recent owner files, and an integer.
-        exact = "1618.9720416300001"
+        # The Min column is updated because hour 1 was the day's minimum.
+        exact = "1111.1111111111113"
 
         def edit(sheet, month):
             if month == 6:
                 r = data_row(6, 15)
-                sheet.cell(r, 4).value = 1618.97204163
+                sheet.cell(r, 4).value = 1111.11111111111
                 sheet.cell(r, 3).value = sum(sheet.cell(r, c).value for c in range(4, 28)) / 1000
+                sheet.cell(r, 29).value = min(sheet.cell(r, c).value for c in range(4, 28))
         path = make_workbook(self.root / "raw/gse/2025.xlsx", 2025, edit)
-        set_exact_value(path, 6, "1618.97204163", exact)
+        set_exact_value(path, 6, "1111.11111111111", exact)
         build(self.root)
         day = {r["source_hour"]: r["source_value"] for r in self.rows() if r["source_date"] == "2025-06-15"}
         self.assertEqual(day["1"], exact)
-        self.assertEqual(float(day["1"]), 1618.9720416300001)
+        self.assertEqual(float(day["1"]), 1111.1111111111113)
         self.assertEqual(day["2"], "1035")
 
     def test_boolean_hour_value_is_rejected(self):
