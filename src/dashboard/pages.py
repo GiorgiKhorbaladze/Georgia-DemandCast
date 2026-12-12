@@ -24,6 +24,7 @@ class Context:
     today: object = None              # date used for freshness, UTC
     live: dict = None                 # src.live.dashboard_feed.load(...) result, after the viewer gate
     day_ahead: dict = None            # src.live.dashboard_feed.load_day_ahead(...) result
+    public: bool = False              # anonymous visitor (public read-only mode)
 
     @property
     def frame(self):
@@ -50,6 +51,17 @@ PERIOD_NAMES = {"validation": ("ვალიდაცია 2024", "Validation 2
                 "test2026": ("დამოუკიდებელი ტესტი 2026 (ნაწილობრივი წელი)", "Independent test 2026 (partial year)")}
 
 
+def derived_visible(ctx, dataset):
+    """Owner-derived findings (event registry, quality notes) are shown only next to a real archive,
+    and to anonymous visitors only once `dataset` is approved in config/public_datasets.json."""
+    if ctx.archive is None or ctx.archive.origin == "synthetic":
+        return False
+    if ctx.public:
+        from src import public
+        return public.approved(dataset)
+    return True
+
+
 def _event_dates():
     """Confirmed system-event dates from the private registry (events.registry_path()) (dates only: hour bounds are
     UNCONFIRMED and are never drawn as clock times)."""
@@ -60,7 +72,10 @@ def _event_dates():
         return []
 
 
-def _mark_events(fig, ka, start=None):
+def _mark_events(fig, ctx, start=None):
+    if not derived_visible(ctx, "event_registry"):
+        return
+    ka = ctx.ka
     for day, category in _event_dates():
         if start is not None and day < start:
             continue
@@ -138,7 +153,7 @@ def overview(ctx):
     fig.add_scatter(x=recent.index, y=recent, name=T(ka, "დღიური საშუალო", "Daily mean"), line=dict(color=COLORS[2], width=1))
     fig.add_scatter(x=recent.index, y=recent.rolling(7).mean(), name=T(ka, "7-დღიანი საშუალო", "7-day mean"),
                     line=dict(color=TEAL, width=2.5))
-    _mark_events(fig, ka, recent.index.min())
+    _mark_events(fig, ctx, recent.index.min())
     chart(style(fig, T(ka, "ბოლო 365 დღე", "Last 365 days")), "ov_recent")
     left, right = st.columns(2)
     with left:
@@ -709,8 +724,9 @@ def quality_notes(ctx):
     from pathlib import Path
     ka = ctx.ka
     st.markdown("##### " + T(ka, "აღრიცხული ხარისხის შენიშვნები", "Recorded quality notes"))
-    if ctx.archive is None or ctx.archive.origin == "synthetic":
-        empty(ka, "სინთეზურ მონაცემებზე შენიშვნები არ ჩანს.", "No notes are shown for synthetic data.")
+    if not derived_visible(ctx, "quality_notes"):
+        empty(ka, "აღრიცხული შენიშვნები საჯაროდ არ ქვეყნდება მფლობელის თანხმობამდე.",
+              "Recorded notes are not published until the owner approves them.")
         return
     path = Path(os.environ.get("DEMANDCAST_QUALITY_NOTES") or Path(__file__).resolve().parents[2] / "data/private/data_quality_notes.json")
     try:
@@ -734,6 +750,10 @@ def system_events(ctx):
     from src import events
     ka = ctx.ka
     st.markdown("##### " + T(ka, "სისტემური მოვლენები", "System events"))
+    if not derived_visible(ctx, "event_registry"):
+        empty(ka, "მოვლენების რეესტრი საჯაროდ არ ქვეყნდება მფლობელის თანხმობამდე.",
+              "The events registry is not published until the owner approves it.")
+        return
     try:
         registry = events.load_registry()
     except (OSError, ValueError, KeyError):

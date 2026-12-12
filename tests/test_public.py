@@ -188,3 +188,55 @@ class DayAheadPostgres(unittest.TestCase):
         out = dashboard_feed.load_day_ahead_postgres("postgresql://u:topsecret@x/db", connect=boom)
         self.assertEqual(out["state"], "unreadable")
         self.assertNotIn("topsecret", repr(out))
+
+
+class DerivedFindingsPrivacy(unittest.TestCase):
+    """Owner-derived findings (event registry, quality notes) never reach an anonymous visitor
+    unless approved in the manifest, even when the private files exist on the server."""
+    SECRET = "PRIVATE-FINDING-9137"
+
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = Path(folder.name)
+        events = {"categories": ["NORMAL", "BLACKOUT"], "missing_periods": [],
+                  "events": [{"id": self.SECRET, "category": "BLACKOUT", "date": "2026-10-21", "start": None, "end": None,
+                              "recovery_end": None, "source": self.SECRET, "confirmation": "UNCONFIRMED"}]}
+        notes = {"notes": [{"date": "2026-10-20", "type": "identical_profile", "en": self.SECRET, "ka": self.SECRET, "status": "open"}]}
+        (self.dir / "events.json").write_text(json.dumps(events))
+        (self.dir / "notes.json").write_text(json.dumps(notes))
+        env = {"DEMANDCAST_EVENTS": str(self.dir / "events.json"), "DEMANDCAST_QUALITY_NOTES": str(self.dir / "notes.json")}
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def page_text(self, app):
+        app.sidebar.radio(key="page").set_value("quality").run()
+        parts = [text_of(app)] + [str(d.value) for d in app.dataframe]
+        return " ".join(parts)
+
+    def manifest_with(self, **approved):
+        manifest = public.manifest()
+        for name, extra in approved.items():
+            manifest["datasets"][name].update(status="approved", approved_by="owner", approved_on="2026-12-12", **extra)
+        path = self.dir / "manifest.json"
+        path.write_text(json.dumps(manifest))
+        return mock.patch.object(public, "MANIFEST", path)
+
+    def test_anonymous_synthetic_mode_withholds_findings(self):
+        self.assertNotIn(self.SECRET, self.page_text(public_app()))
+
+    def test_anonymous_with_approved_archive_still_needs_finding_approval(self):
+        real = datasource.from_text(REAL, "private_store", "store")
+        store = {"private_store": {"kind": "https", "url": "https://x.invalid/demand.csv"}}
+        with mock.patch("src.ui_data._cached_resolve", return_value=(real, [])):
+            with self.manifest_with(historical_archive={"sha256": real.sha256}):
+                self.assertNotIn(self.SECRET, self.page_text(public_app(store)))
+            with self.manifest_with(historical_archive={"sha256": real.sha256}, event_registry={}, quality_notes={}):
+                self.assertIn(self.SECRET, self.page_text(public_app(store)))
+
+    def test_owner_sees_findings_next_to_the_real_archive(self):
+        real = datasource.from_text(REAL, "private_store", "store")
+        store = {"private_store": {"kind": "https", "url": "https://x.invalid/demand.csv"}}
+        with mock.patch("src.ui_data._cached_resolve", return_value=(real, [])):
+            self.assertIn(self.SECRET, self.page_text(public_app(store, passphrase="viewer")))

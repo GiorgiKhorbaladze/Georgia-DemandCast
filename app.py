@@ -54,7 +54,7 @@ if da_ok:
 else:
     day_ahead = {"state": "not_approved", "days": []}
 results = get_results(gate) or {}
-RENDER[page](Context(ka=ka, archive=archive, results=results, live=live, day_ahead=day_ahead))
+RENDER[page](Context(ka=ka, archive=archive, results=results, live=live, day_ahead=day_ahead, public=gate == "public"))
 with st.sidebar.expander(T(ka, "სისტემის სტატუსი", "System status")):
     st.caption(f"Georgia DemandCast v{version.VERSION} · build {version.build_sha()}")
     if archive is not None:
