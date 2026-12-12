@@ -51,7 +51,7 @@ PERIOD_NAMES = {"validation": ("ვალიდაცია 2024", "Validation 2
 
 
 def _event_dates():
-    """Confirmed system-event dates from config/system_events.json (dates only: hour bounds are
+    """Confirmed system-event dates from the private registry (events.registry_path()) (dates only: hour bounds are
     UNCONFIRMED and are never drawn as clock times)."""
     from src import events
     try:
