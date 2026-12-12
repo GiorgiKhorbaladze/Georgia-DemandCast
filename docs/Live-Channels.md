@@ -305,3 +305,10 @@ States: missing, unreadable, empty, stale (lag > 15 min), degraded (closed hour 
 failover channel), ok. Runner-to-app delivery of the file (e.g. a private store) is not built and
 needs CENTRAL approval; until then the dashboard shows "missing". Tests: `tests/test_live_dashboard.py`
 (store written by the ingestion code, read-only check, every state, gate on direct links).
+
+## Delivery to the hosted dashboard
+The Actions runner and Streamlit Cloud are separate machines. The runner's SQLite store reaches the
+hosted app only through PostgreSQL: `pg-sync.yml` (PR #16) appends the records, and the app reads
+`demandcast.public_live` with the read-only `[postgres] dsn_readonly` login (`dashboard_feed.load_postgres`).
+The view shows only datasets the owner published with a recorded approval; until then the Actual page
+shows the inactive state. Without `[postgres]` the app falls back to a local SQLite file (trusted machine only).

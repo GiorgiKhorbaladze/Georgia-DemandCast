@@ -6,6 +6,7 @@ import streamlit as st
 
 from src.dashboard.pages import PAGES, RENDER, Context
 from src.dashboard.theme import T, apply_css
+from src import datasource
 from src.live import dashboard_feed, status_view
 from src import public, version
 from src.ui_data import _secrets, get_archive, get_results, require_viewer, source_caption, upload_panel
@@ -42,8 +43,16 @@ if archive is not None:
                      "Demo mode: SYNTHETIC data is shown, not real consumption. Real data will be published after the owner's approval."))
 # Live records (#8): read-only, after the viewer gate; nothing is created or written.
 live_db = environ.get("DEMANDCAST_LIVE_DB", Path(__file__).parent / "data/live/live.sqlite")
-live = dashboard_feed.load(live_db) if live_ok else {"state": "not_approved", "hours": []}
-day_ahead = dashboard_feed.load_day_ahead(live_db) if da_ok else {"state": "not_approved", "days": []}
+# Hosted app: PostgreSQL public_live through the read-only login; a local SQLite store otherwise.
+_pg = datasource._section(_secrets(), "postgres").get("dsn_readonly")
+if live_ok:
+    live = dashboard_feed.load_postgres(_pg) if _pg else dashboard_feed.load(live_db)
+else:
+    live = {"state": "not_approved", "hours": []}
+if da_ok:
+    day_ahead = dashboard_feed.load_day_ahead_postgres(_pg) if _pg else dashboard_feed.load_day_ahead(live_db)
+else:
+    day_ahead = {"state": "not_approved", "days": []}
 results = get_results(gate) or {}
 RENDER[page](Context(ka=ka, archive=archive, results=results, live=live, day_ahead=day_ahead))
 with st.sidebar.expander(T(ka, "სისტემის სტატუსი", "System status")):

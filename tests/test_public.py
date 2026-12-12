@@ -152,3 +152,39 @@ class PublicSite(unittest.TestCase):
                 approved = public_app(store)
                 self.assertNotIn("სინთეზური სადემონსტრაციო", text_of(approved))
                 self.assertIn(real.sha256[:12], text_of(approved))
+
+
+class DayAheadPostgres(unittest.TestCase):
+    def test_reads_forecast_rows_from_public_live(self):
+        from datetime import datetime, timezone
+        from src.live import dashboard_feed
+
+        class Conn:
+            sql = None
+
+            def execute(self, sql):
+                Conn.sql = sql
+                return self
+
+            def fetchall(self):
+                content = {"rows": {dashboard_feed.DA_ROW: [1000.5] * 24}, "daily": {dashboard_feed.DA_ROW: 24.012}}
+                return [("2026-12-13", "gse", json.dumps(content), datetime(2026, 12, 12, 9, tzinfo=timezone.utc), None)]
+
+            def close(self):
+                pass
+
+        out = dashboard_feed.load_day_ahead_postgres("postgresql://demandcast_app@x/db", datetime(2026, 12, 12, 10, tzinfo=timezone.utc),
+                                                     connect=lambda dsn: Conn())
+        self.assertIn("kind = 'forecast'", Conn.sql)
+        self.assertEqual(out["state"], "ok")
+        self.assertEqual(out["days"][0]["values"][0], 1000.5)
+        self.assertEqual(out["days"][0]["received_utc"], "2026-12-12T09:00:00Z")
+
+    def test_unreachable_never_echoes_dsn(self):
+        from src.live import dashboard_feed
+
+        def boom(dsn):
+            raise RuntimeError("refused")
+        out = dashboard_feed.load_day_ahead_postgres("postgresql://u:topsecret@x/db", connect=boom)
+        self.assertEqual(out["state"], "unreadable")
+        self.assertNotIn("topsecret", repr(out))

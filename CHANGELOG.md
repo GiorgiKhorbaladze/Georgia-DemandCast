@@ -8,6 +8,9 @@
 # #9 re-audit (2026-12-12): viewer gate before the upload panel, any session archive and every read; denied or revoked access drops the session archive; a pinned-store mismatch stops without local fallback.
 # Dashboard (Issue #4): ten bilingual pages (Overview, Actual Demand, Forecasts, History, Weather & Demand, Load Profiles, Models & Accuracy, Downloads, Data Quality, Methodology), navy/teal Plotly theme, freshness and quality badges, explicit empty states; aggregate results folder (local or private store) built by src/results_bundle.py.
 # #12 re-audit (2026-12-12): viewer gate before every page, direct link, upload panel, archive and derived-results read; upload-derived tables kept in the session only; privacy tests on all ten pages in both languages.
+# #13 re-audit (2026-12-12): registry writes complete batches only and refuses retroactive or post-decision issues; rolling 24h peak metrics per origin with window coverage; research only.
+# #13 (2026-12-12, CENTRAL): registry stores whole batches with run identity and checksum under a lock; strict labels and exact horizon grids; prospective scoring explicitly disabled; annual registry unsupported.
+# #13 QA (2026-12-12): per-target nowcast/forecast timing inside the batch checksum; day-ahead forecast-only; forecast_positions for forecast-only metrics.
 # PostgreSQL/Supabase adapter (synthetic only): append-only versioned schema, role isolation, idempotent import, live receipt provenance, transactional five-horizon forecast batches, backup/restore with SHA-256 manifest, storage report, CI postgres job, owner setup guide.
 # Dual-channel live ingestion (branch claude/gse-ingestion): GSE official channel A with Pipeworx reserve channel B, append-only SQLite store with provenance, revisions and anomalies, cross-channel comparison, hourly grouping in two UNCONFIRMED conventions, channel status panel, source-probe workflow.
 # Live ingestion, second stage: forecast versions with source and receipt times, gzip originals, retention-edge gap recovery, Pipeworx token via GitHub Secrets with free-tier guard, crosscheck sampling, QUALITY report, inert batch workflow, storage options.
@@ -16,6 +19,7 @@
 # #8 re-audit (2026-12-12): GSE channel health judged on its own record; Pipeworx failover reports GSE degraded or down, never ok.
 # #8 (2026-12-12, CENTRAL): overall acceptance from fatal gates only, GSE health reported apart; latest-slot 404 gets a labelled fallback; end-to-end failover and recovery tests.
 # #8 QA (2026-12-12): read-only, gated live-store bridge to the Actual Demand page with source and receipt times, lag and missing/empty/stale/degraded/ok states; no store is created or written by the dashboard.
+# QA #8 (P2): the hosted app reads live actuals from PostgreSQL public_live (read-only [postgres] dsn_readonly) instead of a runner-local SQLite file; same summary and states; DSN never echoed.
 # #13 re-audit (2026-12-12): registry writes complete batches only and refuses retroactive or post-decision issues; rolling 24h peak metrics per origin with window coverage; research only.
 # #13 (2026-12-12, CENTRAL): registry stores whole batches with run identity and checksum under a lock; strict labels and exact horizon grids; prospective scoring explicitly disabled; annual registry unsupported.
 # #13 QA (2026-12-12): per-target nowcast/forecast timing inside the batch checksum; day-ahead forecast-only; forecast_positions for forecast-only metrics.

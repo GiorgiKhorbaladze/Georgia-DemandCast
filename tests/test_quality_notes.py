@@ -29,14 +29,10 @@ class IdenticalDays(unittest.TestCase):
 
 
 class NotesFile(unittest.TestCase):
-    def test_notes_are_bilingual_and_record_only(self):
-        data = json.loads((ROOT / "config/data_quality_notes.json").read_text(encoding="utf-8"))
-        dates = {n["date"]: n["type"] for n in data["notes"]}
-        self.assertEqual(dates, {"2026-10-01": "identical_profile", "2026-11-01": "identical_profile",
-                                 "2026-11-16": "daily_control_mismatch"})
-        for n in data["notes"]:
-            self.assertTrue(n["ka"] and n["en"])
-            self.assertIn("Not changed", n["en"])
+    def test_owner_notes_are_not_in_the_repository(self):
+        tracked = (ROOT / "config/data_quality_notes.json").exists()
+        self.assertFalse(tracked, "owner-derived notes must stay under data/private/ (ignored by Git)")
+        self.assertFalse((ROOT / "config/system_events.json").exists())
 
 
 if __name__ == "__main__":
