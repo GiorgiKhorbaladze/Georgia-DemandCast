@@ -147,6 +147,10 @@ class PgStore(unittest.TestCase):
                        ("a" * 64,))
             db.execute("INSERT INTO records VALUES (2, 'gse', 'forecast', '2025-01-02', '{\"h\": [1]}', ?, NULL, "
                        "'2025-01-01T12:00:00Z')", ("b" * 64,))
+            db.execute("INSERT INTO records VALUES (3, 'gse', 'actual', '2025-01-01T10:03', '{\"mw\": 9}', ?, NULL, NULL)",
+                       ("c" * 64,))
+            db.execute("CREATE TABLE quarantine (record_id INTEGER PRIMARY KEY, reason TEXT)")
+            db.execute("INSERT INTO quarantine VALUES (3, 'malformed')")
             db.commit()
             db.close()
             self.assertEqual(self.pg.sync_sqlite(self.conn, path), 2)

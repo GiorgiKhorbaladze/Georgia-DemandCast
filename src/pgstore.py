@@ -101,13 +101,15 @@ def issue_forecast(conn, model, model_version, horizon, input_cutoff, values, we
 
 def sync_sqlite(conn, path):
     """Copy live records from the runner's SQLite store (src/live/store.py `records`) into
-    live_records. Idempotent: the (channel, kind, key, content_sha256) key makes repeats no-ops.
+    live_records; quarantined records (malformed or identity mismatch) are never copied. Idempotent: the (channel, kind, key, content_sha256) key makes repeats no-ops.
     Content and its hash are carried over unchanged. Returns the number of new rows."""
     import sqlite3
     src = sqlite3.connect(f"file:{Path(path)}?mode=ro", uri=True)
     try:
+        quarantine = src.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'quarantine'").fetchone()
         rows = src.execute("SELECT channel, kind, key, content, content_sha256, source_url, last_modified_utc "
-                           "FROM records ORDER BY id").fetchall()
+                           "FROM records" + (" WHERE id NOT IN (SELECT record_id FROM quarantine)" if quarantine else "")
+                           + " ORDER BY id").fetchall()
     finally:
         src.close()
     added = 0
