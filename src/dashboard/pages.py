@@ -112,7 +112,11 @@ def status_badges(ctx):
         last, lag = _freshness(ctx)
         items.append((T(ka, f"არქივი: {last}-მდე", f"Archive: to {last}"), "ok"))
         items.append((T(ka, f"ბოლო დაკვირვებიდან {lag} დღე", f"{lag} days since last observation"), "warn" if lag > 2 else "ok"))
-    items.append((T(ka, "ოპერატიული ნაკადი: არ არის ჩართული", "Live feed: not connected"), "off"))
+    live = ctx.live or {}
+    if live.get("latest_slot"):
+        items.append(("GSE · " + live["latest_slot"].replace("T", " ") + " · UTC+4", "ok" if live["state"] == "ok" else "warn"))
+    else:
+        items.append((T(ka, "GSE-ის მიმდინარე მონაცემები მიუწვდომელია", "GSE live data unavailable"), "off"))
     items.append((T(ka, "გაცემული პროგნოზები: არ არის", "Issued forecasts: none"), "off"))
     items.append((T(ka, "ერთეული: დასადასტურებელი", "Unit: UNCONFIRMED"), "warn"))
     badges(items)
@@ -124,6 +128,8 @@ def overview(ctx):
     ka = ctx.ka
     st.subheader(T(ka, "მიმოხილვა", "Overview"))
     status_badges(ctx)
+    if (ctx.live or {}).get("direct"):
+        direct_summary(ctx)
     if ctx.frame is None:
         _no_archive(ctx)
         return
@@ -234,6 +240,20 @@ LIVE_STATES = {
 }
 
 
+def direct_summary(ctx):
+    feed, ka = ctx.live, ctx.ka
+    if feed.get("latest_value") is None:
+        st.info(T(ka, "GSE-ის ბოლო ჩანაწერი ვერ მივიღეთ.", "Latest GSE observation unavailable."))
+        return
+    title = T(ka, "GSE · ბოლო 3-წუთიანი ჩანაწერი", "GSE · latest 3-minute observation")
+    if feed["state"] == "stale":
+        st.warning(T(ka, "ჩანაწერი მოძველებულია", "Stale observation"))
+    st.metric(title, str(feed["latest_value"]))
+    st.caption(f'{feed["latest_slot"]} · UTC+4 · QUALITY {feed.get("latest_quality", "-")} · ' +
+               T(ka, "გვერდის გახსნისას მონაცემები ახლდება მაქსიმუმ 3 წუთში ერთხელ. ერთეული დასადასტურებელია.",
+                 "Refresh on page access at most every 3 minutes. Unit unconfirmed."))
+
+
 def live_section(ctx):
     """Live hourly means from the read-only store bridge. Research display: the 3-minute series
     is not confirmed to match the historical demand definition, and the hour convention is UNCONFIRMED."""
@@ -248,6 +268,11 @@ def live_section(ctx):
                   (T(ka, f"დაყოვნება {lag:,.0f} წთ", f"Lag {lag:,.0f} min") if lag is not None else "-", level),
                   (T(ka, f"არხი: {feed['latest_channel']}", f"Channel: {feed['latest_channel']}"), "ok" if feed["latest_channel"] == "gse" else "warn")]
     badges(items)
+    if feed.get("direct"):
+        direct_summary(ctx)
+        st.caption(T(ka, "წყარო - GSE-ის 3-წუთიანი ექსპორტი. ერთი ჩანაწერი საათობრივ საშუალოს არ წარმოადგენს.",
+                     "Source - GSE 3-minute export. A single observation is not an hourly mean."))
+        return
     if not feed["hours"]:
         return
     hours = pd.DataFrame(feed["hours"])
@@ -277,6 +302,9 @@ def gse_day_ahead_section(ctx):
     ka_text = ka_text.replace("ფაქტობრივი ჩანაწერები", "პროგნოზები")
     en_text = en_text.replace("actual records", "forecasts")
     badges([(T(ka, ka_text, en_text), level)])
+    if feed.get("direct") and not feed["days"]:
+        st.info(T(ka, "GSE-ის პროგნოზი ვერ მივიღეთ.", "GSE forecast unavailable."))
+        return
     if not feed["days"]:
         return
     fig = go.Figure()
@@ -286,6 +314,10 @@ def gse_day_ahead_section(ctx):
     fig.update_xaxes(title_text=T(ka, "საათის ნიშნული", "Hour label"), dtick=2)
     chart(style(fig, T(ka, "საერთო მოხმარება - GSE-ის პროგნოზი", "Total consumption - GSE forecast"), 320), "fc_gse_da")
     last = feed["days"][-1]
+    if feed.get("direct"):
+        st.caption(T(ka, "GSE · მიღების დრო (UTC) ", "GSE · received (UTC) ") + last["received_utc"] +
+                   T(ka, " · ერთეული დასადასტურებელია", " · Unit unconfirmed"))
+        return
     st.caption(T(ka, f"არხი: {last['channel']} · მიღებულია (UTC): {last['received_utc']} · წყაროს დრო: {last['source_last_modified_utc'] or '-'} · ვერსია {last['revision']}. ერთეული დასადასტურებელია.",
                  f"Channel: {last['channel']} · received (UTC): {last['received_utc']} · source time: {last['source_last_modified_utc'] or '-'} · revision {last['revision']}. Unit UNCONFIRMED."))
 
@@ -623,7 +655,8 @@ def test2026_split(ctx):
 def downloads(ctx):
     ka = ctx.ka
     st.subheader(T(ka, "ჩამოტვირთვები", "Downloads"))
-    st.warning(T(ka, "ფაილები კონფიდენციალურია: არ გაავრცელო და არ ატვირთო GitHub-ში.",
+    if not ctx.public:
+        st.warning(T(ka, "ფაილები კონფიდენციალურია: არ გაავრცელო და არ ატვირთო GitHub-ში.",
                  "Files are confidential: do not redistribute or commit them to GitHub."))
     if ctx.frame is None:
         _no_archive(ctx)
@@ -633,7 +666,10 @@ def downloads(ctx):
         cols = st.columns(min(len(years), 5))
         for i, year in enumerate(years):
             with cols[i % len(cols)]:
-                st.download_button(f"{year}.csv", year_text(ctx.archive.text, year), file_name=f"demand-{year}.csv",
+                payload = year_text(ctx.archive.text, year)
+                if ctx.archive.origin == "published":
+                    payload = "\n".join(row.rsplit(",", 1)[0] for row in payload.splitlines()) + "\n"
+                st.download_button(f"{year}.csv", payload, file_name=f"demand-{year}.csv",
                                    mime="text/csv", key=f"dl_{year}")
         st.markdown("##### " + T(ka, "ანალიტიკური ცხრილები", "Analytics tables"))
         t = derived.tables(ctx.archive.sha256, ctx.frame, origin=ctx.archive.origin)
@@ -676,7 +712,7 @@ def quality(ctx):
     cards([
         (T(ka, "ჩანაწერები", "Rows"), f"{q['rows']:,}", T(ka, f"მოსალოდნელი {q['expected']:,}", f"expected {q['expected']:,}")),
         (T(ka, "გამოტოვებული საათები", "Missing hours"), f"{q['missing']:,}", f"{q['first'].date()} - {q['last'].date()}"),
-        (T(ka, "წყარო ფაილები", "Source workbooks"), str(q["workbooks"]), "SHA-256"),
+        (T(ka, "წყარო ფაილები", "Source workbooks"), str(q["workbooks"]) if ctx.archive.origin != "published" else "-", "SHA-256"),
         (T(ka, "წილადი მნიშვნელობები", "Fractional values"), f"{q['fractional_share']:.1f}%",
          T(ka, "სიზუსტე იცვლება დროში", "precision changes over time")),
     ])
@@ -812,7 +848,7 @@ METHODOLOGY_KA = """
 
 **ამინდი.** Open-Meteo (CC BY 4.0, უფასო არაკომერციული ტარიფი). რეანალიზი (ERA5) გამოიყენება მხოლოდ მგრძნობელობის ანალიზისთვის; ისტორიულ ტესტში პროგნოზული ტემპერატურა აღებულია `previous_runs` ვერსიიდან (2 დღით ადრე), რათა გამოირიცხოს მომავლის ინფორმაციის გაჟონვა.
 
-**შეზღუდვები.** ისტორიული ტესტი არ არის ოპერატიული პროგნოზი. პროსპექტული სიზუსტე შეფასდება მხოლოდ რეესტრში გაცემული პროგნოზებით. საწარმოო მოდელის არჩევა, ოპერატიული ნაკადი და მუდმივი საცავი საჭიროებს CENTRAL-ის თანხმობას.
+**შეზღუდვები.** ისტორიული ტესტი არ არის ოპერატიული პროგნოზი. პროსპექტული სიზუსტე შეფასდება მხოლოდ რეესტრში გაცემული პროგნოზებით. საწარმოო მოდელის არჩევა და მუდმივი საცავი საჭიროებს CENTRAL-ის თანხმობას.
 """
 
 METHODOLOGY_EN = """
@@ -830,7 +866,7 @@ METHODOLOGY_EN = """
 
 **Weather.** Open-Meteo (CC BY 4.0, free non-commercial tier). Reanalysis (ERA5) is used only for sensitivity analysis; in the backtest, forecast temperatures come from the `previous_runs` vintage (2 days ahead) to rule out look-ahead leakage.
 
-**Limitations.** A backtest is not an operational forecast. Prospective accuracy will be measured only on forecasts issued into the registry. Selecting a production model, the live feed and persistent storage need CENTRAL approval.
+**Limitations.** A backtest is not an operational forecast. Prospective accuracy will be measured only on forecasts issued into the registry. Selecting a production model and persistent storage need CENTRAL approval.
 """
 
 

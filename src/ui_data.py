@@ -163,11 +163,20 @@ def public_archive(ka):
         if archive is not None and archive.origin in ("private_store", "postgres") \
                 and public.approved("historical_archive", archive.sha256):
             return archive
+    if "hourly_release" in public.manifest()["datasets"]:
+        from src import published
+        try:
+            archive = published.archive()
+        except (OSError, EOFError, ValueError):
+            archive = None
+        if archive is None:
+            st.error("საათობრივი არქივი მიუწვდომელია." if ka else "Hourly archive unavailable.")
+        return archive
     return _synthetic() if public.approved("synthetic_demo") else None
 
 
 def source_caption(archive, ka):
-    origin = {"synthetic": ("სინთეზური სადემონსტრაციო მონაცემები", "synthetic demo data"),"upload": ("ატვირთული (მხოლოდ ეს სესია)", "uploaded (this session only)"),
+    origin = {"published": ("საათობრივი მოხმარების არქივი", "Hourly demand archive"), "synthetic": ("სინთეზური სადემონსტრაციო მონაცემები", "synthetic demo data"),"upload": ("ატვირთული (მხოლოდ ეს სესია)", "uploaded (this session only)"),
               "private_store": ("კერძო საცავი", "private store"), "local": ("ლოკალური ფაილი", "local file"),
               "postgres": ("PostgreSQL (გამოქვეყნებული)", "PostgreSQL (published)")}
     name = origin[archive.origin][0 if ka else 1]

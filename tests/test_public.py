@@ -45,9 +45,9 @@ class Manifest(unittest.TestCase):
         path.write_text(json.dumps({"version": 1, "datasets": entries}))
         return path
 
-    def test_shipped_manifest_approves_only_the_synthetic_demo(self):
+    def test_shipped_manifest_has_no_private_feeds(self):
         names = public.manifest()["datasets"]
-        self.assertEqual([n for n in names if public.approved(n, sha256="x")], ["synthetic_demo"])
+        self.assertEqual([n for n in names if public.approved(n, sha256="x")], ["synthetic_demo", "direct_gse"])
 
     def test_file_needs_approver_date_and_exact_sha(self):
         ok = {"status": "approved", "kind": "file", "sha256": "abc", "approved_by": "owner", "approved_on": "2026-12-12"}
@@ -64,8 +64,24 @@ class Manifest(unittest.TestCase):
         self.assertEqual(set(archive.frame.workbook_sha256), {"SYNTHETIC"})
 
 
-class PublicSite(unittest.TestCase):
+class DemoOnly(unittest.TestCase):
     def setUp(self):
+        # Exercise the pre-publication configuration independently of the active release.
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "demo.json"
+        data = public.manifest()
+        for name in ("direct_gse", "hourly_release"):
+            data["datasets"].pop(name, None)
+        path.write_text(json.dumps(data))
+        patcher = mock.patch.object(public, "MANIFEST", path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
+class PublicSite(DemoOnly):
+    def setUp(self):
+        super().setUp()
         self.temp = TemporaryDirectory()
         db = Path(self.temp.name) / "live.sqlite"
         from datetime import datetime, timedelta
@@ -190,12 +206,13 @@ class DayAheadPostgres(unittest.TestCase):
         self.assertNotIn("topsecret", repr(out))
 
 
-class DerivedFindingsPrivacy(unittest.TestCase):
+class DerivedFindingsPrivacy(DemoOnly):
     """Owner-derived findings (event registry, quality notes) never reach an anonymous visitor
     unless approved in the manifest, even when the private files exist on the server."""
     SECRET = "PRIVATE-FINDING-9137"
 
     def setUp(self):
+        super().setUp()
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.dir = Path(folder.name)
@@ -242,12 +259,13 @@ class DerivedFindingsPrivacy(unittest.TestCase):
             self.assertIn(self.SECRET, self.page_text(public_app(store, passphrase="viewer")))
 
 
-class AllPagesPrivacy(unittest.TestCase):
+class AllPagesPrivacy(DemoOnly):
     """Negative test: with private events, quality notes and a results bundle on the server, an
     anonymous visitor sees none of them on any of the ten pages, in either language."""
     SECRET = "PRIVATE-RESULT-4471"
 
     def setUp(self):
+        super().setUp()
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         d = Path(folder.name)
