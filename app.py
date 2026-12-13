@@ -57,7 +57,11 @@ if gate == "public" and public.approved("direct_gse"):
     from src.published import direct_feeds
     live, day_ahead = direct_feeds()
 results = get_results(gate) or {}
-RENDER[page](Context(ka=ka, archive=archive, results=results, live=live, day_ahead=day_ahead, public=gate == "public"))
+ops = bool(_pg and gate == "public" and public.approved("operational_views"))
+if ops and page in ("overview", "forecasts", "models", "weather"):
+    from src.dashboard.operations import show
+    show(_pg, ka, page)
+RENDER[page](Context(ops=ops, ka=ka, archive=archive, results=results, live=live, day_ahead=day_ahead, public=gate == "public"))
 with st.sidebar.expander(T(ka, "სისტემის სტატუსი", "System status")):
     st.caption(f"Georgia DemandCast v{version.VERSION} · build {version.build_sha()}")
     if archive is not None:
@@ -66,5 +70,5 @@ with st.sidebar.expander(T(ka, "სისტემის სტატუსი",
                          (T(ka, "ოპერატიული მონაცემები (GSE)", "Live data (GSE)"), live["state"] in ("ok", "degraded", "stale")),
                          (T(ka, "GSE-ის დღით ადრე პროგნოზი", "GSE day-ahead forecast"), day_ahead["state"] in ("ok", "degraded", "stale")),
                          (T(ka, "ტურნირის შედეგები", "Tournament results"), (archive is not None and archive.origin == "published") or any(not k.startswith("_") for k in results)),
-                         (T(ka, "ოპერატიული პროგნოზების გაცემა", "Operational forecast issuance"), False)):
+                         (T(ka, "საცდელი პროგნოზების რეესტრი", "Experimental forecast registry configured"), ops)):
         st.caption(("🟢 " if active else "⚪ ") + name + ": " + (T(ka, "აქტიური", "active") if active else T(ka, "არააქტიური", "inactive")))

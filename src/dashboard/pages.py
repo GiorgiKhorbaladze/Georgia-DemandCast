@@ -24,6 +24,7 @@ class Context:
     today: object = None              # date used for freshness, UTC
     live: dict = None                 # src.live.dashboard_feed.load(...) result, after the viewer gate
     day_ahead: dict = None            # src.live.dashboard_feed.load_day_ahead(...) result
+    ops: bool = False
     public: bool = False              # anonymous visitor (public read-only mode)
 
     @property
@@ -117,7 +118,8 @@ def status_badges(ctx):
         items.append(("GSE · " + live["latest_slot"].replace("T", " ") + " · UTC+4", "ok" if live["state"] == "ok" else "warn"))
     else:
         items.append((T(ka, "GSE-ის მიმდინარე მონაცემები მიუწვდომელია", "GSE live data unavailable"), "off"))
-    items.append((T(ka, "გაცემული პროგნოზები: არ არის", "Issued forecasts: none"), "off"))
+    if not ctx.ops:
+        items.append((T(ka, "გაცემული პროგნოზები: არ არის", "Issued forecasts: none"), "off"))
     items.append((T(ka, "სიმძლავრე · მგვტ", "Power · MW"), "ok"))
     badges(items)
 
@@ -186,8 +188,9 @@ def overview(ctx):
                               + (f"; baseline (daily seasonal naive) - {fmt(naive)}." if naive else ".")))
         else:
             empty(ka, "ისტორიული ტესტის შედეგები ჯერ არ არის დაკავშირებული.", "Backtest results are not connected yet.")
-        st.info(T(ka, "DemandCast-ის ოპერატიული პროგნოზები ჯერ არ გაიცემა.",
-                  "No production model is selected. No operational forecasts are issued yet."))
+        if not ctx.ops:
+            st.info(T(ka, "DemandCast-ის ოპერატიული პროგნოზები ჯერ არ გაიცემა.",
+                      "No production model is selected. No operational forecasts are issued yet."))
 
 
 # ---------------- 2. Actual Demand ----------------
@@ -330,9 +333,10 @@ def forecasts(ctx):
     ka = ctx.ka
     st.subheader(T(ka, "პროგნოზები", "Forecasts"))
     gse_day_ahead_section(ctx)
-    st.markdown("##### " + T(ka, "გაცემული (პროსპექტული) პროგნოზები", "Issued (prospective) forecasts"))
-    empty(ka, "ოპერატიული პროგნოზები ჯერ არ გაიცემა: საწარმოო მოდელის არჩევა და რეესტრის (issued_at, ამინდის ვერსია, მოდელის ვერსია, შეყვანის cutoff) ამოქმედება საჭიროებს CENTRAL-ის გადაწყვეტილებას.",
-          "No operational forecasts are issued yet: selecting a production model and starting the registry (issued_at, weather vintage, model version, input cutoff) need a CENTRAL decision.")
+    if not ctx.ops:
+        st.markdown("##### " + T(ka, "გაცემული (პროსპექტული) პროგნოზები", "Issued (prospective) forecasts"))
+        empty(ka, "ოპერატიული პროგნოზები ჯერ არ გაიცემა: საწარმოო მოდელის არჩევა და რეესტრის (issued_at, ამინდის ვერსია, მოდელის ვერსია, შეყვანის cutoff) ამოქმედება საჭიროებს CENTRAL-ის გადაწყვეტილებას.",
+              "No operational forecasts are issued yet: selecting a production model and starting the registry (issued_at, weather vintage, model version, input cutoff) need a CENTRAL decision.")
     if ctx.public and ctx.archive is not None and ctx.archive.origin == "published":
         from src.dashboard.compare import render
         render(ctx, "fc")
@@ -476,6 +480,8 @@ def weather(ctx):
     st.subheader(T(ka, "ამინდი და მოთხოვნა", "Weather & Demand"))
     sens = ctx.results.get("weather_sensitivity")
     temp = ctx.results.get("daily_temperature")
+    if not sens and ctx.ops:
+        return
     if not sens:
         empty(ka, "ამინდის ანალიზის შედეგები დაკავშირებული არ არის.", "Weather analysis results are not connected.")
         return
@@ -596,8 +602,9 @@ def metrics_table(horizon, common=False):
 def models(ctx):
     ka = ctx.ka
     st.subheader(T(ka, "მოდელები და სიზუსტე", "Models & Accuracy"))
-    st.markdown("##### " + T(ka, "პროსპექტული სიზუსტე (გაცემული პროგნოზები)", "Prospective accuracy (issued forecasts)"))
-    empty(ka, "პროსპექტული შეფასება ჯერ არ არის: პროგნოზები ჯერ არ გაიცემა.", "No prospective evaluation yet: no forecasts have been issued.")
+    if not ctx.ops:
+        st.markdown("##### " + T(ka, "პროსპექტული სიზუსტე (გაცემული პროგნოზები)", "Prospective accuracy (issued forecasts)"))
+        empty(ka, "პროსპექტული შეფასება ჯერ არ არის: პროგნოზები ჯერ არ გაიცემა.", "No prospective evaluation yet: no forecasts have been issued.")
     if ctx.public and ctx.archive is not None and ctx.archive.origin == "published":
         from src.dashboard.compare import render
         render(ctx, "mo")

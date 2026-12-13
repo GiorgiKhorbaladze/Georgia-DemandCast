@@ -158,6 +158,8 @@ def public_archive(ka):
     from src import public
     config = datasource.store_config(_secrets())
     pg = datasource._section(_secrets(), "postgres")
+    if public.approved("operational_views") and not public.manifest()["datasets"]["historical_archive"].get("sha256"):
+        pg = {}
     if config or pg:
         archive, _ = _cached_resolve(tuple(sorted(config.items())), ("public", 0), tuple(sorted(pg.items())))
         if archive is not None and archive.origin in ("private_store", "postgres") \
