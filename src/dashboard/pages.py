@@ -118,7 +118,7 @@ def status_badges(ctx):
     else:
         items.append((T(ka, "GSE-ის მიმდინარე მონაცემები მიუწვდომელია", "GSE live data unavailable"), "off"))
     items.append((T(ka, "გაცემული პროგნოზები: არ არის", "Issued forecasts: none"), "off"))
-    items.append((T(ka, "ერთეული: დასადასტურებელი", "Unit: UNCONFIRMED"), "warn"))
+    items.append((T(ka, "სიმძლავრე · მგვტ", "Power · MW"), "ok"))
     badges(items)
 
 
@@ -174,7 +174,9 @@ def overview(ctx):
     with right:
         st.markdown("**" + T(ka, "პროგნოზის სტატუსი", "Forecast status") + "**")
         tour = ctx.results.get("tournament_validation")
-        if tour and "day_ahead" in tour.get("horizons", {}):
+        if ctx.public and ctx.archive.origin == "published":
+            st.markdown(T(ka, "[ექვსი მოდელის ისტორიული რეიტინგი](?page=models)", "[Historical ranking of six models](?page=models)"))
+        elif tour and "day_ahead" in tour.get("horizons", {}):
             models = {k: v for k, v in tour["horizons"]["day_ahead"]["models"].items() if "mae" in v}
             best = min(models, key=lambda k: models[k]["mae"])
             naive = models.get("daily_naive", {}).get("mae")
@@ -184,8 +186,8 @@ def overview(ctx):
                               + (f"; baseline (daily seasonal naive) - {fmt(naive)}." if naive else ".")))
         else:
             empty(ka, "ისტორიული ტესტის შედეგები ჯერ არ არის დაკავშირებული.", "Backtest results are not connected yet.")
-        st.info(T(ka, "საწარმოო მოდელი არჩეული არ არის; არჩევანი საჭიროებს CENTRAL-ის გადაწყვეტილებას. ოპერატიული პროგნოზები ჯერ არ გაიცემა.",
-                  "No production model is selected; the choice needs a CENTRAL decision. No operational forecasts are issued yet."))
+        st.info(T(ka, "DemandCast-ის ოპერატიული პროგნოზები ჯერ არ გაიცემა.",
+                  "No production model is selected. No operational forecasts are issued yet."))
 
 
 # ---------------- 2. Actual Demand ----------------
@@ -248,10 +250,10 @@ def direct_summary(ctx):
     title = T(ka, "GSE · ბოლო 3-წუთიანი ჩანაწერი", "GSE · latest 3-minute observation")
     if feed["state"] == "stale":
         st.warning(T(ka, "ჩანაწერი მოძველებულია", "Stale observation"))
-    st.metric(title, str(feed["latest_value"]))
+    st.metric(title, str(feed["latest_value"]) + " MW")
     st.caption(f'{feed["latest_slot"]} · UTC+4 · QUALITY {feed.get("latest_quality", "-")} · ' +
-               T(ka, "გვერდის გახსნისას მონაცემები ახლდება მაქსიმუმ 3 წუთში ერთხელ. ერთეული დასადასტურებელია.",
-                 "Refresh on page access at most every 3 minutes. Unit unconfirmed."))
+               T(ka, "გვერდის გახსნისას მონაცემები ახლდება მაქსიმუმ 3 წუთში ერთხელ. სიმძლავრე - მგვტ.",
+                 "Refresh on page access at most every 3 minutes. Power in MW."))
 
 
 def live_section(ctx):
@@ -316,10 +318,10 @@ def gse_day_ahead_section(ctx):
     last = feed["days"][-1]
     if feed.get("direct"):
         st.caption(T(ka, "GSE · მიღების დრო (UTC) ", "GSE · received (UTC) ") + last["received_utc"] +
-                   T(ka, " · ერთეული დასადასტურებელია", " · Unit unconfirmed"))
+                   T(ka, " · მგვტ", " · MW"))
         return
-    st.caption(T(ka, f"არხი: {last['channel']} · მიღებულია (UTC): {last['received_utc']} · წყაროს დრო: {last['source_last_modified_utc'] or '-'} · ვერსია {last['revision']}. ერთეული დასადასტურებელია.",
-                 f"Channel: {last['channel']} · received (UTC): {last['received_utc']} · source time: {last['source_last_modified_utc'] or '-'} · revision {last['revision']}. Unit UNCONFIRMED."))
+    st.caption(T(ka, f"არხი: {last['channel']} · მიღებულია (UTC): {last['received_utc']} · წყაროს დრო: {last['source_last_modified_utc'] or '-'} · ვერსია {last['revision']}. სიმძლავრე - მგვტ.",
+                 f"Channel: {last['channel']} · received (UTC): {last['received_utc']} · source time: {last['source_last_modified_utc'] or '-'} · revision {last['revision']}. Power in MW."))
 
 
 # ---------------- 3. Forecasts ----------------
@@ -331,6 +333,10 @@ def forecasts(ctx):
     st.markdown("##### " + T(ka, "გაცემული (პროსპექტული) პროგნოზები", "Issued (prospective) forecasts"))
     empty(ka, "ოპერატიული პროგნოზები ჯერ არ გაიცემა: საწარმოო მოდელის არჩევა და რეესტრის (issued_at, ამინდის ვერსია, მოდელის ვერსია, შეყვანის cutoff) ამოქმედება საჭიროებს CENTRAL-ის გადაწყვეტილებას.",
           "No operational forecasts are issued yet: selecting a production model and starting the registry (issued_at, weather vintage, model version, input cutoff) need a CENTRAL decision.")
+    if ctx.public and ctx.archive is not None and ctx.archive.origin == "published":
+        from src.dashboard.compare import render
+        render(ctx, "fc")
+        return
     st.markdown("##### " + T(ka, "ისტორიული ტესტი (backtest) - არ არის პროგნოზი", "Historical backtest - not a forecast"))
     periods = [p for p in res.PERIODS if res.has(ctx.results, f"forecasts_{p}_day_ahead")]
     if not periods:
@@ -401,8 +407,8 @@ def history(ctx):
                  f"Each year over the same window: {sp.attrs['window']} (to the last observation). The window includes blackout days where they fall in it."))
     st.dataframe(sp.style.format({"sum": "{:,.0f}", "mean": "{:,.1f}", "peak": "{:,.1f}", "min": "{:,.1f}",
                                   "growth_mean_pct": "{:+.2f}", "growth_peak_pct": "{:+.2f}", "growth_min_pct": "{:+.2f}"}, na_rep="-"))
-    st.caption(T(ka, f"CAGR (საშუალო საათური, {a.index.min()}-{a.index.max()}): {pct(t['cagr_mean'], 2)}. „sum“ არის საათური მნიშვნელობების ჯამი და არა დადასტურებული ენერგიის მოცულობა.",
-                 f"CAGR (mean per hour, {a.index.min()}-{a.index.max()}): {pct(t['cagr_mean'], 2)}. 'sum' is the sum of hourly values, not a confirmed energy total."))
+    st.caption(T(ka, f"CAGR (საშუალო საათური, {a.index.min()}-{a.index.max()}): {pct(t['cagr_mean'], 2)}. sum - ენერგია (მგვტსთ), mean, peak და min - სიმძლავრე (მგვტ).",
+                 f"CAGR (mean per hour, {a.index.min()}-{a.index.max()}): {pct(t['cagr_mean'], 2)}. sum in MWh, mean, peak and min in MW."))
     m = t["monthly"]["mean"].unstack("month")
     left, right = st.columns(2)
     with left:
@@ -592,6 +598,10 @@ def models(ctx):
     st.subheader(T(ka, "მოდელები და სიზუსტე", "Models & Accuracy"))
     st.markdown("##### " + T(ka, "პროსპექტული სიზუსტე (გაცემული პროგნოზები)", "Prospective accuracy (issued forecasts)"))
     empty(ka, "პროსპექტული შეფასება ჯერ არ არის: პროგნოზები ჯერ არ გაიცემა.", "No prospective evaluation yet: no forecasts have been issued.")
+    if ctx.public and ctx.archive is not None and ctx.archive.origin == "published":
+        from src.dashboard.compare import render
+        render(ctx, "mo")
+        return
     st.markdown("##### " + T(ka, "ისტორიული ტურნირი (backtest)", "Historical tournament (backtest)"))
     periods = [p for p in res.PERIODS if res.has(ctx.results, f"tournament_{p}")]
     if not periods:
@@ -840,11 +850,11 @@ METHODOLOGY_KA = """
 
 **სისტემური მოვლენები.** ავარიის თარიღები მფლობელის მიერ დადასტურებულია და ინახება კერძო რეესტრში; საათობრივი საზღვრები მხოლოდ კანდიდატებია (ნორმალურ დღეებთან თანაფარდობის წესი). საათის ნიშნული არ არის მოვლენის დაწყების დრო. ფაქტობრივი მნიშვნელობები არასოდეს იშლება და არ იცვლება; „მოსალოდნელი ნორმალური“ სერია შეფასებაა.
 
-**დასადასტურებელი საკითხები.** ერთეული, მოთხოვნის განმარტება და საათის კონვენცია (ნიშნულები 1-24) დადასტურებული არ არის, სანამ არ აისახება `docs/Source-Discovery.md`-ში. ამიტომ საათის ნიშნულები არ გარდაიქმნება საათობრივ დროის ნიშნულებად.
+**ერთეულები.** სიმძლავრე იზომება მგვტ-ში, ენერგია - მგვტსთ-ში. მოთხოვნის შემადგენლობა და საათის კონვენცია (ნიშნულები 1-24) დადასტურებული არ არის, სანამ არ აისახება `docs/Source-Discovery.md`-ში. ამიტომ საათის ნიშნულები არ გარდაიქმნება საათობრივ დროის ნიშნულებად.
 
 **ანალიტიკა.** ზრდის ტემპები გამოითვლება საათურ საშუალოზე (ნაკიანი წელი არ მოქმედებს). დღესასწაულების სია (python-holidays) გადაუმოწმებელია და ჩართულია მხოლოდ მომხმარებლის მოთხოვნით. უჩვეულო დღეები და საათები მხოლოდ განსახილველად არის მონიშნული.
 
-**პროგნოზის ტურნირი.** ყველა ჰორიზონტი ფასდება ცალ-ცალკე: მცოცავი 24 სთ, ფიქსირებული დღით ადრე (cutoff: D-1, საათის ნიშნული 12), 7 დღე, 30 დღე და 12 თვე. მოდელი იყენებს მხოლოდ cutoff-მდე არსებულ მონაცემებს; სასწავლო სამიზნეები არასოდეს სცდება გადაწყვეტილების მომენტს. ვალიდაცია: 2024; ტესტი: 2025, ერთხელ, დაფიქსირებული კონფიგურაციით. მეტრიკები: MAE, RMSE, WAPE, მიკერძოება (bias), პიკის ცდომილება და პიკის დროის ცდომილება.
+**ისტორიული რეიტინგი.** თითოეული დღის 24 მნიშვნელობას ვადარებთ ფაქტს. ხელმისაწვდომად მივიჩნევთ დაკვირვებებს D−2 დღის ჩათვლით. მოდელები დალაგებულია არჩეულ პერიოდში საშუალო აბსოლუტური ცდომილების მიხედვით. ამინდი და GSE-ის პროგნოზი ამ ტესტში არ გამოიყენება.
 
 **ამინდი.** Open-Meteo (CC BY 4.0, უფასო არაკომერციული ტარიფი). რეანალიზი (ERA5) გამოიყენება მხოლოდ მგრძნობელობის ანალიზისთვის; ისტორიულ ტესტში პროგნოზული ტემპერატურა აღებულია `previous_runs` ვერსიიდან (2 დღით ადრე), რათა გამოირიცხოს მომავლის ინფორმაციის გაჟონვა.
 
@@ -858,11 +868,11 @@ METHODOLOGY_EN = """
 
 **System events.** Blackout dates are confirmed by the owner and kept in a private registry; hour bounds are CANDIDATES only (ratio to normal days). An hour label is not the event start time. Actual values are never removed or changed; the 'expected normal' series is an ESTIMATE.
 
-**Open items.** The unit, the demand definition and the hour convention (labels 1-24) are UNCONFIRMED until documented in `docs/Source-Discovery.md`. Hour labels are therefore never turned into clock timestamps.
+**Units.** Power is in MW and energy in MWh. The demand definition and the hour convention (labels 1-24) are UNCONFIRMED until documented in `docs/Source-Discovery.md`. Hour labels are therefore never turned into clock timestamps.
 
 **Analytics.** Growth rates use the mean per hour (leap-year neutral). The holiday list (python-holidays) is UNVERIFIED and applied only on request. Unusual days and hours are flagged for review only.
 
-**Forecast tournament.** Each horizon is evaluated separately: rolling 24h, fixed day-ahead (cutoff: D-1, hour label 12), 7 days, 30 days and 12 months. A model sees only data up to its cutoff; training targets never pass the decision time. Validation: 2024; test: 2025, run once with the frozen configuration. Metrics: MAE, RMSE, WAPE, bias, peak error and peak timing error.
+**Historical ranking.** The backtest compares 24 hourly estimates per day using observations through D−2. Ranking uses mean absolute error over the selected window. No weather or GSE forecasts enter this comparison.
 
 **Weather.** Open-Meteo (CC BY 4.0, free non-commercial tier). Reanalysis (ERA5) is used only for sensitivity analysis; in the backtest, forecast temperatures come from the `previous_runs` vintage (2 days ahead) to rule out look-ahead leakage.
 

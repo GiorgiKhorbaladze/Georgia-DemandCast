@@ -65,6 +65,6 @@ with st.sidebar.expander(T(ka, "სისტემის სტატუსი",
     for name, active in ((T(ka, "ისტორიული მონაცემები", "Historical data"), archive is not None and archive.origin != "synthetic"),
                          (T(ka, "ოპერატიული მონაცემები (GSE)", "Live data (GSE)"), live["state"] in ("ok", "degraded", "stale")),
                          (T(ka, "GSE-ის დღით ადრე პროგნოზი", "GSE day-ahead forecast"), day_ahead["state"] in ("ok", "degraded", "stale")),
-                         (T(ka, "ტურნირის შედეგები", "Tournament results"), any(not k.startswith("_") for k in results)),
+                         (T(ka, "ტურნირის შედეგები", "Tournament results"), (archive is not None and archive.origin == "published") or any(not k.startswith("_") for k in results)),
                          (T(ka, "ოპერატიული პროგნოზების გაცემა", "Operational forecast issuance"), False)):
         st.caption(("🟢 " if active else "⚪ ") + name + ": " + (T(ka, "აქტიური", "active") if active else T(ka, "არააქტიური", "inactive")))

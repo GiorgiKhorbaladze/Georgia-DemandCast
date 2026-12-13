@@ -96,3 +96,6 @@ docs/GSE-Source-Check.md is the manual check to close this.
 
 Parquet and DuckDB layers are deferred until Q1-Q3 are answered, as CLAUDE.md requires
 schema verification first.
+
+## Owner clarification, 2026-12-13
+Display hourly average power and live demand in MW and energy over complete hours in MWh. The owner supplied these units. Hour boundaries, source comparability, losses and geographic scope remain open. Do not splice 3-minute samples into the hourly archive.
