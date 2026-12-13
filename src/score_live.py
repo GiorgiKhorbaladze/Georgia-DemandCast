@@ -1,0 +1,98 @@
+"""Matched day-ahead evaluation. Hour END is an experimental convention.
+
+Use the first D-1 issuance per model/version, a GSE vintage recorded by that
+issuance and the latest available observations at query time. A later actual
+revision can change errors. No actual or forecast gaps are filled.
+"""
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+from math import fsum, isfinite
+
+import pandas as pd
+
+from src.live import TBILISI
+from src.live.hourly import expected_slots
+
+COLUMNS = ["model", "model_version", "date", "hour", "actual", "demandcast", "gse",
+           "issued_at", "run_id", "gse_received_utc", "actual_received_utc",
+           "input_cutoff", "weather_vintage", "demandcast_error", "gse_error",
+           "demandcast_ae", "gse_ae"]
+
+# The registry enforces complete day-ahead batches. Select the first run before
+# matching against GSE, so a reissue cannot benefit from a later GSE release.
+ISSUED = """
+SELECT DISTINCT ON (model, model_version, target)
+       model, model_version, target, issued_at, run_id, value, input_cutoff, weather_vintage
+FROM demandcast.issued
+WHERE horizon='day_ahead' AND timing='forecast'
+  AND split_part(target,'/',1) = ((issued_at AT TIME ZONE 'Asia/Tbilisi')::date + 1)::text
+  AND (issued_at AT TIME ZONE 'Asia/Tbilisi')::time <= time '12:00'
+  AND split_part(target,'/',1) <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tbilisi')::date::text
+ORDER BY model, model_version, target, issued_at, run_id
+"""
+
+# Only transfer total consumption. Keep all forecast vintages, not a current
+# view; ambiguous equal receipt timestamps fail closed in _latest().
+LIVE = """
+SELECT kind, key, received_utc,
+       CASE WHEN kind='forecast' AND content->>'date'=key
+                 THEN content->'rows'->'Total Consumption'
+            WHEN kind='actual' AND content->>'slot'=key AND content->>'period'='03M'
+                 THEN jsonb_path_query_array(content, '$.values[*] ? (@.block == "TOTAL CONSUMPTION" && @.b3 == "" && @.el == "P" && @.interval == "MvAvr03m").value')
+       END
+FROM demandcast.scoring_live
+WHERE channel='gse' AND key >= %s AND key <= %s AND received_utc <= CURRENT_TIMESTAMP
+"""
+
+
+def _latest(entries, cutoff, size):
+    eligible = [(stamp, values) for stamp, values in entries if stamp <= cutoff]
+    if not eligible:
+        return None
+    last = max(stamp for stamp, _ in eligible)
+    candidates = [values for stamp, values in eligible if stamp == last]
+    values = candidates[0]
+    if (len(candidates) != 1 or not isinstance(values, list) or len(values) != size
+            or not all(type(v) in (float, int) and isfinite(v) for v in values)):
+        return None
+    return last, values
+
+
+def _match(issues, records, now):
+    by_key = defaultdict(list)
+    for kind, key, stamp, values in records:
+        by_key[kind, key].append((stamp.astimezone(timezone.utc), values))
+    output = []
+    for model, version, target, issued, run_id, prediction, cutoff, weather in issues:
+        day, label = target.split("/")
+        hour = int(label)
+        midnight = datetime.fromisoformat(day).replace(tzinfo=TBILISI)
+        issued = issued.astimezone(timezone.utc)
+        if not (1 <= hour <= 24 and midnight - timedelta(days=1) <= issued <= midnight - timedelta(hours=12)
+                and midnight + timedelta(hours=hour) <= now and isfinite(float(prediction))):
+            continue
+        forecast = _latest(by_key["forecast", day], issued, 24)
+        if forecast is None:
+            continue
+        slots = expected_slots(day, hour, "end")
+        samples = [_latest(by_key["actual", slot], now, 1) for slot in slots]
+        if any(entry is None or entry[0] < datetime.fromisoformat(slot).replace(tzinfo=TBILISI)
+               for slot, entry in zip(slots, samples)):
+            continue
+        actual = fsum(entry[1][0] for entry in samples) / len(slots)
+        own, gse = float(prediction), forecast[1][hour - 1]
+        output.append((model, version, day, hour, actual, own, gse, issued, str(run_id),
+                       forecast[0], max(entry[0] for entry in samples), cutoff, weather,
+                       own - actual, gse - actual, abs(own - actual), abs(gse - actual)))
+    return pd.DataFrame(output, columns=COLUMNS).sort_values(["date", "hour", "model"], ignore_index=True)
+
+
+def score(conn):
+    """One matched model-hour per row, or an empty frame with stable columns."""
+    issues = conn.execute(ISSUED).fetchall()
+    if not issues:
+        return pd.DataFrame(columns=COLUMNS)
+    days = [row[2].split("/")[0] for row in issues]
+    end = (datetime.fromisoformat(max(days)) + timedelta(days=1)).strftime("%Y-%m-%dT00:00")
+    records = conn.execute(LIVE, (min(days), end)).fetchall()
+    return _match(issues, records, datetime.now(timezone.utc))

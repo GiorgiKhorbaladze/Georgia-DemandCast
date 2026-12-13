@@ -47,7 +47,7 @@ class Manifest(unittest.TestCase):
 
     def test_shipped_manifest_has_no_private_feeds(self):
         names = public.manifest()["datasets"]
-        self.assertEqual([n for n in names if public.approved(n, sha256="x")], ["synthetic_demo", "direct_gse"])
+        self.assertEqual([n for n in names if public.approved(n, sha256="x")], ["synthetic_demo", "direct_gse", "operational_views"])
 
     def test_file_needs_approver_date_and_exact_sha(self):
         ok = {"status": "approved", "kind": "file", "sha256": "abc", "approved_by": "owner", "approved_on": "2026-12-12"}
@@ -71,7 +71,7 @@ class DemoOnly(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         path = Path(folder.name) / "demo.json"
         data = public.manifest()
-        for name in ("direct_gse", "hourly_release"):
+        for name in ("direct_gse", "hourly_release", "operational_views"):
             data["datasets"].pop(name, None)
         path.write_text(json.dumps(data))
         patcher = mock.patch.object(public, "MANIFEST", path)

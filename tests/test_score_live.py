@@ -1,0 +1,61 @@
+from datetime import datetime, timedelta, timezone
+from unittest import TestCase
+from unittest.mock import Mock
+
+from src.live import TBILISI
+from src.live.hourly import expected_slots
+from src.score_live import COLUMNS, _match, score
+
+DAY = "2026-10-20"
+START = datetime.fromisoformat(DAY).replace(tzinfo=TBILISI)
+ISSUE = START - timedelta(hours=13)
+NOW = START + timedelta(days=2)
+
+
+def issued(h=1, stamp=ISSUE):
+    return [("ridge", "v1", f"{DAY}/{h}", stamp, "id", 110, "cut", "none")]
+
+
+def actual(h=1):
+    return [("actual", k, datetime.fromisoformat(k).replace(tzinfo=TBILISI) + timedelta(minutes=1), [i + 90])
+            for i, k in enumerate(expected_slots(DAY, h, "end"))]
+
+
+def forecast(stamp=ISSUE):
+    return ("forecast", DAY, stamp, list(range(105, 129)))
+
+
+class Prospective(TestCase):
+    def test_just_in_time_and_future_revision(self):
+        day = actual() + [forecast(), forecast(ISSUE + timedelta(seconds=1)),
+                          ("forecast", DAY, ISSUE - timedelta(minutes=3), [0] * 24)]
+        row = _match(issued(), day, NOW).iloc[0]
+        self.assertEqual((row.actual, row.demandcast, row.gse), (99.5, 110, 105))
+        self.assertEqual((row.demandcast_ae, row.gse_ae), (10.5, 5.5))
+        self.assertEqual(row.gse_received_utc, ISSUE.astimezone(timezone.utc))
+
+    def test_missing_and_ambiguous(self):
+        for rows in [actual()[:-1] + [forecast()], actual() + [forecast(), forecast()],
+                     actual() + [forecast(ISSUE + timedelta(seconds=1))],
+                     actual() + [forecast(), actual()[0]], actual() + [("forecast", DAY, ISSUE, [0]*23)]]:
+            self.assertTrue(_match(issued(), rows, NOW).empty)
+
+    def test_latest_actual_revision_and_midnight(self):
+        rows = actual(24) + [forecast(), ("actual", "2026-10-21T00:00", NOW, [129])]
+        row = _match(issued(24), rows, NOW).iloc[0]
+        self.assertEqual((row.actual, row.gse), (100.5, 128))
+        self.assertEqual(row.actual_received_utc, NOW)
+
+    def test_future_target_and_late_issue_rejected(self):
+        rows = actual() + [forecast()]
+        self.assertTrue(_match(issued(), rows, START).empty)
+        for t in [START, START - timedelta(hours=11), START - timedelta(days=2)]:
+            self.assertTrue(_match(issued(stamp=t), rows, NOW).empty)
+
+    def test_empty(self):
+        db = Mock()
+        db.execute.return_value.fetchall.return_value = []
+        result = score(db)
+        self.assertEqual(result.columns.tolist(), COLUMNS)
+        self.assertTrue(result.empty)
+        db.execute.assert_called_once()

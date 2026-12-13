@@ -75,6 +75,13 @@
       "kind": "file",
       "sha256": "713438893cf41af9dfcd5b513dbe0832d6f30bb9b564ce18f8f92bc90e614a42",
       "note": "Historical model leaderboard derived solely from the approved hourly release. Not issued forecasts."
+    },
+    "operational_views": {
+      "status": "approved",
+      "kind": "feed",
+      "approved_by": "owner",
+      "approved_on": "2026-12-13",
+      "note": "Experimental issues, weather and matched GSE errors only"
     }
   }
 }
