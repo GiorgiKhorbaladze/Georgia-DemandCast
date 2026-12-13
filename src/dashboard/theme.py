@@ -46,7 +46,7 @@ def weekdays(ka):
 
 
 def unit_label(ka):
-    return T(ka, "მნიშვნელობა (ერთეული დასადასტურებელია)", "value (unit UNCONFIRMED)")
+    return T(ka, "სიმძლავრე (მგვტ)", "Power (MW)")
 
 
 def apply_css():
