@@ -856,7 +856,7 @@ METHODOLOGY_KA = """
 
 **ისტორიული რეიტინგი.** თითოეული დღის 24 მნიშვნელობას ვადარებთ ფაქტს. ხელმისაწვდომად მივიჩნევთ დაკვირვებებს D−2 დღის ჩათვლით. მოდელები დალაგებულია არჩეულ პერიოდში საშუალო აბსოლუტური ცდომილების მიხედვით. ამინდი და GSE-ის პროგნოზი ამ ტესტში არ გამოიყენება.
 
-**ამინდი.** Open-Meteo (CC BY 4.0, უფასო არაკომერციული ტარიფი). რეანალიზი (ERA5) გამოიყენება მხოლოდ მგრძნობელობის ანალიზისთვის; ისტორიულ ტესტში პროგნოზული ტემპერატურა აღებულია `previous_runs` ვერსიიდან (2 დღით ადრე), რათა გამოირიცხოს მომავლის ინფორმაციის გაჟონვა.
+**ამინდი.** ამინდის გავლენის ანალიზი ცალკე კვლევაა. ექვსი მოდელის შედარებაში მეტეოროლოგიური მონაცემები არ მონაწილეობს.
 
 **შეზღუდვები.** ისტორიული ტესტი არ არის ოპერატიული პროგნოზი. პროსპექტული სიზუსტე შეფასდება მხოლოდ რეესტრში გაცემული პროგნოზებით. საწარმოო მოდელის არჩევა და მუდმივი საცავი საჭიროებს CENTRAL-ის თანხმობას.
 """
@@ -874,7 +874,7 @@ METHODOLOGY_EN = """
 
 **Historical ranking.** The backtest compares 24 hourly estimates per day using observations through D−2. Ranking uses mean absolute error over the selected window. No weather or GSE forecasts enter this comparison.
 
-**Weather.** Open-Meteo (CC BY 4.0, free non-commercial tier). Reanalysis (ERA5) is used only for sensitivity analysis; in the backtest, forecast temperatures come from the `previous_runs` vintage (2 days ahead) to rule out look-ahead leakage.
+**Weather.** Weather sensitivity is a separate study. The six-model ranking uses no meteorological data.
 
 **Limitations.** A backtest is not an operational forecast. Prospective accuracy will be measured only on forecasts issued into the registry. Selecting a production model and persistent storage need CENTRAL approval.
 """
