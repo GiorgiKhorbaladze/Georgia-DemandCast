@@ -2,6 +2,8 @@
 
 Status: release candidate. The public shell runs on synthetic data until the owner approves real
 datasets. Operational forecast issuance stays inactive (CENTRAL decision).
+This is the deployment mode chosen by the owner (public repository, public site). The private
+alternative and the shared viewer gates are in [Private-Deployment.md](Private-Deployment.md).
 
 ## What a visitor sees
 - Ten bilingual pages, read-only, no sign-in (`[public] enabled = true`).
