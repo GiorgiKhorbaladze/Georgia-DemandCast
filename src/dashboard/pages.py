@@ -26,6 +26,7 @@ class Context:
     day_ahead: dict = None            # src.live.dashboard_feed.load_day_ahead(...) result
     ops: bool = False
     public: bool = False              # anonymous visitor (public read-only mode)
+    dsn: str = None                   # read-only store for plan/forecast vs actual, or None
 
     @property
     def frame(self):
@@ -34,6 +35,11 @@ class Context:
 
 PAGES = [
     ("overview", "მიმოხილვა", "Overview"),
+    ("consumption", "ისტორიული მოხმარება", "Historical consumption"),
+    ("plan_fact", "გეგმა და ფაქტი", "Plan vs actual"),
+    ("forecast_fact", "პროგნოზი და ფაქტი", "Forecast vs actual"),
+    ("methodology", "მეთოდოლოგია", "Methodology"),
+    # Further analysis: listed under the sidebar toggle "დამატებითი ანალიზი".
     ("actual", "ფაქტობრივი მოთხოვნა", "Actual Demand"),
     ("forecasts", "პროგნოზები", "Forecasts"),
     ("history", "ისტორია", "History"),
@@ -42,8 +48,8 @@ PAGES = [
     ("models", "მოდელები და სიზუსტე", "Models & Accuracy"),
     ("downloads", "ჩამოტვირთვები", "Downloads"),
     ("quality", "მონაცემთა ხარისხი", "Data Quality"),
-    ("methodology", "მეთოდოლოგია", "Methodology"),
 ]
+MAIN_PAGES = 5
 HORIZON_NAMES = {
     "rolling24": ("მცოცავი 24 სთ", "Rolling 24h"), "day_ahead": ("ფიქსირებული დღით ადრე", "Fixed Day-Ahead"),
     "d7": ("7 დღე", "7 days"), "d30": ("30 დღე", "30 days"), "m12": ("12 თვე (თვიური ჯამი)", "12 months (monthly sum)"),
@@ -894,5 +900,8 @@ def methodology(ctx):
     st.caption(T(ka, "ამინდის მონაცემები: Open-Meteo.com (CC BY 4.0).", "Weather data by Open-Meteo.com (CC BY 4.0)."))
 
 
-RENDER = {"overview": overview, "actual": actual, "forecasts": forecasts, "history": history, "weather": weather,
+from src.dashboard import simple  # noqa: E402
+
+RENDER = {"overview": simple.overview, "consumption": simple.consumption, "plan_fact": simple.plan_fact,
+          "forecast_fact": simple.forecast_fact, "actual": actual, "forecasts": forecasts, "history": history, "weather": weather,
           "profiles": profiles, "models": models, "downloads": downloads, "quality": quality, "methodology": methodology}

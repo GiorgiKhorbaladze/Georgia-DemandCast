@@ -103,7 +103,7 @@ def rows(status, ka, now_utc=None):
 
 def render(st, path, ka):
     status = load_status(path)
-    with st.sidebar.expander(text("title", ka), expanded=True):
+    with st.sidebar.expander(text("title", ka), expanded=False):
         if status is None:
             st.info(text("missing", ka))
             return
