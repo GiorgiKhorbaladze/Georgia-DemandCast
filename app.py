@@ -5,7 +5,7 @@ from pathlib import Path
 import streamlit as st
 
 from src.dashboard.pages import PAGES, RENDER, Context
-from src.dashboard.theme import T, apply_css, brand, hero
+from src.dashboard.theme import T, apply_css, author_card, brand, hero
 from src import datasource
 from src.live import dashboard_feed, status_view
 from src import public, version
@@ -21,6 +21,7 @@ page = st.sidebar.radio(T(ka, "გვერდი", "Page"), keys, index=keys.in
                         format_func=lambda k: next(g if ka else e for key, g, e in PAGES if key == k), key="page")
 st.query_params["page"] = page
 st.sidebar.markdown("---")
+author_card(ka, datasource._section(_secrets(), "author").get("linkedin"))
 
 hero()
 # Viewer gate first, on every page and every direct ?page= link: before the upload panel, the

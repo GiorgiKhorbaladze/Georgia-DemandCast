@@ -46,6 +46,14 @@ h5 {{color: {TEXT}; font-weight: 600; margin-top: .6rem;}}
 .st-key-page label[data-selected="true"] {{background: rgba(255,122,61,.14); border-left-color: {TEAL};}}
 .st-key-page label[data-selected="true"] p {{color: {TEXT}; font-weight: 600;}}
 
+.dc-author {{display: flex; align-items: center; gap: 12px; margin-top: 18px; padding: 14px; border-radius: 16px;
+  background: linear-gradient(160deg, #1C2140 0%, {PANEL} 75%); border: 1px solid {LINE};}}
+.dc-author img {{width: 62px; height: 62px; border-radius: 50%; border: 3px solid transparent;
+  background: linear-gradient({PANEL}, {PANEL}) padding-box, linear-gradient(135deg, {TEAL}, {PINK}) border-box;}}
+.dc-author span {{display: block; color: {MUTED}; font-size: .74rem;}}
+.dc-author b {{display: block; color: {TEXT}; font-size: .98rem; margin: 2px 0;}}
+.dc-author a {{color: {TEAL}; font-size: .82rem; text-decoration: none;}}
+
 /* page header */
 .dc-hero {{margin: 0 0 6px 0;}}
 .dc-hero h1 {{font-size: 1.9rem; font-weight: 700; margin: 0; padding: 0;
@@ -111,6 +119,22 @@ def apply_css():
 def brand():
     st.sidebar.markdown(f'<div class="dc-brand">{LOGO}<div><b>Georgia DemandCast</b><span>Demand analytics</span></div></div>',
                         unsafe_allow_html=True)
+
+
+AUTHOR_IMAGE = __import__("pathlib").Path(__file__).resolve().parents[2] / "assets/author.jpg"
+
+
+def author_card(ka, linkedin=None):
+    """Sidebar author card (owner-provided avatar). The LinkedIn link is shown only when configured."""
+    import base64
+    if not AUTHOR_IMAGE.is_file():
+        return
+    data = base64.b64encode(AUTHOR_IMAGE.read_bytes()).decode()
+    link = f'<a href="{escape(linkedin)}" target="_blank" rel="noopener">LinkedIn ↗</a>' if linkedin else ""
+    st.sidebar.markdown(
+        f'<div class="dc-author"><img src="data:image/jpeg;base64,{data}" alt=""/>'
+        f'<div><span>{T(ka, "ავტორი", "Author")}</span><b>{T(ka, "გიორგი ხორბალაძე", "Giorgi Khorbaladze")}</b>{link}</div></div>',
+        unsafe_allow_html=True)
 
 
 def hero():
