@@ -27,7 +27,18 @@ from src.live.store import Store
 RECENT_HOURS = 48
 
 
-def load(path, now_utc=None, convention="end"):
+PUBLIC_CHANNELS = ("gse",)  # anonymous visitors: GSE's own public server only, never the Pipeworx relay
+
+
+def only(selected, channels=None):
+    """Keep records from the given channels (None = all). A slot served only by another channel
+    becomes a gap; nothing is substituted."""
+    if channels is None:
+        return selected
+    return {k: v for k, v in selected.items() if v.get("channel") in channels}
+
+
+def load(path, now_utc=None, convention="end", channels=None):
     path = Path(path)
     if not path.is_file():
         return {"state": "missing", "hours": []}
@@ -39,10 +50,10 @@ def load(path, now_utc=None, convention="end"):
             db.close()
     except sqlite3.Error as exc:
         return {"state": "unreadable", "hours": [], "detail": type(exc).__name__}
-    return summarize(selected, now_utc, convention)
+    return summarize(only(selected, channels), now_utc, convention)
 
 
-def load_postgres(dsn, now_utc=None, convention="end", connect=None):
+def load_postgres(dsn, now_utc=None, convention="end", connect=None, channels=None):
     """Live actuals from PostgreSQL (public_live, kind 'actual'). `connect` is for tests."""
     if not dsn:
         return {"state": "missing", "hours": []}
@@ -65,7 +76,7 @@ def load_postgres(dsn, now_utc=None, convention="end", connect=None):
             content = json.loads(content)
         stamp = received.astimezone(_timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if hasattr(received, "strftime") else str(received)
         selected[key] = {"channel": channel, "content": content, "available_utc": stamp}
-    return summarize(selected, now_utc, convention)
+    return summarize(only(selected, channels), now_utc, convention)
 
 
 def summarize(selected, now_utc=None, convention="end"):
@@ -95,7 +106,7 @@ def _hour_closed(hour, latest_slot):
 DA_ROW = "Total Consumption"
 
 
-def load_day_ahead(path, now_utc=None):
+def load_day_ahead(path, now_utc=None, channels=None):
     """GSE's own published day-ahead consumption forecast (kind 'forecast'), read-only: per target
     day the version current now, with its channel, receipt time (UTC) and source Last-Modified.
     States as for load(); 'stale' when no forecast exists for today or later (Tbilisi)."""
@@ -111,10 +122,10 @@ def load_day_ahead(path, now_utc=None):
             db.close()
     except sqlite3.Error as exc:
         return {"state": "unreadable", "days": [], "detail": type(exc).__name__}
-    return _day_ahead_summary(selected, now_utc)
+    return _day_ahead_summary(only(selected, channels), now_utc)
 
 
-def load_day_ahead_postgres(dsn, now_utc=None, connect=None):
+def load_day_ahead_postgres(dsn, now_utc=None, connect=None, channels=None):
     """GSE day-ahead from PostgreSQL public_live (kind 'forecast'), read-only login; the view already
     holds the GSE-first, latest-received version per target day. Revision numbers are not kept there."""
     if not dsn:
@@ -139,7 +150,7 @@ def load_day_ahead_postgres(dsn, now_utc=None, connect=None):
             content = json.loads(content)
         selected[key] = {"channel": channel, "content": content, "available_utc": stamp(received),
                          "last_modified_utc": stamp(modified), "revision": None}
-    return _day_ahead_summary(selected, now_utc)
+    return _day_ahead_summary(only(selected, channels), now_utc)
 
 
 def _day_ahead_summary(selected, now_utc=None):

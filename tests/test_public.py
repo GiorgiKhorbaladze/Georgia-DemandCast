@@ -307,3 +307,37 @@ class AllPagesPrivacy(DemoOnly):
         # guards the negative test: the same fixture does reach the owner-gated view
         texts = self.visit_all(public_app(passphrase="viewer"))
         self.assertTrue(any(self.SECRET in t for t in texts))
+
+
+class PublicRelayExcluded(unittest.TestCase):
+    """Pipeworx relay values never reach anonymous visitors, even with live_gse approved."""
+    RELAY = 6543.125
+
+    def setUp(self):
+        from datetime import datetime, timedelta
+        from tests.test_live_dashboard import TBILISI
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        db = Path(temp.name) / "live.sqlite"
+        now = datetime.now(TBILISI).replace(second=0, microsecond=0)
+        fill(db, now - timedelta(minutes=now.minute % 3) - timedelta(hours=2), 40, channel="pipeworx", value=self.RELAY)
+        manifest = public.manifest()
+        manifest["datasets"]["live_gse"].update(status="approved", approved_by="owner", approved_on="2026-12-19")
+        path = Path(temp.name) / "m.json"
+        path.write_text(json.dumps(manifest))
+        for patcher in (mock.patch.dict(os.environ, {"DEMANDCAST_LIVE_DB": str(db), "DEMANDCAST_ARCHIVE": "/nonexistent",
+                                                     "DEMANDCAST_LIVE_STATUS": str(Path(temp.name) / "none.json")}),
+                        mock.patch.object(public, "MANIFEST", path)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def values(self, app):
+        app = app.sidebar.radio(key="page").set_value("actual").run()
+        self.assertFalse(app.exception)
+        return [v for df in app.dataframe for v in df.value.to_numpy().ravel().tolist()]
+
+    def test_anonymous_never_sees_relay_values(self):
+        self.assertNotIn(self.RELAY, self.values(public_app()))
+
+    def test_owner_still_sees_relay_values(self):
+        self.assertIn(self.RELAY, self.values(public_app(passphrase="viewer")))
