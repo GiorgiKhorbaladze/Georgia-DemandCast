@@ -4,7 +4,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from src.dashboard.pages import PAGES, RENDER, Context
+from src.dashboard.pages import MAIN_PAGES, PAGES, RENDER, Context
 from src.dashboard.theme import T, apply_css, author_card, brand, hero
 from src import datasource
 from src.live import dashboard_feed, status_view
@@ -19,6 +19,10 @@ keys = [key for key, _, _ in PAGES]
 wanted = st.query_params.get("page", "overview")
 page = st.sidebar.radio(T(ka, "გვერდი", "Page"), keys, index=keys.index(wanted) if wanted in keys else 0,
                         format_func=lambda k: next(g if ka else e for key, g, e in PAGES if key == k), key="page")
+# A short menu: further analysis pages stay reachable (and linkable) but are listed only on request.
+if not st.sidebar.toggle(T(ka, "დამატებითი ანალიზი", "Further analysis"), value=page in keys[MAIN_PAGES:], key="more_pages"):
+    st.markdown(f'<style>.st-key-page div:has(> label[data-testid="stRadioOption"]):nth-child(n+{MAIN_PAGES + 1}){{display:none}}</style>',
+                unsafe_allow_html=True)
 st.query_params["page"] = page
 st.sidebar.markdown("---")
 author_card(ka, datasource._section(_secrets(), "author").get("linkedin")
@@ -40,7 +44,6 @@ if live_ok:
 upload_panel(ka, gate)
 archive = get_archive(ka, gate)
 if archive is not None:
-    st.caption(source_caption(archive, ka))
     if archive.origin == "synthetic":
         st.warning(T(ka, "სადემონსტრაციო რეჟიმი: ნაჩვენებია სინთეზური მონაცემები და არა რეალური მოხმარება. რეალური მონაცემები გამოქვეყნდება მფლობელის თანხმობის შემდეგ.",
                      "Demo mode: SYNTHETIC data is shown, not real consumption. Real data will be published after the owner's approval."))
@@ -64,13 +67,15 @@ if gate == "public" and public.approved("direct_gse"):
     live, day_ahead = direct_feeds()
 results = get_results(gate) or {}
 ops = bool(_pg and gate == "public" and public.approved("operational_views"))
-if ops and page in ("overview", "forecasts", "models", "weather"):
+if ops and page in ("forecasts", "models", "weather"):
     from src.dashboard.operations import show
     show(_pg, ka, page)
-RENDER[page](Context(ops=ops, ka=ka, archive=archive, results=results, live=live, day_ahead=day_ahead, public=gate == "public"))
+dsn = _pg if (ops or (_pg and gate != "public")) else None
+RENDER[page](Context(ops=ops, ka=ka, archive=archive, results=results, live=live, day_ahead=day_ahead, public=gate == "public", dsn=dsn))
 with st.sidebar.expander(T(ka, "სისტემის სტატუსი", "System status")):
     st.caption(f"Georgia DemandCast v{version.VERSION} · build {version.build_sha()}")
     if archive is not None:
+        st.caption(source_caption(archive, ka))
         st.caption(T(ka, f"მონაცემები: {archive.frame.source_date.max().date()}-მდე", f"Data: to {archive.frame.source_date.max().date()}"))
     for name, active in ((T(ka, "ისტორიული მონაცემები", "Historical data"), archive is not None and archive.origin != "synthetic"),
                          (T(ka, "ოპერატიული მონაცემები (GSE)", "Live data (GSE)"), live["state"] in ("ok", "degraded", "stale")),

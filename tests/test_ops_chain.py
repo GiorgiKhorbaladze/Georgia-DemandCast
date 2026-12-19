@@ -100,3 +100,42 @@ class Operations(unittest.TestCase):
         self.assertEqual(frame.iloc[0].hour, 1)
         self.assertEqual(frame.iloc[0].demandcast_ae, 5)
         self.assertEqual(frame.iloc[0].gse_ae, 10)
+
+    def test_plan_and_forecast_vs_actual_through_the_app_role(self):
+        """src.compare_live against the read-only views (demandcast_app), synthetic data only."""
+        from psycopg.types.json import Jsonb
+        from src import compare_live
+        day = "2025-07-05"
+        for horizon, issued, value in (("rolling24", "2025-07-05 04:30+00", 1003), ("rolling24", "2025-07-05 05:30+00", 1004)):
+            run_id = self.admin.execute("""
+                INSERT INTO demandcast.forecast_batches
+                (run_id, issued_at, model, model_version, horizon, input_cutoff, weather_vintage, payload_sha256)
+                VALUES (gen_random_uuid(), %s, 'demo', 'archive-v1/2025-06-30/x', %s, '2025-07-04/24', 'none', repeat('b',64))
+                RETURNING run_id""", (issued, horizon)).fetchone()[0]
+            self.admin.execute("""
+                INSERT INTO demandcast.forecast_values (run_id,position,target,timing,value)
+                SELECT %s, h-1, '2025-07-05/'||h, 'forecast', %s FROM generate_series(1,24) h""", (run_id, value))
+        for key, received, plan in ((day, "2025-07-04 15:00+00", 1010), (day, "2025-07-05 05:00+00", 9999)):
+            self.admin.execute("""
+                INSERT INTO demandcast.live_records (channel,kind,key,content,content_sha256,received_utc)
+                VALUES ('gse','forecast',%s,%s,%s,%s)""",
+                (key, Jsonb({"date": key, "rows": {"Total Consumption": [plan] * 24}}), str(plan) * 16, received))
+        self.admin.commit()
+        from src.live.hourly import expected_slots
+        for slot in expected_slots(day, 12, "end"):
+            pgstore.ingest_live(self.writer, "gse", "actual", slot, {
+                "slot": slot, "period": "03M", "values": [{"block": "TOTAL CONSUMPTION",
+                "b3": "", "el": "P", "interval": "MvAvr03m", "value": 1000.25}]})
+        plan = compare_live.plan_vs_actual(self.app, day, day)
+        row = plan[plan.hour == 12].iloc[0]
+        self.assertEqual((row.actual, row.plan), (1000.25, 1010.0))   # exact; the in-day revision is not the plan
+        self.assertTrue(plan[plan.hour == 11].actual.isna().all())     # no records: gap, never filled
+        # Hour 12 starts 07:00 UTC: both issues are >= 1 h before it (latest wins), neither >= 6 h.
+        # Hour 10 starts 05:00 UTC: only the 04:30 issue precedes it, by 30 min - not 1 h ahead.
+        h1 = compare_live.forecast_vs_actual(self.app, "h1", day, day)
+        self.assertEqual(h1[h1.hour == 12].forecast.tolist(), [1004.0])
+        self.assertEqual(h1[h1.hour == 12].actual.tolist(), [1000.25])
+        self.assertFalse((h1.hour == 10).any())
+        h6 = compare_live.forecast_vs_actual(self.app, "h6", day, day)
+        self.assertFalse((h6.hour == 12).any())
+        self.assertEqual(h6[h6.hour == 24].forecast.tolist(), [1004.0])

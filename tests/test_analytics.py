@@ -204,9 +204,9 @@ class ComparisonsAndAnomalies(unittest.TestCase):
         self.assertEqual(runs[["start_hour_label", "end_hour_label", "hours", "value"]].values.tolist(), [[3, 6, 4, 77.5]])
         self.assertEqual(int(frame.source_value.max()), 900)  # inputs untouched
 
-    def test_bundled_calendar_is_labelled_unverified(self):
+    def test_bundled_calendar_names_its_confirmation(self):
         from src import calendar_ge
-        self.assertIn("UNVERIFIED", calendar_ge.SOURCE)
+        self.assertIn("owner-confirmed", calendar_ge.SOURCE)
         dates = calendar_ge.holiday_dates([2025])
         self.assertIn(pd.Timestamp("2025-04-20").date(), dates)  # Orthodox Easter 2025
         self.assertTrue(all(d.year == 2025 for d in dates))
@@ -219,7 +219,7 @@ class ComparisonsAndAnomalies(unittest.TestCase):
                 source_date=lambda f: f.source_date.dt.strftime("%Y-%m-%d")).to_csv(path, index=False)
             analytics.build(path, Path(folder) / "out", calendar_ge.holiday_dates([2024]))
             first = (Path(folder) / "out/annual.csv").read_text().splitlines()[0]
-            self.assertIn("UNVERIFIED", first)
+            self.assertIn("owner-confirmed", first)
             self.assertTrue((Path(folder) / "out/holiday_impact.csv").exists())
 
 

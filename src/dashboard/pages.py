@@ -26,6 +26,7 @@ class Context:
     day_ahead: dict = None            # src.live.dashboard_feed.load_day_ahead(...) result
     ops: bool = False
     public: bool = False              # anonymous visitor (public read-only mode)
+    dsn: str = None                   # read-only store for plan/forecast vs actual, or None
 
     @property
     def frame(self):
@@ -34,6 +35,11 @@ class Context:
 
 PAGES = [
     ("overview", "მიმოხილვა", "Overview"),
+    ("consumption", "ისტორიული მოხმარება", "Historical consumption"),
+    ("plan_fact", "გეგმა და ფაქტი", "Plan vs actual"),
+    ("forecast_fact", "პროგნოზი და ფაქტი", "Forecast vs actual"),
+    ("methodology", "მეთოდოლოგია", "Methodology"),
+    # Further analysis: listed under the sidebar toggle "დამატებითი ანალიზი".
     ("actual", "ფაქტობრივი მოთხოვნა", "Actual Demand"),
     ("forecasts", "პროგნოზები", "Forecasts"),
     ("history", "ისტორია", "History"),
@@ -42,8 +48,8 @@ PAGES = [
     ("models", "მოდელები და სიზუსტე", "Models & Accuracy"),
     ("downloads", "ჩამოტვირთვები", "Downloads"),
     ("quality", "მონაცემთა ხარისხი", "Data Quality"),
-    ("methodology", "მეთოდოლოგია", "Methodology"),
 ]
+MAIN_PAGES = 5
 HORIZON_NAMES = {
     "rolling24": ("მცოცავი 24 სთ", "Rolling 24h"), "day_ahead": ("ფიქსირებული დღით ადრე", "Fixed Day-Ahead"),
     "d7": ("7 დღე", "7 days"), "d30": ("30 დღე", "30 days"), "m12": ("12 თვე (თვიური ჯამი)", "12 months (monthly sum)"),
@@ -376,9 +382,9 @@ def forecasts(ctx):
 # ---------------- 4. History ----------------
 
 def _holiday_toggle(ctx, key):
-    return st.toggle(T(ctx.ka, "დღესასწაულების სია (გადაუმოწმებელი)", "Holiday list (UNVERIFIED)"), value=False, key=key,
-                     help=T(ctx.ka, "python-holidays-ის სია; matsne.gov.ge-ით გადამოწმებული არ არის.",
-                            "From python-holidays; not verified against matsne.gov.ge."))
+    return st.toggle(T(ctx.ka, "დღესასწაულები", "Public holidays"), value=False, key=key,
+                     help=T(ctx.ka, "შრომის კოდექსი, მ. 20; მფლობელის მიერ დადასტურებული.",
+                            "Labour Code Art. 20; confirmed by the owner."))
 
 
 def history(ctx):
@@ -468,8 +474,8 @@ def history(ctx):
                                                  "robust_score": "{:+.1f}"}))
     if _holiday_toggle(ctx, "hi_hol"):
         h = derived.tables(ctx.archive.sha256, ctx.frame, True, origin=ctx.archive.origin)["holiday_impact"]
-        st.caption(T(ka, f"დღესასწაულის დღის საშუალო / იმავე კვირის დღის მედიანა: მედიანა {h.ratio.median():.2f} ({len(h)} დღე). სია გადაუმოწმებელია.",
-                     f"Holiday daily mean / same-weekday median: median {h.ratio.median():.2f} ({len(h)} days). The list is UNVERIFIED."))
+        st.caption(T(ka, f"დღესასწაულის დღის საშუალო / იმავე კვირის დღის მედიანა: მედიანა {h.ratio.median():.2f} ({len(h)} დღე).",
+                     f"Holiday daily mean / same-weekday median: median {h.ratio.median():.2f} ({len(h)} days). "))
         st.dataframe(h.style.format({"mean": "{:,.1f}", "neighbour_median": "{:,.1f}", "ratio": "{:.3f}"}))
 
 
@@ -556,7 +562,7 @@ def profiles(ctx):
         dt = t["day_types"]
         fig = go.Figure()
         names = {"weekday": T(ka, "სამუშაო დღე", "Weekday"), "weekend": T(ka, "შაბათ-კვირა", "Weekend"),
-                 "holiday": T(ka, "დღესასწაული (გადაუმოწმ.)", "Holiday (UNVERIFIED)")}
+                 "holiday": T(ka, "დღესასწაული", "Holiday")}
         for i, c in enumerate(c for c in ("weekday", "weekend", "holiday") if c in dt.columns):
             fig.add_scatter(x=dt.index, y=dt[c], name=names[c], line=dict(color=COLORS[i]))
         fig.update_xaxes(dtick=2)
@@ -877,7 +883,7 @@ METHODOLOGY_EN = """
 
 **Units.** Power is in MW and energy in MWh. The demand definition and the hour convention (labels 1-24) are UNCONFIRMED until documented in `docs/Source-Discovery.md`. Hour labels are therefore never turned into clock timestamps.
 
-**Analytics.** Growth rates use the mean per hour (leap-year neutral). The holiday list (python-holidays) is UNVERIFIED and applied only on request. Unusual days and hours are flagged for review only.
+**Analytics.** Growth rates use the mean per hour (leap-year neutral). The holiday list follows the Labour Code, Art. 20, and is confirmed by the owner (2026-12-19). Unusual days and hours are flagged for review only.
 
 **Historical ranking.** The backtest compares 24 hourly estimates per day using observations through D−2. Ranking uses mean absolute error over the selected window. No weather or GSE forecasts enter this comparison.
 
@@ -894,5 +900,8 @@ def methodology(ctx):
     st.caption(T(ka, "ამინდის მონაცემები: Open-Meteo.com (CC BY 4.0).", "Weather data by Open-Meteo.com (CC BY 4.0)."))
 
 
-RENDER = {"overview": overview, "actual": actual, "forecasts": forecasts, "history": history, "weather": weather,
+from src.dashboard import simple  # noqa: E402
+
+RENDER = {"overview": simple.overview, "consumption": simple.consumption, "plan_fact": simple.plan_fact,
+          "forecast_fact": simple.forecast_fact, "actual": actual, "forecasts": forecasts, "history": history, "weather": weather,
           "profiles": profiles, "models": models, "downloads": downloads, "quality": quality, "methodology": methodology}

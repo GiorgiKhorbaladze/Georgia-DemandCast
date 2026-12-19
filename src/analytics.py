@@ -7,7 +7,7 @@ Methodological status, repeated in every output:
   no clock timestamps are built.
 - DAY TYPES: weekday = Monday-Friday, weekend = Saturday-Sunday, from the calendar
   only. Public holidays are applied only with --holidays bundled, which uses the
-  UNVERIFIED list in src/calendar_ge.py; every output then says so.
+  owner-confirmed list in src/calendar_ge.py; every output names it.
 - Values are never rounded here; rounding happens only for display.
 
 Outputs are private derived observations: write them under data/ (ignored by Git).
@@ -339,7 +339,7 @@ def main(argv=None):
     parser.add_argument("--archive", type=Path, default=ROOT / "data/processed/demand.csv")
     parser.add_argument("--out", type=Path, default=ROOT / "data/analytics")
     parser.add_argument("--holidays", choices=["none", "bundled"], default="none",
-                        help="bundled: apply the UNVERIFIED list in src/calendar_ge.py")
+                        help="bundled: apply the owner-confirmed list in src/calendar_ge.py")
     args = parser.parse_args(argv)
     tables = build(args.archive, args.out, holiday_dates() if args.holidays == "bundled" else ())
     label = f"public holidays from {SOURCE}" if args.holidays == "bundled" else "public holidays not applied"

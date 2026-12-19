@@ -192,7 +192,7 @@ def fmt(value, digits=1):
             return "-"
     except TypeError:
         return str(value)
-    return f"{value:,.{digits}f}"
+    return f"{value:,.{digits}f}".replace(",", "\u00a0")  # 2 390.1: display only, sources unchanged
 
 
 def pct(value, digits=1):
