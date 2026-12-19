@@ -40,17 +40,17 @@
       "note": "Recorded data-quality findings about the source workbooks (private)."
     },
     "live_gse": {
-      "status": "pending_owner_approval",
+      "status": "approved",
       "kind": "feed",
-      "approved_by": null,
-      "approved_on": null,
+      "approved_by": "owner",
+      "approved_on": "2026-12-19",
       "note": "GSE 3-minute actuals and Pipeworx failover."
     },
     "gse_day_ahead": {
-      "status": "pending_owner_approval",
+      "status": "approved",
       "kind": "feed",
-      "approved_by": null,
-      "approved_on": null,
+      "approved_by": "owner",
+      "approved_on": "2026-12-19",
       "note": "GSE published day-ahead consumption forecast."
     },
     "hourly_release": {
