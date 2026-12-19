@@ -47,7 +47,7 @@ class Manifest(unittest.TestCase):
 
     def test_shipped_manifest_has_no_private_feeds(self):
         names = public.manifest()["datasets"]
-        self.assertEqual([n for n in names if public.approved(n, sha256="x")], ["synthetic_demo", "direct_gse", "operational_views"])
+        self.assertEqual([n for n in names if public.approved(n, sha256="x")], ["synthetic_demo", "live_gse", "gse_day_ahead", "direct_gse", "operational_views"])
 
     def test_file_needs_approver_date_and_exact_sha(self):
         ok = {"status": "approved", "kind": "file", "sha256": "abc", "approved_by": "owner", "approved_on": "2026-12-12"}
@@ -108,7 +108,24 @@ class PublicSite(DemoOnly):
             self.assertIn("SYNTHETIC" if english else "სინთეზური", text_of(app))
             self.assertIn("build", text_of(app))
 
+    def pending_live_manifest(self):
+        manifest = public.manifest()
+        for name in ("live_gse", "gse_day_ahead"):
+            manifest["datasets"][name].update(status="pending_owner_approval", approved_by=None, approved_on=None)
+        path = Path(self.temp.name) / "pending.json"
+        path.write_text(json.dumps(manifest))
+        return mock.patch.object(public, "MANIFEST", path)
+
+    def test_approved_live_data_reaches_anonymous_visitors(self):
+        app = public_app().sidebar.radio(key="page").set_value("actual").run()
+        self.assertFalse(app.exception)
+        self.assertTrue(any(MARKER in df.value.to_numpy().ravel().tolist() for df in app.dataframe))
+
     def test_anonymous_visitor_gets_no_owner_paths_and_no_unapproved_live_data(self):
+        with self.pending_live_manifest():
+            self._no_owner_paths_and_no_unapproved_live_data()
+
+    def _no_owner_paths_and_no_unapproved_live_data(self):
         app = public_app({"owner_upload": OWNER})
         self.assertEqual(len(app.get("file_uploader")), 0)
         self.assertNotIn("owner_passphrase", [w.key for w in app.get("text_input")])
