@@ -3,6 +3,12 @@
 Status: proposal. Nothing here is activated. Each step needs the owner's decision (Issue #4, PR #9).
 Free-tier limits quoted below must be re-checked on the provider's page on the day of activation.
 
+> **Scope.** The owner chose a **public** repository and a **public** read-only site; that deployment
+> is described in [Release-v1.md](Release-v1.md). This document covers only the **alternative private
+> mode** (private app, invited viewers) and its gates, which the public site also uses for the owner
+> view. Steps below that say "private repository" or "set the app to private" apply only if the owner
+> later chooses that mode; they do not apply to the public release.
+
 ## 1. Order of gates (fail closed)
 
 1. `[viewer_access]` absent -> the app loads **no** real data (message `gate_not_configured`).
