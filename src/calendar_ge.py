@@ -1,14 +1,14 @@
 """Georgian public holidays 2021-2027, frozen from the python-holidays package 0.110
 (country "GE"), a community-maintained source.
 
-STATUS: UNVERIFIED. Not checked against the Labour Code of Georgia (Article 20) on
-matsne.gov.ge, which refuses automated access, nor against government decrees for one-off
-days off (e.g. 2024-05-17, 2025-08-29 in this list). Analytics apply it only when asked
-and label every output that uses it. The owner should confirm or correct this list.
+STATUS: OWNER-CONFIRMED 2026-12-19. Fixed dates and the Orthodox Easter block match the
+Labour Code of Georgia, Article 20, rule set (Easter recomputed for 2021-2027); the owner
+confirmed the one-off days off 2024-05-17 and 2025-08-29. matsne.gov.ge refuses automated
+access, so no document text is stored here.
 """
 from datetime import date
 
-SOURCE = "python-holidays 0.110, country GE (UNVERIFIED)"
+SOURCE = "Labour Code Art. 20 rule set + owner-confirmed one-off days (2026-12-19)"
 HOLIDAYS = {
     "2021-01-01": "ახალი წელი",
     "2021-01-02": "ახალი წელი",

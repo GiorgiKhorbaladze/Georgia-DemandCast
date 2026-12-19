@@ -36,8 +36,8 @@ def mark_holidays(fig, start, end, ka=True):
 
 
 def holiday_note(ka):
-    st.caption(T(ka, "ფერადი ზოლი - უქმე დღე (შრომის კოდექსი, მ. 20, და მთავრობის ერთჯერადი გადაწყვეტილებები). სია matsne.gov.ge-ზე დოკუმენტურად გადასამოწმებელია.",
-                 "Shaded band - public holiday (Labour Code, Art. 20, and one-off government days off). The list awaits documentary confirmation on matsne.gov.ge."))
+    st.caption(T(ka, "ფერადი ზოლი - უქმე დღე (შრომის კოდექსი, მ. 20, და მთავრობის ერთჯერადი გადაწყვეტილებები). სია დადასტურებულია მფლობელის მიერ.",
+                 "Shaded band - public holiday (Labour Code, Art. 20, and one-off government days off). The list is confirmed by the owner."))
 
 
 def _no_store(ka):

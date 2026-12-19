@@ -382,9 +382,9 @@ def forecasts(ctx):
 # ---------------- 4. History ----------------
 
 def _holiday_toggle(ctx, key):
-    return st.toggle(T(ctx.ka, "დღესასწაულების სია (გადაუმოწმებელი)", "Holiday list (UNVERIFIED)"), value=False, key=key,
-                     help=T(ctx.ka, "python-holidays-ის სია; matsne.gov.ge-ით გადამოწმებული არ არის.",
-                            "From python-holidays; not verified against matsne.gov.ge."))
+    return st.toggle(T(ctx.ka, "დღესასწაულები", "Public holidays"), value=False, key=key,
+                     help=T(ctx.ka, "შრომის კოდექსი, მ. 20; მფლობელის მიერ დადასტურებული.",
+                            "Labour Code Art. 20; confirmed by the owner."))
 
 
 def history(ctx):
@@ -474,8 +474,8 @@ def history(ctx):
                                                  "robust_score": "{:+.1f}"}))
     if _holiday_toggle(ctx, "hi_hol"):
         h = derived.tables(ctx.archive.sha256, ctx.frame, True, origin=ctx.archive.origin)["holiday_impact"]
-        st.caption(T(ka, f"დღესასწაულის დღის საშუალო / იმავე კვირის დღის მედიანა: მედიანა {h.ratio.median():.2f} ({len(h)} დღე). სია გადაუმოწმებელია.",
-                     f"Holiday daily mean / same-weekday median: median {h.ratio.median():.2f} ({len(h)} days). The list is UNVERIFIED."))
+        st.caption(T(ka, f"დღესასწაულის დღის საშუალო / იმავე კვირის დღის მედიანა: მედიანა {h.ratio.median():.2f} ({len(h)} დღე).",
+                     f"Holiday daily mean / same-weekday median: median {h.ratio.median():.2f} ({len(h)} days). "))
         st.dataframe(h.style.format({"mean": "{:,.1f}", "neighbour_median": "{:,.1f}", "ratio": "{:.3f}"}))
 
 
@@ -562,7 +562,7 @@ def profiles(ctx):
         dt = t["day_types"]
         fig = go.Figure()
         names = {"weekday": T(ka, "სამუშაო დღე", "Weekday"), "weekend": T(ka, "შაბათ-კვირა", "Weekend"),
-                 "holiday": T(ka, "დღესასწაული (გადაუმოწმ.)", "Holiday (UNVERIFIED)")}
+                 "holiday": T(ka, "დღესასწაული", "Holiday")}
         for i, c in enumerate(c for c in ("weekday", "weekend", "holiday") if c in dt.columns):
             fig.add_scatter(x=dt.index, y=dt[c], name=names[c], line=dict(color=COLORS[i]))
         fig.update_xaxes(dtick=2)
@@ -883,7 +883,7 @@ METHODOLOGY_EN = """
 
 **Units.** Power is in MW and energy in MWh. The demand definition and the hour convention (labels 1-24) are UNCONFIRMED until documented in `docs/Source-Discovery.md`. Hour labels are therefore never turned into clock timestamps.
 
-**Analytics.** Growth rates use the mean per hour (leap-year neutral). The holiday list (python-holidays) is UNVERIFIED and applied only on request. Unusual days and hours are flagged for review only.
+**Analytics.** Growth rates use the mean per hour (leap-year neutral). The holiday list follows the Labour Code, Art. 20, and is confirmed by the owner (2026-12-19). Unusual days and hours are flagged for review only.
 
 **Historical ranking.** The backtest compares 24 hourly estimates per day using observations through D−2. Ranking uses mean absolute error over the selected window. No weather or GSE forecasts enter this comparison.
 
