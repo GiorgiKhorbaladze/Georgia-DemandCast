@@ -95,25 +95,37 @@ def overview(ctx):
     holiday_note(ka)
 
 
+def today_traces(frame, da_days, today, ka=True):
+    """[(name, x, y, colour, dash)] for today and tomorrow: today's actual (store), today's plan
+    (store, else the GSE feed) and tomorrow's plan (GSE feed)."""
+    traces, tomorrow = [], str(today + timedelta(days=1))
+    feed = {d["date"]: d["values"] for d in da_days or []}
+    hours = [pd.Timestamp(str(today)) + pd.Timedelta(hours=h) for h in range(24)]
+    if frame is not None and not frame.empty:
+        part = frame[frame.date == str(today)]
+        if part.actual.notna().any():
+            traces.append((T(ka, "ფაქტი", "Actual"), part.time, part.actual, WHITE, None))
+        if part.plan.notna().any():
+            traces.append((T(ka, "გეგმა, დღეს", "Plan, today"), part.time, part.plan, TEAL, "dot"))
+    if str(today) in feed and not any(t[0] == T(ka, "გეგმა, დღეს", "Plan, today") for t in traces):
+        traces.append((T(ka, "გეგმა, დღეს", "Plan, today"), hours, feed[str(today)], TEAL, "dot"))
+    if tomorrow in feed:
+        traces.append((T(ka, "გეგმა, ხვალ", "Plan, tomorrow"), [h + pd.Timedelta(days=1) for h in hours], feed[tomorrow], MUTED, "dot"))
+    return traces
+
+
 def today_chart(ctx):
-    """Today's GSE plan (and actual where the store provides it), full width."""
-    ka, da = ctx.ka, ctx.day_ahead or {}
-    fig, shown = go.Figure(), False
-    if ctx.dsn:
-        frame = cached_plan(ctx.dsn, str(_today() - timedelta(days=1)), str(_today()))
-        if frame is not None and frame.actual.notna().any():
-            fig.add_scatter(x=frame.time, y=frame.actual, name=T(ka, "ფაქტი", "Actual"), line=dict(color=WHITE, width=2.5))
-            fig.add_scatter(x=frame.time, y=frame.plan, name=T(ka, "GSE-ის გეგმა", "GSE plan"), line=dict(color=TEAL, width=2, dash="dot"))
-            shown = True
-    if not shown:
-        for k, day in enumerate(da.get("days", [])[-2:]):
-            x = [pd.Timestamp(day["date"]) + pd.Timedelta(hours=h) for h in range(24)]
-            fig.add_scatter(x=x, y=day["values"], name=T(ka, "GSE-ის გეგმა ", "GSE plan ") + day["date"],
-                            line=dict(color=[MUTED, TEAL][k - len(da["days"][-2:]) + 2], width=2))
-            shown = True
-    if shown:
-        fig.update_yaxes(title_text=unit_label(ka))
-        chart(style(fig, T(ka, "დღეს და ხვალ", "Today and tomorrow"), 340), "sv_today")
+    """Today's actual and today's and tomorrow's GSE plan, full width."""
+    ka, today = ctx.ka, _today()
+    frame = cached_plan(ctx.dsn, str(today), str(today)) if ctx.dsn else None
+    traces = today_traces(frame, (ctx.day_ahead or {}).get("days"), today, ka)
+    if not traces:
+        return
+    fig = go.Figure()
+    for name, x, y, colour, dash in traces:
+        fig.add_scatter(x=x, y=y, name=name, line=dict(color=colour, width=2.5 if dash is None else 2, dash=dash))
+    fig.update_yaxes(title_text=unit_label(ka))
+    chart(style(fig, T(ka, "დღეს და ხვალ", "Today and tomorrow"), 340), "sv_today")
 
 
 # ---------------- Consumption history ----------------

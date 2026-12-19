@@ -52,3 +52,49 @@ class Matching(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Review(unittest.TestCase):
+    """QA on f3e8b8d: lead boundaries, receipt validity and the today/tomorrow chart."""
+
+    def test_six_day_lead_boundary(self):
+        horizon, lead = cl.LEADS["d6"]
+        self.assertEqual((horizon, lead), ("d7", 144))
+        self.assertEqual(cl.LEAD_NAMES["d6"][1], "6 days ahead")
+        start = cl.hour_start(DAY, 10).astimezone(timezone.utc)
+        exact = [("m", "v", f"{DAY}/10", start - timedelta(hours=144), 1.0)]
+        late = [("m", "v", f"{DAY}/10", start - timedelta(hours=144) + timedelta(minutes=1), 2.0)]
+        self.assertIn(("m", DAY, 10), cl.pick_issues(exact, lead))
+        self.assertNotIn(("m", DAY, 10), cl.pick_issues(late, lead))
+
+    def test_seven_day_lead_is_not_offered_because_it_cannot_exist(self):
+        from src import pgstore
+        issued = datetime(2026, 3, 1, 8, 7, tzinfo=timezone.utc)
+        _, grid = pgstore.grid("d7", issued)
+        day, label = grid[-1][0].split("/")
+        lead = cl.hour_start(day, int(label)).astimezone(timezone.utc) - issued
+        self.assertLess(lead, timedelta(hours=168))
+        self.assertNotIn("d7", cl.LEADS)
+
+    def test_record_received_before_its_slot_is_invalid(self):
+        rows = actual_rows(DAY, 5, 1000.0)
+        kind, slot, _, value = rows[0]
+        rows[0] = (kind, slot, stamp(datetime.fromisoformat(slot)) - timedelta(minutes=1), value)
+        self.assertEqual(cl.actuals(rows, [DAY], NOW), {})
+
+    def test_today_chart_shows_actual_and_both_plans(self):
+        import pandas as pd
+        from datetime import date
+        from src.dashboard.simple import today_traces
+        today = date(2026, 12, 19)
+        frame = pd.DataFrame({"date": ["2026-12-19"] * 2, "hour": [1, 2],
+                              "time": pd.to_datetime(["2026-12-19 00:00", "2026-12-19 01:00"]),
+                              "actual": [1500.0, None], "plan": [1490.0, 1480.0]})
+        feed = [{"date": "2026-12-19", "values": [1.0] * 24}, {"date": "2026-12-20", "values": [2.0] * 24}]
+        names = [t[0] for t in today_traces(frame, feed, today, ka=False)]
+        self.assertEqual(names, ["Actual", "Plan, today", "Plan, tomorrow"])
+        tomorrow = today_traces(frame, feed, today, ka=False)[-1]
+        self.assertEqual(str(tomorrow[1][0]), "2026-12-20 00:00:00")
+        self.assertEqual(list(tomorrow[2]), [2.0] * 24)
+        names = [t[0] for t in today_traces(None, feed, today, ka=False)]   # no store: plans only
+        self.assertEqual(names, ["Plan, today", "Plan, tomorrow"])

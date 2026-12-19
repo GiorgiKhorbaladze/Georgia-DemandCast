@@ -16,10 +16,13 @@ from src.live import TBILISI
 from src.live.hourly import expected_slots
 from src.score_live import LIVE, _latest
 
-# key: (registry horizon, minimum lead in hours; None = issued the previous day by 12:00)
-LEADS = {"h1": ("rolling24", 1), "h6": ("rolling24", 6), "da": ("day_ahead", None), "d7": ("d7", 144)}
+# key: (registry horizon, minimum lead in hours; None = issued the previous day by 12:00).
+# Lead = hour start - issued_at. The d7 batch is issued hourly and covers the 168 hours after
+# its input cutoff, so its last target starts under 167 h after issue: a full 7-day (168 h)
+# lead never exists. The longest lead offered is therefore 6 days (>= 144 h), named as such.
+LEADS = {"h1": ("rolling24", 1), "h6": ("rolling24", 6), "da": ("day_ahead", None), "d6": ("d7", 144)}
 LEAD_NAMES = {"h1": ("1 სთ-ით ადრე", "1 hour ahead"), "h6": ("6 სთ-ით ადრე", "6 hours ahead"),
-              "da": ("დღით ადრე", "Day-ahead"), "d7": ("7 დღით ადრე", "7 days ahead")}
+              "da": ("დღით ადრე", "Day-ahead"), "d6": ("6 დღით ადრე", "6 days ahead")}
 MAX_DAYS = 31
 
 ISSUED = """
@@ -49,7 +52,9 @@ def actuals(records, days, now):
                 continue
             slots = expected_slots(day, hour, "end")
             samples = [_latest(by_key["actual", s], now, 1) for s in slots]
-            if all(e is not None for e in samples):
+            # As in score_live._match: a record received before its own slot is invalid.
+            if all(e is not None and e[0] >= datetime.fromisoformat(s).replace(tzinfo=TBILISI)
+                   for s, e in zip(slots, samples)):
                 out[day, hour] = fsum(e[1][0] for e in samples) / len(slots)
     return out
 
