@@ -44,7 +44,9 @@ jobs:
       - name: Collect into a temporary store
         if: env.DEMANDCAST_PG_DSN != ''
         env:
-          DAYS: ${{ inputs.days || '0.15' }}
+          # 1 day: GitHub runs this hourly cron only every few hours, so a short window leaves gaps;
+          # repeats are no-ops (channel, kind, key, content_sha256), so overlap is free.
+          DAYS: ${{ inputs.days || '1' }}
         run: |
           case "$DAYS" in *[!0-9.]*) echo "::error::days must be a number"; exit 1;; esac
           python -m src.live.collect collect --days "$DAYS" --max-fetch 3000 --forecast-days 7 --pipeworx-calls 3 \
