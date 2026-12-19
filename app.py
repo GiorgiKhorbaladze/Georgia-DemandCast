@@ -5,7 +5,7 @@ from pathlib import Path
 import streamlit as st
 
 from src.dashboard.pages import PAGES, RENDER, Context
-from src.dashboard.theme import T, apply_css
+from src.dashboard.theme import T, apply_css, brand, hero
 from src import datasource
 from src.live import dashboard_feed, status_view
 from src import public, version
@@ -13,6 +13,7 @@ from src.ui_data import _secrets, get_archive, get_results, require_viewer, sour
 
 st.set_page_config(page_title="Georgia DemandCast", page_icon="⚡", layout="wide", initial_sidebar_state="auto")
 apply_css()
+brand()
 ka = st.sidebar.radio("Language / ენა", ["ქართული", "English"], horizontal=True) == "ქართული"
 keys = [key for key, _, _ in PAGES]
 wanted = st.query_params.get("page", "overview")
@@ -21,7 +22,7 @@ page = st.sidebar.radio(T(ka, "გვერდი", "Page"), keys, index=keys.in
 st.query_params["page"] = page
 st.sidebar.markdown("---")
 
-st.markdown("## Georgia DemandCast")
+hero()
 # Viewer gate first, on every page and every direct ?page= link: before the upload panel, the
 # session archive, the derived results, any cached read, display or download.
 gate = require_viewer(ka)
