@@ -49,11 +49,14 @@ live_db = environ.get("DEMANDCAST_LIVE_DB", Path(__file__).parent / "data/live/l
 # Hosted app: PostgreSQL public_live through the read-only login; a local SQLite store otherwise.
 _pg = datasource._section(_secrets(), "postgres").get("dsn_readonly")
 if live_ok:
-    live = dashboard_feed.load_postgres(_pg) if _pg else dashboard_feed.load(live_db)
+    _ch = dashboard_feed.PUBLIC_CHANNELS if gate == "public" else None  # Pipeworx relay: owner view only
+    live = dashboard_feed.load_postgres(_pg, channels=_ch) if _pg else dashboard_feed.load(live_db, channels=_ch)
 else:
     live = {"state": "not_approved", "hours": []}
 if da_ok:
-    day_ahead = dashboard_feed.load_day_ahead_postgres(_pg) if _pg else dashboard_feed.load_day_ahead(live_db)
+    _ch = dashboard_feed.PUBLIC_CHANNELS if gate == "public" else None
+    day_ahead = (dashboard_feed.load_day_ahead_postgres(_pg, channels=_ch) if _pg
+                 else dashboard_feed.load_day_ahead(live_db, channels=_ch))
 else:
     day_ahead = {"state": "not_approved", "days": []}
 if gate == "public" and public.approved("direct_gse"):

@@ -75,6 +75,12 @@ class Feed(unittest.TestCase):
         feed = dashboard_feed.load(self.db, self.now)
         self.assertEqual((feed["state"], feed["latest_channel"]), ("degraded", "pipeworx"))
 
+    def test_public_channel_filter_drops_the_relay(self):
+        fill(self.db, self.start, 20, channel="pipeworx")
+        feed = dashboard_feed.load(self.db, self.now, channels=dashboard_feed.PUBLIC_CHANNELS)
+        self.assertEqual((feed["state"], feed["hours"]), ("empty", []))
+        self.assertEqual(dashboard_feed.load(self.db, self.now)["latest_channel"], "pipeworx")  # owner view keeps it
+
     def test_reading_never_writes_the_store(self):
         fill(self.db, self.start, 20)
         before = {p.name: p.read_bytes() for p in self.db.parent.iterdir()}
