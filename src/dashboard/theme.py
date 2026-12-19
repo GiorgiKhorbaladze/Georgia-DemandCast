@@ -55,10 +55,9 @@ h5 {{color: {TEXT}; font-weight: 600; margin-top: .6rem;}}
 .dc-card {{background: linear-gradient(160deg, #1C2140 0%, {PANEL} 70%); border: 1px solid {LINE}; border-radius: 14px;
   padding: 14px 16px; height: 100%; box-shadow: 0 6px 18px rgba(0,0,0,.25); transition: border-color .15s, transform .15s;}}
 .dc-card:hover {{border-color: rgba(255,122,61,.55); transform: translateY(-1px);}}
-.dc-card {{position: relative; padding-left: 64px;}}
-.dc-card::before {{content: ""; position: absolute; left: 16px; top: 16px; width: 34px; height: 34px; border-radius: 10px;
+.dc-card {{position: relative; padding-left: 60px;}}
+.dc-card::before {{content: ""; position: absolute; left: 14px; top: 16px; width: 32px; height: 32px; border-radius: 10px;
   background: linear-gradient(135deg, rgba(255,122,61,.95), rgba(155,107,255,.85)); box-shadow: 0 4px 14px rgba(255,122,61,.35);}}
-.dc-card:nth-of-type(n) {{}}
 .dc-card .dc-label {{color: {MUTED}; font-size: 0.76rem; text-transform: uppercase; letter-spacing: .05em;}}
 .dc-card .dc-value {{color: {TEXT}; font-size: 1.75rem; font-weight: 700; margin-top: 4px;}}
 .dc-card .dc-note {{color: {MUTED}; font-size: 0.78rem; margin-top: 2px;}}
@@ -66,7 +65,14 @@ h5 {{color: {TEXT}; font-weight: 600; margin-top: .6rem;}}
   box-shadow: 0 6px 18px rgba(0,0,0,.25); margin-top: 8px;}}
 [data-testid="stDataFrame"] {{border: 1px solid {LINE}; border-radius: 12px; overflow: hidden;}}
 [data-testid="stExpander"] {{border: 1px solid {LINE}; border-radius: 12px; background: rgba(22,26,46,.6);}}
-.stTabs [data-baseweb="tab-list"] {{gap: 4px;}}
+.stTabs [data-baseweb="tab-list"] {{gap: 4px; border-bottom: 1px solid {LINE};}}
+.stTabs [aria-selected="true"] {{color: {TEXT}; background: rgba(255,122,61,.12);}}
+.stTabs [data-baseweb="tab-highlight"] {{background: linear-gradient(90deg, {TEAL}, {PINK});}}
+.stButton > button, .stDownloadButton > button {{background: linear-gradient(90deg, {TEAL} 0%, #FF5E7E 100%); color: #fff;
+  border: 0; border-radius: 999px; padding: 6px 18px; font-weight: 600; box-shadow: 0 6px 18px rgba(255,122,61,.35);}}
+.stButton > button:hover, .stDownloadButton > button:hover {{filter: brightness(1.08); color: #fff;}}
+[data-testid="stCaptionContainer"] {{color: #AEB4CF;}}
+hr {{border-color: {LINE};}}
 .stTabs [data-baseweb="tab"] {{border-radius: 8px 8px 0 0; padding: 6px 14px;}}
 .dc-badge {{display: inline-block; border-radius: 999px; padding: 3px 11px; font-size: 0.74rem; font-weight: 600;
             margin: 0 6px 6px 0; border: 1px solid currentColor; background: rgba(255,255,255,.03);}}
