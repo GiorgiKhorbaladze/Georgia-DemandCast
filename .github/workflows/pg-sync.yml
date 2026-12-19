@@ -11,6 +11,9 @@ on:
       days:
         description: 'Look-back window in days (gap recovery; GSE keeps about 30)'
         default: '2'
+      max_fetch:
+        description: 'Cap on GSE slot downloads (480 per day; 30 days needs 15000)'
+        default: '3000'
   schedule:
     - cron: '17 * * * *'  # hourly; the collector itself keeps 3-minute slot resolution
 permissions:
@@ -21,7 +24,7 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 75  # a 30-day backfill (~14,400 slots) takes about 40 minutes
     env:
       DEMANDCAST_PG_DSN: ${{ secrets.DEMANDCAST_PG_DSN }}
       PIPEWORX_TOKEN: ${{ secrets.PEPEWORK_KEY }}
@@ -47,9 +50,11 @@ jobs:
           # 1 day: GitHub runs this hourly cron only every few hours, so a short window leaves gaps;
           # repeats are no-ops (channel, kind, key, content_sha256), so overlap is free.
           DAYS: ${{ inputs.days || '1' }}
+          MAX_FETCH: ${{ inputs.max_fetch || '3000' }}
         run: |
           case "$DAYS" in *[!0-9.]*) echo "::error::days must be a number"; exit 1;; esac
-          python -m src.live.collect collect --days "$DAYS" --max-fetch 3000 --forecast-days 7 --pipeworx-calls 3 \
+          case "$MAX_FETCH" in ''|*[!0-9]*) echo "::error::max_fetch must be a whole number"; exit 1;; esac
+          python -m src.live.collect collect --days "$DAYS" --max-fetch "$MAX_FETCH" --forecast-days 7 --pipeworx-calls 3 \
             --db "$RUNNER_TEMP/live.sqlite" --status "$RUNNER_TEMP/status.json" --report "$RUNNER_TEMP/report.json"
       - name: Append to PostgreSQL
         if: env.DEMANDCAST_PG_DSN != ''
