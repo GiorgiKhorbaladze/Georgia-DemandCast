@@ -40,7 +40,11 @@ st.caption(T(ka, "ელექტროენერგიაზე მოთხ�
 live_ok = gate != "public" or public.approved("live_gse")
 da_ok = gate != "public" or public.approved("gse_day_ahead")
 if live_ok:
-    status_view.render(st, environ.get("DEMANDCAST_LIVE_STATUS", Path(__file__).parent / "data/live/status.json"), ka)
+    _status = environ.get("DEMANDCAST_LIVE_STATUS", Path(__file__).parent / "data/live/status.json")
+    # The hosted app has no collector status file (collection runs in GitHub Actions): anonymous
+    # visitors would only see an operator hint, so the panel is shown to them only when one exists.
+    if gate != "public" or Path(_status).exists():
+        status_view.render(st, _status, ka)
 upload_panel(ka, gate)
 archive = get_archive(ka, gate)
 if archive is not None:
