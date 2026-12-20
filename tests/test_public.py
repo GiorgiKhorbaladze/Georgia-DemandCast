@@ -358,3 +358,17 @@ class PublicRelayExcluded(unittest.TestCase):
 
     def test_owner_still_sees_relay_values(self):
         self.assertIn(self.RELAY, self.values(public_app(passphrase="viewer")))
+
+
+class ChannelPanel(unittest.TestCase):
+    """The hosted app has no collector status file: anonymous visitors get no operator hint."""
+
+    def test_no_status_file_no_panel_for_visitors_but_owner_keeps_it(self):
+        import os
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"DEMANDCAST_LIVE_STATUS": "/nonexistent/status.json"}):
+            visitor = public_app(english=True)
+            infos = " ".join(i.value for i in visitor.sidebar.info)
+            self.assertNotIn("No channel status", infos)
+            owner = public_app(english=True, passphrase="viewer")
+            self.assertIn("No channel status", " ".join(i.value for i in owner.sidebar.info))
