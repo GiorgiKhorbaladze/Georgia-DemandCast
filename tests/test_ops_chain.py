@@ -139,3 +139,30 @@ class Operations(unittest.TestCase):
         h6 = compare_live.forecast_vs_actual(self.app, "h6", day, day)
         self.assertFalse((h6.hour == 12).any())
         self.assertEqual(h6[h6.hour == 24].forecast.tolist(), [1004.0])
+
+    def test_live_model_issues_through_the_writer_role(self):
+        """src.live_model on nine days of synthetic GSE slots; a repeat run issues nothing."""
+        from psycopg.types.json import Jsonb
+        from src import live_model
+        now = self.admin.execute("SELECT clock_timestamp()").fetchone()[0]
+        local = now.astimezone(TBILISI).replace(tzinfo=None, second=0, microsecond=0)
+        slot = local.replace(minute=local.minute - local.minute % 3) - dt.timedelta(days=9)
+        rows = []
+        while slot <= local - dt.timedelta(minutes=3):
+            key = slot.strftime("%Y-%m-%dT%H:%M")
+            rows.append(("gse", "actual", key, Jsonb({"slot": key, "period": "03M", "values": [
+                {"block": "TOTAL CONSUMPTION", "b3": "", "el": "P", "interval": "MvAvr03m", "value": 1500.5}]}),
+                __import__("hashlib").sha256(key.encode()).hexdigest(), slot.replace(tzinfo=TBILISI) + dt.timedelta(minutes=1)))
+            slot += dt.timedelta(minutes=3)
+        with self.admin.cursor() as cur:
+            cur.executemany("INSERT INTO demandcast.live_records (channel,kind,key,content,content_sha256,received_utc) "
+                            "VALUES (%s,%s,%s,%s,%s,%s)", rows)
+        self.admin.commit()
+        first = live_model.run(self.writer)
+        self.assertGreaterEqual(len(first), 1)
+        self.assertEqual(live_model.run(self.writer), [])
+        values = self.app.execute("SELECT horizon, count(*), min(value), max(value) FROM demandcast.issued "
+                                  "WHERE model='live_week_ratio' GROUP BY horizon").fetchall()
+        for horizon, n, low, high in values:
+            self.assertEqual(n, pgstore.horizon_sizes()[horizon])
+            self.assertEqual((low, high), (1500.5, 1500.5))   # flat week: ratio 1, exact source value
