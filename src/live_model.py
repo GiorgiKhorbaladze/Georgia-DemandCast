@@ -61,14 +61,15 @@ def values(hours, grid, now_local):
     return out, recent[0]
 
 
-def run(conn):
-    """Issue one batch per horizon when due; returns the run ids. All-or-nothing per horizon."""
+def run(conn, model=MODEL, predict=values, prefix="live-v1", days_back=9):
+    """Issue one batch per horizon when due; returns the run ids. All-or-nothing per horizon.
+    `predict(hours, grid, now_local)` returns (values, newest hour start) or (None, None)."""
     ids = []
     with conn.transaction():
         conn.execute("SELECT pg_advisory_xact_lock(781445593)")
         now = conn.execute("SELECT clock_timestamp()").fetchone()[0].astimezone(timezone.utc)
         local = now.astimezone(TBILISI).replace(tzinfo=None)
-        days = days_between(local.date() - timedelta(days=9), local.date())
+        days = days_between(local.date() - timedelta(days=days_back), local.date())
         end = (datetime.fromisoformat(days[-1]) + timedelta(days=1)).strftime("%Y-%m-%dT00:00")
         hours = actuals(conn.execute(LIVE, (days[0], end)).fetchall(), days, now)
         for horizon in HORIZONS:
@@ -80,16 +81,16 @@ def run(conn):
                 boundary = boundary.replace(hour=0)
             done = conn.execute("SELECT 1 FROM forecast_batches WHERE horizon=%s AND model=%s AND "
                                 "(input_cutoff=%s OR issued_at >= %s)",
-                                (horizon, MODEL, cut, boundary.replace(tzinfo=TBILISI))).fetchone()
+                                (horizon, model, cut, boundary.replace(tzinfo=TBILISI))).fetchone()
             if done:
                 continue
-            vals, newest = values(hours, grid, local)
+            vals, newest = predict(hours, grid, local)
             if vals is None:
-                print(f"::notice::{MODEL} {horizon}: skipped, live hours incomplete")
+                print(f"::notice::{model} {horizon}: skipped, live hours incomplete")
                 continue
-            version = f"live-v1/{newest:%Y-%m-%dT%H:00}"
+            version = f"{prefix}/{newest:%Y-%m-%dT%H:00}"
             batch = [{"target": t, "timing": k, "value": v} for (t, k), v in zip(grid, vals, strict=True)]
-            ids.append(str(pgstore.issue_forecast(conn, MODEL, version, horizon, cut, batch, "none")))
+            ids.append(str(pgstore.issue_forecast(conn, model, version, horizon, cut, batch, "none")))
     return ids
 
 
