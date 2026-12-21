@@ -25,8 +25,9 @@ LAGS = 24
 MAX_LEAD = 48
 DAYS = 35
 MIN_ROWS = 2000
-PARAMS = dict(n_estimators=300, max_depth=4, learning_rate=0.05, subsample=1.0, random_state=0,
-              n_jobs=1, tree_method="hist")
+ROUNDS = 300
+PARAMS = dict(max_depth=4, eta=0.05, subsample=1.0, seed=0, nthread=1, tree_method="hist",
+              objective="reg:squarederror")
 _HOLIDAYS = None
 
 
@@ -74,10 +75,22 @@ def training(hours, newest):
     return x, y
 
 
+class _Model:
+    """Native xgboost booster (no scikit-learn dependency in the sync job)."""
+    def __init__(self, booster):
+        self.booster = booster
+
+    def predict(self, x):
+        import numpy as np
+        import xgboost
+        return self.booster.predict(xgboost.DMatrix(np.asarray(x, float)))
+
+
 def fit(x, y):
     import numpy as np
     import xgboost
-    return xgboost.XGBRegressor(**PARAMS).fit(np.asarray(x, float), np.asarray(y, float))
+    data = xgboost.DMatrix(np.asarray(x, float), label=np.asarray(y, float))
+    return _Model(xgboost.train(PARAMS, data, num_boost_round=ROUNDS))
 
 
 def predict_at(hours, newest, targets, model=None):
