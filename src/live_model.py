@@ -4,7 +4,8 @@ value(t) = actual(t - 168 h) * sum(actual of the last 3 complete hours) / sum(ac
 3 hours one week earlier). Actuals are GSE three-minute records (gse channel only, received by
 the database clock at issue) averaged into complete hours (all 20 slots, hour END convention,
 see src/compare_live.py); nothing is filled. A batch is issued only when every needed hour exists,
-so a gap skips the run instead of inventing a value. Runs after the live sync in pg-sync.yml.
+so a gap skips the run instead of inventing a value; so do stale actuals (newest complete hour
+started more than MAX_AGE = 3 h before the current hour). Runs after the live sync in pg-sync.yml.
 """
 from datetime import datetime, timedelta, timezone
 
@@ -17,6 +18,7 @@ MODEL = "live_week_ratio"
 HORIZONS = ("rolling24", "day_ahead")
 WEEK = timedelta(hours=168)
 RECENT = 3
+MAX_AGE = 3  # hours: the newest complete hour must have started at most this long before the current hour
 
 
 def key(local):
@@ -29,9 +31,12 @@ def start(day, label):
 
 
 def last_complete(hours, now_local):
-    """Hour starts of the RECENT latest complete hours that ended by now (newest first), or None."""
+    """Hour starts of the RECENT latest complete hours that ended by now (newest first), or None
+    when the newest complete hour is older than MAX_AGE hours (stale actuals: skip, never issue)."""
     out, t = [], now_local.replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
-    for _ in range(48):  # look back at most two days for the latest complete hours
+    for step in range(MAX_AGE + RECENT):
+        if not out and step >= MAX_AGE:
+            return None
         if key(t) in hours:
             out.append(t)
             if len(out) == RECENT:

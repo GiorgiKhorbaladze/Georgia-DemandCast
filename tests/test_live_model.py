@@ -39,6 +39,27 @@ class Model(unittest.TestCase):
         self.assertEqual(newest, datetime(2026, 3, 20, 9))
         self.assertAlmostEqual(vals[0], 1100.0)
 
+    def test_stale_actuals_skip(self):
+        """QA #32 (P2): when the latest hours are missing, never fall back to old ones."""
+        hours = week()
+        for h in range(4):                                       # 06:00-09:00 starts missing at 10:30
+            del hours[lm.key(datetime(2026, 3, 20, 9) - timedelta(hours=h))]
+        self.assertIsNone(lm.last_complete(hours, NOW))
+        self.assertEqual(lm.values(hours, [("2026-03-20/12", "forecast")], NOW), (None, None))
+        hours = week()
+        for h in range(40):                                      # QA case: newest data 40 h old
+            hours.pop(lm.key(datetime(2026, 3, 20, 9) - timedelta(hours=h)), None)
+        self.assertEqual(lm.values(hours, [("2026-03-20/12", "forecast")], NOW), (None, None))
+
+    def test_newest_within_max_age_still_issues(self):
+        """Hours started 08:00 and 09:00 missing (publication delay): newest 07:00 is within MAX_AGE."""
+        hours = week()
+        for h in (8, 9):
+            del hours[lm.key(datetime(2026, 3, 20, h))]
+        self.assertEqual(lm.last_complete(hours, NOW)[0], datetime(2026, 3, 20, 7))
+        del hours[lm.key(datetime(2026, 3, 20, 7))]              # newest would start 06:00: too old
+        self.assertIsNone(lm.last_complete(hours, NOW))
+
 
 if __name__ == "__main__":
     unittest.main()
