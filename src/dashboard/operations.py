@@ -44,7 +44,7 @@ def show(dsn, ka, page):
         return
     if page == "models":
         st.markdown("#### DemandCast · GSE")
-        st.caption(t("დღით ადრე გაცემული პროგნოზები. GSE-ის ვერსია მიღებული უნდა იყოს DemandCast-ის გაცემამდე. თითო საათისთვის საჭიროა 20 ჩანაწერი. საათის დასასრულის წესი პირობითია.",
+        st.caption(t("დღით ადრე გაცემული პროგნოზები. სსე-ის ვერსია მიღებული უნდა იყოს DemandCast-ის გაცემამდე. თითო საათისთვის საჭიროა 20 ჩანაწერი. საათის დასასრულის წესი პირობითია.",
                      "Day-ahead only. GSE must be received by issuance. Each hour requires 20 observations. Hour-ending convention is provisional."))
         if df.empty:
             st.info(t("შესადარებელი საათები ჯერ არ დაგროვილა.", "No matched hours yet."))
