@@ -287,11 +287,11 @@ def forecast_fact(ctx):
                 table = pd.DataFrame(rows)
                 st.dataframe(table.style.format({"MAE": fmt, "RMSE": fmt, "bias": fmt,
                                                  "WAPE %": lambda v: fmt(v, 2), "hours": lambda v: fmt(v, 0)}), hide_index=True)
-            cutoff = sorted({v.split("/")[1] for v in frame.model_version if v.count("/") >= 2})
-            st.caption(T(ka, "საცდელი მოდელები მხოლოდ ისტორიულ არქივს იყენებენ" + (f" (ბოლო დღე {cutoff[-1]})" if cutoff else "") +
-                         ": მოკლე ჰორიზონტზეც ისინი არქივის შემდეგ მონაცემებს არ ითვალისწინებენ. პროგნოზი აღებულია უახლესი გაცემიდან, რომელიც სამიზნე საათამდე არჩეული დროით ადრე გაიცა.",
-                         "Experimental models use the historical archive only" + (f" (last day {cutoff[-1]})" if cutoff else "") +
-                         ": even at short lead times they see no data after it. Each value comes from the latest issue made at least the chosen lead time before the hour."))
+            cutoff = sorted({v.split("/")[1] for v in frame.model_version if v.startswith("archive-v1/")})
+            st.caption(T(ka, "live_week_ratio იყენებს GSE-ის ცოცხალ საათობრივ ფაქტს (ერთი კვირის წინანდელი იგივე საათი × ბოლო 3 საათის დონე). დანარჩენი საცდელი მოდელები მხოლოდ ისტორიულ არქივს იყენებენ" + (f" (ბოლო დღე {cutoff[-1]})" if cutoff else "") +
+                         ". პროგნოზი აღებულია უახლესი გაცემიდან, რომელიც სამიზნე საათამდე არჩეული დროით ადრე გაიცა.",
+                         "live_week_ratio uses GSE live hourly actuals (same hour one week earlier × level of the last 3 hours). The other experimental models use the historical archive only" + (f" (last day {cutoff[-1]})" if cutoff else "") +
+                         ". Each value comes from the latest issue made at least the chosen lead time before the hour."))
             st.download_button("CSV", frame.to_csv(index=False), f"forecast-vs-actual-{lead}-{start}-{end}.csv", key="ff_csv")
     if ctx.public and ctx.archive is not None and ctx.archive.origin == "published":
         with st.expander(T(ka, "ისტორიული ტესტი (2021-2026, ექვსი მოდელი)", "Historical backtest (2021-2026, six models)")):

@@ -59,6 +59,9 @@ jobs:
       - name: Append to PostgreSQL
         if: env.DEMANDCAST_PG_DSN != ''
         run: python -m src.pgstore sync-live --sqlite "$RUNNER_TEMP/live.sqlite" >> "$GITHUB_STEP_SUMMARY"
+      - name: Issue the live-data experimental model (after the sync, on the freshest hours)
+        if: env.DEMANDCAST_PG_DSN != ''
+        run: python -m src.live_model
       - name: Free-tier usage
         if: env.DEMANDCAST_PG_DSN != ''
         run: |
