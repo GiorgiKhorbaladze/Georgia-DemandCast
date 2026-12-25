@@ -34,13 +34,17 @@ hero()
 gate = require_viewer(ka)
 if gate is None:
     st.stop()
-st.caption(T(ka, "ელექტროენერგიაზე მოთხოვნის ანალიტიკა და პროგნოზირება · " + ("საჯარო ვერსია (მხოლოდ წაკითხვა)" if gate == "public" else "მფლობელის ვერსია"),
-             "Electricity demand analytics and forecasting · " + ("public read-only version" if gate == "public" else "owner version")))
+st.caption(T(ka, "ელექტროენერგიაზე მოთხოვნის ანალიტიკა და პროგნოზირება" + ("" if gate == "public" else " · მფლობელის ვერსია"),
+             "Electricity demand analytics and forecasting" + ("" if gate == "public" else " · owner version")))
 # Live feeds (#8): after the viewer gate; anonymous visitors only when approved for publication.
 live_ok = gate != "public" or public.approved("live_gse")
 da_ok = gate != "public" or public.approved("gse_day_ahead")
 if live_ok:
-    status_view.render(st, environ.get("DEMANDCAST_LIVE_STATUS", Path(__file__).parent / "data/live/status.json"), ka)
+    _status = environ.get("DEMANDCAST_LIVE_STATUS", Path(__file__).parent / "data/live/status.json")
+    # The hosted app has no collector status file (collection runs in GitHub Actions): anonymous
+    # visitors would only see an operator hint, so the panel is shown to them only when one exists.
+    if gate != "public" or Path(_status).exists():
+        status_view.render(st, _status, ka)
 upload_panel(ka, gate)
 archive = get_archive(ka, gate)
 if archive is not None:
@@ -78,8 +82,8 @@ with st.sidebar.expander(T(ka, "სისტემის სტატუსი",
         st.caption(source_caption(archive, ka))
         st.caption(T(ka, f"მონაცემები: {archive.frame.source_date.max().date()}-მდე", f"Data: to {archive.frame.source_date.max().date()}"))
     for name, active in ((T(ka, "ისტორიული მონაცემები", "Historical data"), archive is not None and archive.origin != "synthetic"),
-                         (T(ka, "ოპერატიული მონაცემები (GSE)", "Live data (GSE)"), live["state"] in ("ok", "degraded", "stale")),
-                         (T(ka, "GSE-ის დღით ადრე პროგნოზი", "GSE day-ahead forecast"), day_ahead["state"] in ("ok", "degraded", "stale")),
+                         (T(ka, "ოპერატიული მონაცემები (სსე)", "Live data (GSE)"), live["state"] in ("ok", "degraded", "stale")),
+                         (T(ka, "სსე-ის დღით ადრე პროგნოზი", "GSE day-ahead forecast"), day_ahead["state"] in ("ok", "degraded", "stale")),
                          (T(ka, "ტურნირის შედეგები", "Tournament results"), (archive is not None and archive.origin == "published") or any(not k.startswith("_") for k in results)),
                          (T(ka, "საცდელი პროგნოზების რეესტრი", "Experimental forecast registry configured"), ops)):
         st.caption(("🟢 " if active else "⚪ ") + name + ": " + (T(ka, "აქტიური", "active") if active else T(ka, "არააქტიური", "inactive")))
