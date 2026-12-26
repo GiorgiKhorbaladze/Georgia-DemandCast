@@ -126,7 +126,7 @@ def status_badges(ctx):
         items.append((T(ka, "სსე-ის მიმდინარე მონაცემები მიუწვდომელია", "GSE live data unavailable"), "off"))
     if not ctx.ops:
         items.append((T(ka, "გაცემული პროგნოზები: არ არის", "Issued forecasts: none"), "off"))
-    items.append((T(ka, "სიმძლავრე · მგვტ", "Power · MW"), "ok"))
+    items.append((T(ka, "ერთეული · დაუდასტურებელია", "Unit · unconfirmed"), "warn"))
     badges(items)
 
 
@@ -212,7 +212,7 @@ def actual(ctx):
     frame = ctx.frame
     first, last = frame.source_date.min().date(), frame.source_date.max().date()
     default_start = max(first, last - pd.Timedelta(days=13).to_pytimedelta())
-    picked = st.date_input(T(ka, "პერიოდი", "Period"), value=(default_start, last), min_value=first, max_value=last, key="act_range")
+    picked = st.date_input(T(ka, "პერიოდი", "Period"), **({} if "act_range" in st.session_state else {"value": (default_start, last)}), min_value=first, max_value=last, key="act_range")
     start, end = (picked if isinstance(picked, (tuple, list)) and len(picked) == 2 else (default_start, last))
     part = frame[(frame.source_date.dt.date >= start) & (frame.source_date.dt.date <= end)]
     if len(part) > 24 * 120:
@@ -259,10 +259,10 @@ def direct_summary(ctx):
     title = T(ka, "სსე · ბოლო 3-წუთიანი ჩანაწერი", "GSE · latest 3-minute observation")
     if feed["state"] == "stale":
         st.warning(T(ka, "ჩანაწერი მოძველებულია", "Stale observation"))
-    st.metric(title, str(feed["latest_value"]) + " MW")
+    st.metric(title, str(feed["latest_value"]) + T(ka, " (ერთეული დაუდასტურებელია)", " (unit unconfirmed)"))
     st.caption(f'{feed["latest_slot"]} · UTC+4 · QUALITY {feed.get("latest_quality", "-")} · ' +
-               T(ka, "გვერდის გახსნისას მონაცემები ახლდება მაქსიმუმ 3 წუთში ერთხელ. სიმძლავრე - მგვტ.",
-                 "Refresh on page access at most every 3 minutes. Power in MW."))
+               T(ka, "გვერდის გახსნისას მონაცემები ახლდება მაქსიმუმ 3 წუთში ერთხელ. ერთეული დაუდასტურებელია.",
+                 "Refresh on page access at most every 3 minutes. Unit unconfirmed."))
 
 
 def live_section(ctx):
@@ -327,10 +327,10 @@ def gse_day_ahead_section(ctx):
     last = feed["days"][-1]
     if feed.get("direct"):
         st.caption(T(ka, "სსე · მიღების დრო (UTC) ", "GSE · received (UTC) ") + last["received_utc"] +
-                   T(ka, " · მგვტ", " · MW"))
+                   T(ka, " · ერთეული დაუდასტურებელია", " · unit unconfirmed"))
         return
-    st.caption(T(ka, f"არხი: {last['channel']} · მიღებულია (UTC): {last['received_utc']} · წყაროს დრო: {last['source_last_modified_utc'] or '-'} · ვერსია {last['revision']}. სიმძლავრე - მგვტ.",
-                 f"Channel: {last['channel']} · received (UTC): {last['received_utc']} · source time: {last['source_last_modified_utc'] or '-'} · revision {last['revision']}. Power in MW."))
+    st.caption(T(ka, f"არხი: {last['channel']} · მიღებულია (UTC): {last['received_utc']} · წყაროს დრო: {last['source_last_modified_utc'] or '-'} · ვერსია {last['revision']}. ერთეული დაუდასტურებელია.",
+                 f"Channel: {last['channel']} · received (UTC): {last['received_utc']} · source time: {last['source_last_modified_utc'] or '-'} · revision {last['revision']}. Unit unconfirmed."))
 
 
 # ---------------- 3. Forecasts ----------------
@@ -417,8 +417,8 @@ def history(ctx):
                  f"Each year over the same window: {sp.attrs['window']} (to the last observation). The window includes blackout days where they fall in it."))
     st.dataframe(sp.style.format({"sum": "{:,.0f}", "mean": "{:,.1f}", "peak": "{:,.1f}", "min": "{:,.1f}",
                                   "growth_mean_pct": "{:+.2f}", "growth_peak_pct": "{:+.2f}", "growth_min_pct": "{:+.2f}"}, na_rep="-"))
-    st.caption(T(ka, f"CAGR (საშუალო საათური, {a.index.min()}-{a.index.max()}): {pct(t['cagr_mean'], 2)}. sum - ენერგია (მგვტსთ), mean, peak და min - სიმძლავრე (მგვტ).",
-                 f"CAGR (mean per hour, {a.index.min()}-{a.index.max()}): {pct(t['cagr_mean'], 2)}. sum in MWh, mean, peak and min in MW."))
+    st.caption(T(ka, f"CAGR (საშუალო საათური, {a.index.min()}-{a.index.max()}): {pct(t['cagr_mean'], 2)}. sum - საათობრივი მნიშვნელობების ჯამი, mean, peak და min - საათობრივი მნიშვნელობები; ერთეული დაუდასტურებელია.",
+                 f"CAGR (mean per hour, {a.index.min()}-{a.index.max()}): {pct(t['cagr_mean'], 2)}. sum is the total of hourly values, mean, peak and min are hourly values; unit unconfirmed."))
     m = t["monthly"]["mean"].unstack("month")
     left, right = st.columns(2)
     with left:
@@ -443,9 +443,9 @@ def history(ctx):
         mode = st.radio(T(ka, "დონე", "Level"), ["year", "month"], horizontal=True, key="cmp_mode",
                         format_func=lambda v: T(ka, "წელი", "Year") if v == "year" else T(ka, "თვე", "Month"))
     with c2:
-        y1 = st.selectbox(T(ka, "პირველი წელი", "First year"), ylist, index=max(len(ylist) - 2, 0), key="cmp_y1")
+        y1 = st.selectbox(T(ka, "პირველი წელი", "First year"), ylist, **({} if "cmp_y1" in st.session_state else {"index": max(len(ylist) - 2, 0)}), key="cmp_y1")
     with c3:
-        y2 = st.selectbox(T(ka, "მეორე წელი", "Second year"), ylist, index=len(ylist) - 1, key="cmp_y2")
+        y2 = st.selectbox(T(ka, "მეორე წელი", "Second year"), ylist, **({} if "cmp_y2" in st.session_state else {"index": len(ylist) - 1}), key="cmp_y2")
     if mode == "month":
         month = st.selectbox(T(ka, "თვე", "Month"), range(1, 13), format_func=lambda i: months(ka)[i - 1], key="cmp_m")
         first, second = (y1, month), (y2, month)
@@ -863,7 +863,7 @@ METHODOLOGY_KA = """
 
 **ავარიული მოვლენები.** ავარიების თარიღები დადასტურებულია მფლობელის მიერ და ინახება დახურულ რეესტრში. მოვლენის დაწყებისა და დასრულების საათები მხოლოდ სავარაუდოა: ისინი განისაზღვრება ჩვეულებრივ დღეებთან შედარებით. საათის ნომერი მოვლენის ზუსტ დაწყების დროს არ ნიშნავს. ფაქტობრივი მონაცემები არასოდეს იშლება და არ იცვლება, ხოლო „მოსალოდნელი ნორმალური“ მრუდი მხოლოდ შეფასებაა.
 
-**ერთეულები.** სიმძლავრე მოცემულია მგვტ-ში, ენერგია - მგვტსთ-ში. რა შედის მოხმარებაში და რომელ საათს აღნიშნავს ნომრები 1-24 (საათის დასაწყისს თუ დასასრულს), ჯერ დოკუმენტურად დადასტურებული არ არის. ამიტომ საათის ნომრებს ზუსტ დროზე არ ვაკონვერტირებთ.
+**ერთეულები.** მნიშვნელობები ნაჩვენებია წყაროსეული სახით; ერთეული დოკუმენტურად დადასტურებული არ არის. ასევე დაუდასტურებელია, რა შედის მოხმარებაში და რომელ საათს აღნიშნავს ნომრები 1-24 (საათის დასაწყისს თუ დასასრულს), ჯერ დოკუმენტურად დადასტურებული არ არის. ამიტომ საათის ნომრებს ზუსტ დროზე არ ვაკონვერტირებთ.
 
 **ანალიტიკა.** ზრდის ტემპი ითვლება საათობრივი საშუალოთი, რომ ნაკიანმა წელმა შედეგი არ შეცვალოს. უქმე დღეების სია ეფუძნება შრომის კოდექსის მე-20 მუხლს და მთავრობის ერთჯერად გადაწყვეტილებებს და დადასტურებულია მფლობელის მიერ. უჩვეულო დღეები და საათები მხოლოდ ყურადღების მისაქცევად არის მონიშნული და ავტომატურად არ ითვლება შეცდომად.
 
@@ -881,7 +881,7 @@ METHODOLOGY_EN = """
 
 **System events.** Blackout dates are confirmed by the owner and kept in a private registry; hour bounds are CANDIDATES only (ratio to normal days). An hour label is not the event start time. Actual values are never removed or changed; the 'expected normal' series is an ESTIMATE.
 
-**Units.** Power is in MW and energy in MWh. The demand definition and the hour convention (labels 1-24) are UNCONFIRMED until documented in `docs/Source-Discovery.md`. Hour labels are therefore never turned into clock timestamps.
+**Units.** Values are shown as the source gives them; the unit is UNCONFIRMED. The demand definition and the hour convention (labels 1-24) are UNCONFIRMED until documented in `docs/Source-Discovery.md`. Hour labels are therefore never turned into clock timestamps.
 
 **Analytics.** Growth rates use the mean per hour (leap-year neutral). The holiday list follows the Labour Code, Art. 20, and is confirmed by the owner (2026-12-19). Unusual days and hours are flagged for review only.
 
