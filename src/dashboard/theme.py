@@ -4,12 +4,12 @@ from html import escape
 import plotly.graph_objects as go
 import streamlit as st
 
-# Dark indigo base with an orange primary and violet secondary (owner reference, 2026-12-19).
-# Names are kept for compatibility: TEAL is the primary series colour, AMBER the secondary/baseline one.
-NAVY, PANEL, LINE, TEAL, TEXT, MUTED = "#0D1020", "#161A2E", "#272C47", "#FF7A3D", "#F1F2F8", "#9AA0BC"
-AMBER, RED, GREEN = "#9B6BFF", "#F2557A", "#34D399"
-VIOLET, PINK = "#9B6BFF", "#E25FD0"
-COLORS = [TEAL, VIOLET, PINK, "#5B8CFF", "#FFB547", "#38BDF8", "#F2557A", "#A3E635", "#C084FC", "#FDBA74"]
+# Owner design direction (Issue #4): dark navy canvas, teal actual series, periwinkle DemandCast
+# forecast, amber GSE Day-Ahead / baseline. TEAL = actual, VIOLET = forecast (periwinkle), AMBER = GSE.
+NAVY, PANEL, LINE, TEAL, TEXT, MUTED = "#0A1428", "#0F1E38", "#1F3357", "#2DD4BF", "#EEF3FA", "#9FB0C8"
+AMBER, RED, GREEN = "#F5A524", "#F2557A", "#34D399"
+VIOLET, PINK = "#8EA2FF", "#38BDF8"
+COLORS = [TEAL, VIOLET, PINK, "#5B8CFF", AMBER, "#38BDF8", "#F2557A", "#A3E635", "#C084FC", "#FDBA74"]
 MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 MONTHS_KA = ["იან", "თებ", "მარ", "აპრ", "მაი", "ივნ", "ივლ", "აგვ", "სექ", "ოქტ", "ნოე", "დეკ"]
 WEEKDAYS_EN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -29,13 +29,13 @@ html, body, [class*="css"], .stMarkdown, .stRadio, button, input {{font-family: 
 /* the sidebar open button sits in the toolbar: keep it visible (mobile menu) and make it obvious */
 [data-testid="stExpandSidebarButton"], [data-testid="stSidebarCollapsedControl"],
 [data-testid="stSidebarCollapsedControl"] * {{visibility: visible !important;}}
-[data-testid="stExpandSidebarButton"] {{background: linear-gradient(90deg, {TEAL} 0%, #FF5E7E 100%); color: #fff !important;
-  border-radius: 10px; box-shadow: 0 4px 14px rgba(255,122,61,.4); width: auto !important; padding: 4px 12px 4px 8px;
+[data-testid="stExpandSidebarButton"] {{background: linear-gradient(90deg, {TEAL} 0%, #22A6B3 100%); color: #fff !important;
+  border-radius: 10px; box-shadow: 0 4px 14px rgba(45,212,191,.4); width: auto !important; padding: 4px 12px 4px 8px;
   gap: 6px;}}
 [data-testid="stExpandSidebarButton"]::after {{content: "მენიუ · Menu"; color: #fff; font-weight: 600; font-size: .9rem;
   visibility: visible;}}
 [data-testid="stExpandSidebarButton"] svg, [data-testid="stExpandSidebarButton"] span {{color: #fff !important; fill: #fff;}}
-[data-testid="stAppViewContainer"] {{background: radial-gradient(1200px 600px at 85% -10%, #2A1C4A 0%, {NAVY} 55%);}}
+[data-testid="stAppViewContainer"] {{background: radial-gradient(1200px 600px at 85% -10%, #13284A 0%, {NAVY} 55%);}}
 [data-testid="stHeader"] {{background: transparent;}}
 .block-container {{padding-top: 1.4rem; max-width: 1400px;}}
 h1, h2, h3 {{letter-spacing: -.01em;}}
@@ -43,20 +43,20 @@ h3 {{font-weight: 700;}}
 h5 {{color: {TEXT}; font-weight: 600; margin-top: .6rem;}}
 
 /* sidebar: brand + navigation list */
-[data-testid="stSidebar"] {{background: linear-gradient(180deg, #12152A 0%, #0C0F1E 100%); border-right: 1px solid {LINE};}}
+[data-testid="stSidebar"] {{background: linear-gradient(180deg, #0D1A33 0%, #081224 100%); border-right: 1px solid {LINE};}}
 .dc-brand {{display: flex; align-items: center; gap: 10px; margin: 0 0 14px 0;}}
 .dc-brand b {{display: block; color: {TEXT}; font-size: 1.02rem; line-height: 1.1;}}
 .dc-brand span {{color: {TEAL}; font-size: .72rem; letter-spacing: .08em; text-transform: uppercase;}}
 .st-key-page [role="radiogroup"] {{gap: 2px;}}
 .st-key-page label[data-testid="stRadioOption"] {{border-radius: 9px; padding: 8px 12px; margin: 0; width: 100%;
   border-left: 3px solid transparent; transition: background .15s;}}
-.st-key-page label[data-testid="stRadioOption"]:hover {{background: rgba(255,122,61,.08);}}
+.st-key-page label[data-testid="stRadioOption"]:hover {{background: rgba(45,212,191,.08);}}
 .st-key-page label[data-testid="stRadioOption"] > div > div:first-child {{display: none;}}
-.st-key-page label[data-selected="true"] {{background: rgba(255,122,61,.14); border-left-color: {TEAL};}}
+.st-key-page label[data-selected="true"] {{background: rgba(45,212,191,.14); border-left-color: {TEAL};}}
 .st-key-page label[data-selected="true"] p {{color: {TEXT}; font-weight: 600;}}
 
 .dc-author {{display: flex; align-items: center; gap: 12px; margin-top: 18px; padding: 14px; border-radius: 16px;
-  background: linear-gradient(160deg, #1C2140 0%, {PANEL} 75%); border: 1px solid {LINE};}}
+  background: linear-gradient(160deg, #132646 0%, {PANEL} 75%); border: 1px solid {LINE};}}
 .dc-author img {{width: 62px; height: 62px; border-radius: 50%; border: 3px solid transparent;
   background: linear-gradient({PANEL}, {PANEL}) padding-box, linear-gradient(135deg, {TEAL}, {PINK}) border-box;}}
 .dc-author span {{display: block; color: {MUTED}; font-size: .74rem;}}
@@ -69,24 +69,24 @@ h5 {{color: {TEXT}; font-weight: 600; margin-top: .6rem;}}
   background: linear-gradient(90deg, {TEXT} 0%, {VIOLET} 55%, {PINK} 100%); -webkit-background-clip: text; background-clip: text; color: transparent;}}
 
 /* cards, charts and tables share one panel look */
-.dc-card {{background: linear-gradient(160deg, #1C2140 0%, {PANEL} 70%); border: 1px solid {LINE}; border-radius: 14px;
+.dc-card {{background: linear-gradient(160deg, #132646 0%, {PANEL} 70%); border: 1px solid {LINE}; border-radius: 14px;
   padding: 14px 16px; height: 100%; box-shadow: 0 6px 18px rgba(0,0,0,.25); transition: border-color .15s, transform .15s;}}
-.dc-card:hover {{border-color: rgba(255,122,61,.55); transform: translateY(-1px);}}
+.dc-card:hover {{border-color: rgba(45,212,191,.55); transform: translateY(-1px);}}
 .dc-card {{position: relative; padding-left: 60px;}}
 .dc-card::before {{content: ""; position: absolute; left: 14px; top: 16px; width: 32px; height: 32px; border-radius: 10px;
-  background: linear-gradient(135deg, rgba(255,122,61,.95), rgba(155,107,255,.85)); box-shadow: 0 4px 14px rgba(255,122,61,.35);}}
+  background: linear-gradient(135deg, rgba(45,212,191,.95), rgba(142,162,255,.85)); box-shadow: 0 4px 14px rgba(45,212,191,.35);}}
 .dc-card .dc-label {{color: {MUTED}; font-size: 0.76rem; text-transform: uppercase; letter-spacing: .05em;}}
 .dc-card .dc-value {{color: {TEXT}; font-size: 1.75rem; font-weight: 700; margin-top: 4px;}}
 .dc-card .dc-note {{color: {MUTED}; font-size: 0.78rem; margin-top: 2px;}}
 [data-testid="stPlotlyChart"] {{background: {PANEL}; border: 1px solid {LINE}; border-radius: 14px; padding: 6px 8px;
   box-shadow: 0 6px 18px rgba(0,0,0,.25); margin-top: 8px;}}
 [data-testid="stDataFrame"] {{border: 1px solid {LINE}; border-radius: 12px; overflow: hidden;}}
-[data-testid="stExpander"] {{border: 1px solid {LINE}; border-radius: 12px; background: rgba(22,26,46,.6);}}
+[data-testid="stExpander"] {{border: 1px solid {LINE}; border-radius: 12px; background: rgba(15,30,56,.6);}}
 .stTabs [data-baseweb="tab-list"] {{gap: 4px; border-bottom: 1px solid {LINE};}}
-.stTabs [aria-selected="true"] {{color: {TEXT}; background: rgba(255,122,61,.12);}}
+.stTabs [aria-selected="true"] {{color: {TEXT}; background: rgba(45,212,191,.12);}}
 .stTabs [data-baseweb="tab-highlight"] {{background: linear-gradient(90deg, {TEAL}, {PINK});}}
-.stButton > button, .stDownloadButton > button {{background: linear-gradient(90deg, {TEAL} 0%, #FF5E7E 100%); color: #fff;
-  border: 0; border-radius: 999px; padding: 6px 18px; font-weight: 600; box-shadow: 0 6px 18px rgba(255,122,61,.35);}}
+.stButton > button, .stDownloadButton > button {{background: linear-gradient(90deg, {TEAL} 0%, #22A6B3 100%); color: #fff;
+  border: 0; border-radius: 999px; padding: 6px 18px; font-weight: 600; box-shadow: 0 6px 18px rgba(45,212,191,.35);}}
 .stButton > button:hover, .stDownloadButton > button:hover {{filter: brightness(1.08); color: #fff;}}
 [data-testid="stCaptionContainer"] {{color: #AEB4CF;}}
 hr {{border-color: {LINE};}}
@@ -95,7 +95,19 @@ hr {{border-color: {LINE};}}
             margin: 0 6px 6px 0; border: 1px solid currentColor; background: rgba(255,255,255,.03);}}
 .dc-ok {{color: {GREEN};}} .dc-warn {{color: {AMBER};}} .dc-bad {{color: {RED};}} .dc-off {{color: {MUTED};}}
 .dc-empty {{border: 1px dashed {LINE}; border-radius: 14px; padding: 18px; color: {MUTED}; text-align: center;
-  background: rgba(22,26,46,.4);}}
+  background: rgba(15,30,56,.4);}}
+/* touch targets: every interactive control at least 44 x 44 px (WCAG 2.5.5) */
+label[data-testid="stRadioOption"], [data-testid="stCheckbox"] label, [data-testid="stToggle"] label,
+[role="tab"], .stButton > button, .stDownloadButton > button, [data-testid="stSidebar"] a,
+[data-testid="stExpandSidebarButton"], [data-testid="stSidebarCollapseButton"] button,
+[data-testid="stElementToolbarButton"] button, [data-testid="stElementToolbar"] button,
+[data-testid="stDateInput"] [data-baseweb="input"], [data-testid="stSelectbox"] [data-baseweb="select"] > div
+  {{min-height: 44px; min-width: 44px; box-sizing: border-box;}}
+label[data-testid="stRadioOption"], [data-testid="stToggle"] label, [data-testid="stCheckbox"] label {{display: flex; align-items: center;}}
+.dc-author a {{display: inline-flex; align-items: center; min-height: 44px; min-width: 44px;}}
+.modebar-btn {{min-width: 44px; min-height: 44px; display: inline-flex !important; align-items: center; justify-content: center;}}
+[data-testid="stHeaderActionElements"] {{display: none;}}  /* 16 px heading anchors: not needed for navigation */
+:focus-visible {{outline: 2px solid {TEXT} !important; outline-offset: 2px;}}
 @media (max-width: 640px) {{
   .dc-card .dc-value {{font-size: 1.2rem;}}
   .dc-hero h1 {{font-size: 1.45rem;}}
@@ -207,7 +219,47 @@ def localize_dates(fig, ka):
     return fig
 
 
+def show_gaps(fig):
+    """Lines must not bridge missing periods: on a line trace with a date x, insert a break (None)
+    wherever a step exceeds the trace's most common step. Values are never filled or changed."""
+    import pandas as pd
+    for tr in fig.data:
+        if getattr(tr, "type", None) != "scatter" or "lines" not in (tr.mode or "lines") or tr.x is None or not _is_date(tr.x):
+            continue
+        try:
+            t = pd.to_datetime(pd.Series(list(tr.x)))
+        except (ValueError, TypeError):
+            continue
+        if len(t) < 3 or not t.is_monotonic_increasing:
+            continue
+        step = t.diff().dropna()
+        if step.empty or (step <= pd.Timedelta(0)).any():
+            continue
+        usual = step.mode().iloc[0]
+        cut = [i for i, d in enumerate(step, 1) if d > usual * 1.5]
+        if not cut:
+            continue
+        n = len(tr.x)
+        arrays = {a: list(getattr(tr, a)) for a in ("customdata", "text", "hovertext")
+                  if getattr(tr, a, None) is not None and not isinstance(getattr(tr, a), str)
+                  and len(getattr(tr, a)) == n}       # per-point arrays: padded, never dropped
+        xs, ys = list(tr.x), list(tr.y)
+        for i in reversed(cut):
+            xs.insert(i, t.iloc[i - 1] + usual)
+            ys.insert(i, None)
+            for a, vals in arrays.items():
+                first = vals[0]
+                vals.insert(i, [None] * len(first) if isinstance(first, (list, tuple)) or hasattr(first, "__len__")
+                            and not isinstance(first, str) else None)
+        tr.x, tr.y = xs, ys
+        for a, vals in arrays.items():
+            setattr(tr, a, vals)
+        tr.connectgaps = False
+    return fig
+
+
 def chart(fig, key=None):
+    show_gaps(fig)
     localize_dates(fig, st.session_state.get("_dc_ka", True))
     st.plotly_chart(fig, key=key, config={"displaylogo": False, "responsive": True})
 
@@ -254,7 +306,10 @@ def pct(value, digits=1):
     return "-" if value is None or value != value else f"{value:+.{digits}f}%"
 
 
-def heatmap(z, x, y, title=None, colorscale=[[0, "#1C2140"], [0.45, VIOLET], [0.8, PINK], [1, TEAL]], height=360, zmid=None, zmin=None, zmax=None):
+def heatmap(z, x, y, title=None, colorscale=[[0, "#132646"], [0.45, VIOLET], [0.8, PINK], [1, TEAL]], height=360, zmid=None, zmin=None, zmax=None):
     fig = go.Figure(go.Heatmap(z=z, x=x, y=y, colorscale=colorscale, zmid=zmid, zmin=zmin, zmax=zmax,
                                colorbar=dict(thickness=10)))
+    # labels are categories (years, hours, day types): never let Plotly read "2023" as a number axis
+    fig.update_yaxes(type="category")
+    fig.update_xaxes(type="category")
     return style(fig, title, height, legend=False)

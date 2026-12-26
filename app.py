@@ -15,7 +15,10 @@ from src.ui_data import _secrets, get_archive, get_results, require_viewer, sour
 st.set_page_config(page_title="Georgia DemandCast", page_icon="⚡", layout="wide", initial_sidebar_state="auto")
 apply_css()
 brand()
-ka = st.sidebar.radio("Language / ენა", ["ქართული", "English"], horizontal=True) == "ქართული"
+# The language is kept in the URL (?lang=en) as well, so a full reload or a shared link keeps it.
+ka = st.sidebar.radio("Language / ენა", ["ქართული", "English"], horizontal=True,
+                      index=1 if st.query_params.get("lang") == "en" else 0) == "ქართული"
+st.query_params["lang"] = "ka" if ka else "en"
 theme.set_language(ka)
 keys = [key for key, _, _ in PAGES]
 wanted = st.query_params.get("page", "overview")
