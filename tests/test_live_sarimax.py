@@ -36,6 +36,28 @@ class Sarimax(unittest.TestCase):
         targets = [self.newest + H * s for s in (1, 6, 24)]
         self.assertEqual(ls.predict_at(cut, self.newest, targets), ls.predict_at(later, self.newest, targets))
 
+    def test_non_converged_fit_is_missing(self):
+        from unittest.mock import patch
+        hours = series(self.newest, noise=5.0)
+        with patch.object(ls, "converged", return_value=False):
+            self.assertIsNone(ls.predict_at(hours, self.newest, [self.newest + H]))
+        class R:
+            mle_retvals = {"converged": False}
+        self.assertFalse(ls.converged(R()))
+        R.mle_retvals = {"converged": True}
+        self.assertTrue(ls.converged(R()))
+        R.mle_retvals = None
+        self.assertFalse(ls.converged(R()))
+
+    def test_invalid_outputs_are_missing(self):
+        self.assertIsNone(ls.valid([1.0, -0.5]))
+        self.assertIsNone(ls.valid([1.0, float("nan")]))
+        self.assertIsNone(ls.valid([float("inf")]))
+        self.assertEqual(ls.valid([0.0, 2.0]), [0.0, 2.0])
+        hours = {key: v - 1700 for key, v in series(self.newest).items()}   # series dips below zero
+        out = ls.predict_at(hours, self.newest, [self.newest + H * s for s in range(1, 25)])
+        self.assertIsNone(out)
+
     def test_missing_rules(self):
         hours = series(self.newest, days=10)
         self.assertIsNone(ls.predict_at(hours, self.newest, [self.newest + H]))           # < MIN_OBS

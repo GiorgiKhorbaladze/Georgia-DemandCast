@@ -8,7 +8,7 @@ Pre-registered specification (2026-12-26, fixed before any result; not tuned):
   168 h and day-ahead is covered. No weather: archived forecasts are too short a history.
 - order (1, 0, 0), seasonal (0, 1, 1, 24), trend none; MLE with at most MAXITER iterations.
 - Missing forecast (None) when fewer than MIN_OBS observed hours, an exog value is missing,
-  or the fit fails. CPU: one fit per origin, about a second on 504 points.
+  the fit fails or does not converge, or any output is non-finite or negative. CPU: one fit per origin, about a second on 504 points.
 Units and the hour convention stay UNCONFIRMED (docs/Source-Discovery.md).
 """
 import warnings
@@ -50,8 +50,20 @@ def predict_at(hours, newest, targets):
             warnings.simplefilter("ignore")
             res = SARIMAX(y, exog=x[:, None], order=ORDER, seasonal_order=SEASONAL, trend="n",
                           enforce_stationarity=False, enforce_invertibility=False).fit(disp=False, maxiter=MAXITER)
+            if not converged(res):             # warnings are silenced, so convergence is checked here
+                return None
             path = res.forecast(steps=max(steps), exog=xf[:, None])
     except Exception:                          # a failed fit is a missing forecast, never a guess
         return None
-    out = [float(path[s - 1]) for s in steps]
-    return out if all(np.isfinite(out)) else None
+    return valid([float(path[s - 1]) for s in steps])
+
+
+def converged(res):
+    """True only if the optimiser reports convergence (statsmodels returns a result after MAXITER too)."""
+    return bool(getattr(res, "mle_retvals", None) and res.mle_retvals.get("converged", False))
+
+
+def valid(out):
+    """The forecasts, or None if any is non-finite or negative (impossible demand: missing, not clipped)."""
+    import numpy as np
+    return out if all(np.isfinite(v) and v >= 0 for v in out) else None
