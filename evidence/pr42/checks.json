@@ -1,0 +1,470 @@
+[
+{
+"w": 390,
+"lang": "ka",
+"k": "overview",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "ka",
+"k": "consumption",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "ka",
+"k": "plan_fact",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "ka",
+"k": "forecast_fact",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "ka",
+"k": "methodology",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "ka",
+"k": "actual",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "ka",
+"k": "forecasts",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "ka",
+"k": "history",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "ka",
+"k": "weather",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "ka",
+"k": "profiles",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "ka",
+"k": "models",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "ka",
+"k": "downloads",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "ka",
+"k": "quality",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "en",
+"k": "overview",
+"exc": 0,
+"months": 3,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "en",
+"k": "consumption",
+"exc": 0,
+"months": 4,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "en",
+"k": "plan_fact",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "en",
+"k": "forecast_fact",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "en",
+"k": "methodology",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "en",
+"k": "actual",
+"exc": 0,
+"months": 5,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "en",
+"k": "forecasts",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "en",
+"k": "history",
+"exc": 0,
+"months": 36,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "en",
+"k": "weather",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "en",
+"k": "profiles",
+"exc": 0,
+"months": 24,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "en",
+"k": "models",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "en",
+"k": "downloads",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 390,
+"lang": "en",
+"k": "quality",
+"exc": 0,
+"months": 12,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "ka",
+"k": "overview",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "ka",
+"k": "consumption",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "ka",
+"k": "plan_fact",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "ka",
+"k": "forecast_fact",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "ka",
+"k": "methodology",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "ka",
+"k": "actual",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "ka",
+"k": "forecasts",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "ka",
+"k": "history",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "ka",
+"k": "weather",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "ka",
+"k": "profiles",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "ka",
+"k": "models",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "ka",
+"k": "downloads",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "ka",
+"k": "quality",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "en",
+"k": "overview",
+"exc": 0,
+"months": 5,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "en",
+"k": "consumption",
+"exc": 0,
+"months": 10,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "en",
+"k": "plan_fact",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "en",
+"k": "forecast_fact",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "en",
+"k": "methodology",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "en",
+"k": "actual",
+"exc": 0,
+"months": 7,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "en",
+"k": "forecasts",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "en",
+"k": "history",
+"exc": 0,
+"months": 36,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "en",
+"k": "weather",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "en",
+"k": "profiles",
+"exc": 0,
+"months": 24,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "en",
+"k": "models",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "en",
+"k": "downloads",
+"exc": 0,
+"months": 0,
+"overflow": false,
+"deploy": 1
+},
+{
+"w": 1440,
+"lang": "en",
+"k": "quality",
+"exc": 0,
+"months": 12,
+"overflow": false,
+"deploy": 1
+}
+]
