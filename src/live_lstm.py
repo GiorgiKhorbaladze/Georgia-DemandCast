@@ -7,9 +7,14 @@ model needs no framework). Pre-registered specification (2026-12-26, fixed befor
 - input sequence: the last SEQ=24 hours up to the origin, features r = y/y(-168 h) - 1,
   sin and cos of the hour of day; one LSTM layer, HIDDEN=16 units, linear head to LEADS=48
   outputs = r at leads 1..48. Forecast = y(t - 168 h) x (1 + r_hat).
-- training: every origin in the last TRAIN_DAYS days before `newest` whose inputs and 48
-  targets are all observed AS OF the origin (targets end at `newest`); full batch, Adam
-  lr 0.01, EPOCHS=60, seed 0, gradient-norm clip 1. Needs >= MIN_SAMPLES samples.
+- samples: every origin in the last TRAIN_DAYS days before `newest` whose inputs and 48
+  targets are all observed (targets end at `newest`: nothing after the origin is used).
+- chronological split: the latest VAL_SHARE of origins validate; training origins end at least
+  LEADS hours before the first validation origin (embargo, so no training target overlaps a
+  validation window). Scaling (mean, sd of r) is fitted on TRAINING inputs only.
+- full batch Adam lr 0.01, seed 0, gradient-norm clip 1, at most MAX_EPOCHS, early stopping
+  with PATIENCE on validation MSE; the best-validation weights are used. Needs >= MIN_SAMPLES
+  training samples and >= MIN_VAL validation samples.
 - None when history is short, an input or week-ago value is missing, or the lead is > 48 h.
 Units and the hour convention stay UNCONFIRMED (docs/Source-Discovery.md).
 """
@@ -22,7 +27,7 @@ MODEL = "live_lstm"
 H = timedelta(hours=1)
 WEEK = timedelta(hours=168)
 SEQ, HIDDEN, LEADS = 24, 16, 48
-TRAIN_DAYS, EPOCHS, LR, SEED, MIN_SAMPLES = 21, 60, 0.01, 0, 120
+TRAIN_DAYS, MAX_EPOCHS, PATIENCE, LR, SEED, MIN_SAMPLES, MIN_VAL, VAL_SHARE = 21, 300, 20, 0.01, 0, 120, 24, 0.2
 
 
 def k(t):
@@ -46,8 +51,9 @@ def sequence(hours, newest):
 
 
 def samples(hours, newest):
-    xs, ys = [], []
-    for j in range(LEADS, TRAIN_DAYS * 24):
+    """Chronological (oldest first) arrays of inputs, targets and origin offsets j (hours before newest)."""
+    xs, ys, js = [], [], []
+    for j in range(TRAIN_DAYS * 24 - 1, LEADS - 1, -1):
         origin = newest - H * j
         x = sequence(hours, origin)
         if x is None:
@@ -56,7 +62,29 @@ def samples(hours, newest):
         if None not in y:
             xs.append(x)
             ys.append(y)
-    return np.array(xs), np.array(ys)
+            js.append(j)
+    return np.array(xs), np.array(ys), np.array(js)
+
+
+def split(js):
+    """Boolean masks (train, validation) by origin time with a LEADS-hour embargo."""
+    n_val = max(1, int(round(len(js) * VAL_SHARE)))
+    val = np.zeros(len(js), bool)
+    val[-n_val:] = True
+    first_val = js[-n_val]                       # hours before newest of the oldest validation origin
+    train = (~val) & (js >= first_val + LEADS)
+    return train, val
+
+
+def scaler(x):
+    m, sd = float(x[:, :, 0].mean()), float(x[:, :, 0].std())
+    return m, (sd if sd > 0 else 1.0)
+
+
+def scale(x, sc):
+    z = x.copy()
+    z[:, :, 0] = (z[:, :, 0] - sc[0]) / sc[1]
+    return z
 
 
 def init(rng, n_in=3):
@@ -103,21 +131,32 @@ def loss_grad(p, x, y):
     return float(((out - y) ** 2).mean()), g
 
 
-def train(x, y):
+def train(x, y, xv=None, yv=None):
+    """Adam; with validation data, early stopping and the best-validation weights."""
     rng = np.random.default_rng(SEED)
     p = init(rng, x.shape[2])
     m = {key: np.zeros_like(v) for key, v in p.items()}
     s = {key: np.zeros_like(v) for key, v in p.items()}
-    for step in range(1, EPOCHS + 1):
+    best, best_p, wait = np.inf, {key: v.copy() for key, v in p.items()}, 0
+    for step in range(1, MAX_EPOCHS + 1):
         _, g = loss_grad(p, x, y)
         norm = np.sqrt(sum((v ** 2).sum() for v in g.values()))
-        scale = min(1.0, 1.0 / norm) if norm > 0 else 1.0
+        scale_ = min(1.0, 1.0 / norm) if norm > 0 else 1.0
         for key in p:
-            gk = g[key] * scale
+            gk = g[key] * scale_
             m[key] = 0.9 * m[key] + 0.1 * gk
             s[key] = 0.999 * s[key] + 0.001 * gk ** 2
             p[key] -= LR * (m[key] / (1 - 0.9 ** step)) / (np.sqrt(s[key] / (1 - 0.999 ** step)) + 1e-8)
-    return p
+        if xv is None:
+            continue
+        v = float(((forward(p, xv)[0] - yv) ** 2).mean())
+        if v < best:
+            best, best_p, wait = v, {key: val.copy() for key, val in p.items()}, 0
+        else:
+            wait += 1
+            if wait >= PATIENCE:
+                break
+    return (best_p if xv is not None else p), step
 
 
 def predict_at(hours, newest, targets):
@@ -129,8 +168,13 @@ def predict_at(hours, newest, targets):
     weeks = [hours.get(k(t - WEEK)) for t in targets]
     if x is None or None in weeks:
         return None
-    xs, ys = samples(hours, newest)
-    if len(xs) < MIN_SAMPLES:
+    xs, ys, js = samples(hours, newest)
+    if len(xs) == 0:
         return None
-    r = forward(train(xs, ys), x[None])[0][0]
+    tr, va = split(js)
+    if tr.sum() < MIN_SAMPLES or va.sum() < MIN_VAL:
+        return None
+    sc = scaler(xs[tr])                          # training inputs only
+    p, _ = train(scale(xs[tr], sc), ys[tr] / sc[1], scale(xs[va], sc), ys[va] / sc[1])
+    r = forward(p, scale(x[None], sc))[0][0] * sc[1]
     return [float(w * (1 + r[s - 1])) for w, s in zip(weeks, steps)]

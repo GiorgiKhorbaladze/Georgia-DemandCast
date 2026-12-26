@@ -46,6 +46,27 @@ class Lstm(unittest.TestCase):
         truth = [hours[ll.k(t)] for t in targets]
         self.assertLess(max(abs(u - v) for u, v in zip(a, truth)), 100)
 
+    def test_split_is_chronological_with_embargo_and_scaling_is_train_only(self):
+        hours = series(self.newest)
+        xs, ys, js = ll.samples(hours, self.newest)
+        self.assertTrue((np.diff(js) < 0).all())                         # oldest first
+        tr, va = ll.split(js)
+        self.assertGreaterEqual(js[tr][-1] - js[va][0], ll.LEADS)          # embargo
+        sc = ll.scaler(xs[tr])
+        self.assertAlmostEqual(sc[0], float(xs[tr][:, :, 0].mean()))
+        moved = xs.copy()
+        moved[va, :, 0] += 100.0                                           # validation inputs do not move the scaler
+        self.assertEqual(ll.scaler(moved[tr]), sc)
+
+    def test_early_stopping_and_fixed_seed(self):
+        rng = np.random.default_rng(3)
+        x, y = rng.normal(size=(40, 6, 3)), rng.normal(size=(40, ll.LEADS))
+        xv, yv = rng.normal(size=(10, 6, 3)), rng.normal(size=(10, ll.LEADS))   # pure noise: stops early
+        p1, steps = ll.train(x, y, xv, yv)
+        p2, _ = ll.train(x, y, xv, yv)
+        self.assertLess(steps, ll.MAX_EPOCHS)
+        self.assertTrue(all(np.array_equal(p1[k], p2[k]) for k in p1))
+
     def test_missing_rules(self):
         self.assertIsNone(ll.predict_at(series(self.newest, days=10), self.newest, [self.newest + H]))
         self.assertIsNone(ll.predict_at(series(self.newest), self.newest, [self.newest + H * 49]))
