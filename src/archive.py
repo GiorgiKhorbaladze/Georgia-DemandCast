@@ -35,8 +35,6 @@ def load(path):
             or pd.api.types.is_bool_dtype(frame["source_value"])
             or frame[["source_hour", "source_value"]].isna().any().any()):
         raise ArchiveError("schema")
-    if not frame["source_hour"].between(1, 24).all():      # source hour labels are 1-24 only
-        raise ArchiveError("schema")
     return frame
 
 

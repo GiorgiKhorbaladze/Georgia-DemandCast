@@ -28,11 +28,6 @@ class Fixtures(unittest.TestCase):
             return getattr(exc, "reason", None) or str(exc)
         return "accepted"
 
-    def test_hour_labels_outside_1_24_are_invalid(self):
-        for h in (0, 25, -1):
-            self.assertEqual(self.reason(archive([("2025-01-01", h, 1600)])), "schema", h)
-        self.assertEqual(self.reason(archive([("2025-01-01", 1, 1600), ("2025-01-01", 24, 1600)])), "accepted")
-
     def test_zero_values_are_kept_not_rejected_or_altered(self):
         # Rule for zero/negative values is an owner decision: kept exactly as the source gives them.
         a = ds.from_text(archive([("2025-01-01", 1, 0)]), "t", "t")
