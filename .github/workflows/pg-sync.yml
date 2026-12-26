@@ -62,6 +62,9 @@ jobs:
       - name: Append to PostgreSQL
         if: env.DEMANDCAST_PG_DSN != ''
         run: python -m src.pgstore sync-live --sqlite "$RUNNER_TEMP/live.sqlite" >> "$GITHUB_STEP_SUMMARY"
+      - name: Provisional hours, 3-day overlap (Issue #35; OFF until the owner sets PROVISIONAL_SYNC_APPROVED and applies db/004)
+        if: env.DEMANDCAST_PG_DSN != '' && vars.PROVISIONAL_SYNC_APPROVED == 'true'
+        run: python -m src.provisional_sync sync --lookback-days 3 || echo "::warning::provisional hours stale or incomplete (see log)"
       - name: Issue the live-data experimental model (after the sync, on the freshest hours)
         if: env.DEMANDCAST_PG_DSN != ''
         run: python -m src.live_model
