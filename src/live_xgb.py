@@ -122,19 +122,21 @@ def values(hours, grid, now_local):
     return (vals, recent[0]) if vals is not None else (None, None)
 
 
-def backtest(hours, origins, leads=range(1, 25)):
-    """Rolling-origin comparison on common origins and targets: per origin the model is trained only
-    on hours complete at that origin. Rows with any missing input or actual are dropped for all."""
+def backtest(hours_at, truth, origins, leads=range(1, 25)):
+    """Rolling-origin comparison on common origins and targets. `hours_at(origin)` returns the
+    complete hours as known at that origin (records received by then: inputs and training labels);
+    `truth` holds the latest versions, used only to score. A later correction of a past hour can
+    therefore change the score, never an origin's inputs or training set (QA #36, P2)."""
     import pandas as pd
     out = []
     for origin in origins:
-        targets = [origin + H * k for k in leads]
+        hours = hours_at(origin)
         x, y = training(hours, origin)
         if len(x) < MIN_ROWS:
             continue
         model = fit(x, y)
-        for t in targets:
-            f, actual = features(hours, origin, t), hours.get(key(t))
+        for t in (origin + H * k for k in leads):
+            f, actual = features(hours, origin, t), truth.get(key(t))
             if f is None or actual is None:
                 continue
             lead, same, w1 = f[1][0], f[1][7], f[1][6]
@@ -142,6 +144,14 @@ def backtest(hours, origins, leads=range(1, 25)):
                         "live_xgboost": f[0] + float(model.predict([f[1]])[0]),
                         "live_week_ratio": f[0], "daily_naive": same, "weekly_naive": w1})
     return pd.DataFrame(out)
+
+
+def as_of(records, days, receipt=timedelta(minutes=10)):
+    """hours_at for backtest: an origin (newest complete hour start, local naive) is issued `receipt`
+    after that hour ends, as the sync does; only records received by then count."""
+    from src.compare_live import actuals
+    from src.live import TBILISI
+    return lambda origin: actuals(records, days, (origin + H + receipt).replace(tzinfo=TBILISI))
 
 
 def main(argv=None):
@@ -159,10 +169,11 @@ def main(argv=None):
             local = now.astimezone(TBILISI).replace(tzinfo=None)
             days = days_between(local.date() - timedelta(days=DAYS), local.date())
             end = (datetime.fromisoformat(days[-1]) + timedelta(days=1)).strftime("%Y-%m-%dT00:00")
-            hours = actuals(conn.execute(LIVE, (days[0], end)).fetchall(), days, now)
+            records = conn.execute(LIVE, (days[0], end)).fetchall()
+            truth = actuals(records, days, now)
         first = local.replace(minute=0, second=0, microsecond=0) - timedelta(days=days_back)
         origins = [first + H * 6 * k for k in range(days_back * 4)]
-        frame = backtest(hours, origins)
+        frame = backtest(as_of(records, days), truth, origins)
         if frame.empty:
             print("backtest: not enough complete live hours")
             return
