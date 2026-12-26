@@ -36,7 +36,12 @@ def snapshot(received_local, temp):
 
 
 class DayAhead(unittest.TestCase):
+    # Fixtures below were built around a 10:30 cutoff; the logic under test is cutoff-agnostic.
     def setUp(self):
+        from unittest.mock import patch
+        self._cut = patch.object(rd, "ISSUE_LOCAL", (10, 30))
+        self._cut.start()
+        self.addCleanup(self._cut.stop)
         self.recs = records()
         self.days = days_between(START.date(), END.date())
         self.now = END.replace(tzinfo=TBILISI).astimezone(timezone.utc)
@@ -131,7 +136,7 @@ class DayAhead(unittest.TestCase):
             self.assertIn(f"- {m}: ", text)
         self.assertIn("- median3w_temp: 0 common hours - model 0 h", text)
         self.assertIn("fewer than 7 full days: no conclusion", text)
-        self.assertIn("Not GSE's official issuance time", text)
+        self.assertIn("Owner-confirmed day-ahead cutoff", text)
         lines = rd.receipts([("2026-12-20", datetime(2026, 12, 19, 9, tzinfo=TBILISI), None),
                              ("2026-12-20", datetime(2026, 12, 19, 15, tzinfo=TBILISI), None),
                              ("2026-12-21", datetime(2026, 12, 20, 13, tzinfo=TBILISI),
@@ -143,3 +148,10 @@ class DayAhead(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OwnerCutoff(unittest.TestCase):
+    def test_default_cutoff_is_owner_confirmed_1700_tbilisi(self):
+        self.assertEqual(rd.ISSUE_LOCAL, (17, 0))
+        t = rd.issue_time("2026-12-20")
+        self.assertEqual(t.isoformat(), "2026-12-19T13:00:00+00:00")   # 17:00 Asia/Tbilisi (UTC+4)
