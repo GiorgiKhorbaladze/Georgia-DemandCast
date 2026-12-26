@@ -16,7 +16,7 @@ sizes: those stay in the owner's private environment (SECURITY.md; CLAUDE.md).
 | Unit of hourly values | **UNCONFIRMED** | No unit appears anywhere in the workbooks. The daily column equals the hourly sum divided by 1000; this is internal arithmetic only and identifies no unit |
 | Demand definition (what is included) | **UNCONFIRMED** | No definition in the workbooks or the package |
 | Hour-interval convention (meaning of labels 1-24, time zone) | **UNCONFIRMED** | Labels 1-24 are kept as source labels. Every day has 24 values, so no clock change appears in the data; that alone does not establish the convention |
-| Publication rights | **UNCONFIRMED** | GSE site states "All rights reserved"; no terms of use or licence found (section 4) |
+| Publication rights (GSE public sources) | **OWNER-CONFIRMED / CLEARED** (2026-12-26) | Project owner confirmed that the relevant GSE demand data are publicly available and that GSE agrees to their use in this project. Scope: GSE public sources only (section 4a). Not covered: owner/private workbooks, Pipeworx relay, visibility changes. No written GSE document is stored in this repository |
 | Revision practice | **UNCONFIRMED** | Unknown; any change to a registered file is now detected (section 5) |
 | 2026 coverage | **NOT SUPPLIED** | No 2026 workbook; a new file is reported as `unregistered` until authorized |
 
@@ -65,7 +65,7 @@ before these hours are treated as equivalent to earlier ones in training or eval
 | Q1 | Demand definition: inclusion of transmission and distribution losses, exports, generator own use, pumping, consumption in Abkhazia, large direct consumers | Written definition from the provider |
 | Q2 | Unit of the hourly values and of the daily column | Provider documentation |
 | Q3 | Hour convention and time zone of labels 1-24 | Provider documentation |
-| Q4 | Rights to publish the series, derived statistics and forecasts | Provider terms or written permission; owner decision |
+| Q4 | Rights to publish the series, derived statistics and forecasts | GSE public sources: owner-confirmed 2026-12-26 (section 4a). Private workbooks: still open |
 | Q5 | Revision practice and how revisions are announced | Provider practice |
 | Q6 | Origin of the non-integer values (section 2) | Provider explanation |
 | Q7 | Authorized 2026 source | Owner authorization |
@@ -114,3 +114,23 @@ schema verification first.
 
 ## Owner clarification, 2026-12-13
 Display hourly average power and live demand in MW and energy over complete hours in MWh. The owner supplied these units. Hour boundaries, source comparability, losses and geographic scope remain open. Do not splice 3-minute samples into the hourly archive.
+
+
+## 4a. Public-data rights and attribution (owner confirmation, 2026-12-26)
+
+**Decision record.** The project owner confirmed on 2026-12-26 that the relevant GSE demand data are publicly available and that GSE agrees to their use in Georgia DemandCast. The public-data rights gate is therefore **cleared for the GSE public sources listed below**. The evidence is the owner's statement; no GSE letter or licence text is held in this repository. If a written GSE confirmation exists, record its reference here.
+
+**Scope: cleared**
+- GSE 3-minute demand export (XML) read from the GSE website, and the derived hourly aggregates;
+- GSE published day-ahead forecast files (FORECAST xls), stored as published and received (versions kept, never edited).
+
+**Scope: not cleared by this record**
+- owner/private Excel workbooks (2021-2025 and 2026), and any value or layout derived from them;
+- the Pipeworx relay (stays excluded from public display);
+- any change to repository or app visibility, which remains a separate owner decision.
+
+**Still UNCONFIRMED, unaffected by this record:** the unit, the demand perimeter, the hour convention (including the workbook `0` column), the official forecast cutoff and the quality-code meaning.
+
+**Attribution (to show wherever GSE values are displayed or exported):** „წყარო: სს „საქართველოს სახელმწიფო ელექტროსისტემა“ (სსე), gse.com.ge“ / "Source: Georgian State Electrosystem (GSE), gse.com.ge". Exports keep the source file name, the received time (UTC) and the source modified time where available.
+
+**Provenance:** each stored GSE record keeps the channel, the received time (UTC), the source last-modified time and a content hash. Forecast versions are insert-only. DemandCast forecasts are issued immutably and scored prospectively only.
