@@ -161,7 +161,7 @@ def backtest(records, days, origins):
                     continue
                 rows.append({"horizon": horizon, "origin": local, "target": t, "actual": actual,
                              "month": t.strftime("%Y-%m"), "part": "day" if t.hour in DAY_HOURS else "night",
-                             "corrected": out["note"] is None, **{m: out[m][i] for m in MODELS}})
+                             "corrected": out["note"] is None, "skip": out["note"] or "", **{m: out[m][i] for m in MODELS}})
     return pd.DataFrame(rows)
 
 
@@ -184,6 +184,8 @@ def report(frame):
                              f"{r['WAPE %']:.2f} | {r['bias']:.1f} |")
     share = frame.corrected.mean() * 100
     lines += ["", f"3-minute correction applied on {share:.0f}% of rows (skipped when stale or incomplete)."]
+    for reason, n in frame[~frame.corrected].groupby("skip").origin.nunique().items():
+        lines.append(f"- skipped at {n} origin(s): {reason}")
     return "\n".join(lines)
 
 
@@ -200,8 +202,15 @@ def main(argv=None):
             days = days_between(local.date() - timedelta(days=back + 9), local.date())
             end = (datetime.fromisoformat(days[-1]) + timedelta(days=1)).strftime("%Y-%m-%dT00:00")
             records = conn.execute(LIVE, (days[0], end)).fetchall()
-        first = (now - timedelta(days=back)).replace(minute=10, second=0, microsecond=0)
-        origins = [first + H * k for k in range(back * 24) if first + H * k < now - timedelta(hours=2)]
+            # Origins = the real issue times of live_week_ratio (the sync's actual timing, hence the
+            # real 3-minute data available); an hourly :25 grid only when there are none.
+            origins = [r[0].astimezone(timezone.utc) for r in conn.execute(
+                "SELECT issued_at FROM forecast_batches WHERE model='live_week_ratio' AND horizon='rolling24' "
+                "AND issued_at >= %s AND issued_at < %s ORDER BY issued_at",
+                (now - timedelta(days=back), now - timedelta(hours=2))).fetchall()]
+        if not origins:
+            first = (now - timedelta(days=back)).replace(minute=25, second=0, microsecond=0)
+            origins = [first + H * k for k in range(back * 24) if first + H * k < now - timedelta(hours=2)]
         frame = backtest(records, days, origins)
         print(report(frame) if not frame.empty else "backtest: not enough complete live hours")
         return
