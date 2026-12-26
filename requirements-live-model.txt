@@ -1,0 +1,3 @@
+# Live XGBoost (src/live_xgb.py) only: CPU-only build without the CUDA/NCCL dependency of
+# the full xgboost package. Free, open-source. Do not install alongside requirements-forecast-full.txt.
+xgboost-cpu>=3,<4
