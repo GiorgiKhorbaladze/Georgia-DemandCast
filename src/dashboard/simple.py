@@ -81,9 +81,21 @@ def overview_status(ctx):
     if live.get("latest_received_utc"):
         feed += T(ka, " · მიღებულია (UTC) ", " · received (UTC) ") + str(live["latest_received_utc"])
     rows.append((feed, level))
-    if ctx.dsn:
-        rows.append((T(ka, "მცოცავი 24 სთ / ფიქსირებული დღით ადრე: იხ. „პროგნოზი და ფაქტი“",
-                       "Rolling 24h vs fixed Day-Ahead: see 'Forecast vs actual'"), "ok"))
+    matched = 0
+    if ctx.dsn:                                   # a connection alone is not data: count matched hours today
+        try:
+            today = str(_today())
+            frame = cached_plan(ctx.dsn, today, today)
+            if frame is not None and not frame.empty:
+                matched = int((frame.actual.notna() & frame.plan.notna()).sum())
+        except Exception:                         # noqa: BLE001 - unreadable store = unavailable
+            matched = 0
+    if ctx.dsn and matched:
+        rows.append((T(ka, f"მცოცავი 24 სთ / ფიქსირებული დღით ადრე: დღეს {matched} საათი ფაქტით და სსე-ის გეგმით - იხ. „პროგნოზი და ფაქტი“",
+                       f"Rolling 24h vs fixed Day-Ahead: {matched} hours today with both actual and GSE plan - see 'Forecast vs actual'"), "ok"))
+    elif ctx.dsn:
+        rows.append((T(ka, "მცოცავი 24 სთ / ფიქსირებული დღით ადრე: მიუწვდომელია - შეწყვილებული ჩანაწერები არ არის",
+                       "Rolling 24h vs fixed Day-Ahead: unavailable - no matched records"), "off"))
     else:
         rows.append((T(ka, "მცოცავი 24 სთ / ფიქსირებული დღით ადრე: მიუწვდომელია - ოპერატიული ბაზა არ არის დაკავშირებული",
                        "Rolling 24h vs fixed Day-Ahead: unavailable - operational database not connected"), "off"))

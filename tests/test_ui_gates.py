@@ -259,3 +259,24 @@ class OverviewStatus(Env):
         self.assertIn("GSE feed:", text)
         self.assertIn("Rolling 24h vs fixed Day-Ahead: unavailable - operational database not connected", text)
         self.assertNotIn("Live data is current", text)          # no live data is loaded in the test
+
+
+class OverviewComparisonState(unittest.TestCase):
+    def render(self, frame):
+        import pandas as pd  # noqa: F401
+        from types import SimpleNamespace
+        from src.dashboard import simple
+        ctx = SimpleNamespace(ka=False, live={}, frame=None, archive=None, dsn="postgresql://synthetic")
+        out = []
+        with patch.object(simple, "cached_plan", lambda *a: frame), \
+             patch.object(simple, "badges", lambda rows: out.extend(rows)):
+            simple.overview_status(ctx)
+        return " ".join(t for t, _ in out)
+
+    def test_connection_without_matched_records_is_unavailable(self):
+        empty = pd.DataFrame({"actual": [None, 1.0], "plan": [2.0, None]})
+        self.assertIn("unavailable - no matched records", self.render(empty))
+        self.assertIn("unavailable - no matched records", self.render(pd.DataFrame(columns=["actual", "plan"])))
+
+    def test_matched_hours_are_counted_not_invented(self):
+        self.assertIn("2 hours today with both actual and GSE plan", self.render(pd.DataFrame({"actual": [1.0, 2.0, None], "plan": [1.5, 2.5, 3.0]})))
