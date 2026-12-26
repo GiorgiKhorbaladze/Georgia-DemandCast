@@ -178,14 +178,17 @@ def _is_date(values):
         first = next(iter(values))
     except (StopIteration, TypeError):
         return False
-    return hasattr(first, "year") or (isinstance(first, str) and len(first) >= 10 and first[4] == "-" and first[7] == "-")
+    return hasattr(first, "year") or (isinstance(first, str) and len(first) >= 7 and first[:4].isdigit()
+                                      and first[4] == "-" and first[5:7].isdigit())
 
 
 def localize_dates(fig, ka):
     """Plotly writes month names in English on date axes (no Georgian locale is loaded), so in
     Georgian mode date ticks and hovers become numeric (dd.mm.yyyy): no English month name."""
-    if ka and any(getattr(tr, "x", None) is not None and _is_date(tr.x) for tr in fig.data):
-        fig.update_xaxes(tickformat="%d.%m.%Y", hoverformat="%d.%m.%Y %H:%M")
+    xs = [tr.x for tr in fig.data if getattr(tr, "x", None) is not None and _is_date(tr.x)]
+    if ka and xs:
+        monthly = all(isinstance(x[0], str) and len(x[0]) == 7 for x in xs)
+        fig.update_xaxes(tickformat="%m.%Y" if monthly else "%d.%m.%Y", hoverformat="%m.%Y" if monthly else "%d.%m.%Y %H:%M")
     return fig
 
 
