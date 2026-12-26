@@ -74,9 +74,9 @@ class Lstm(unittest.TestCase):
         self.assertEqual(ll.valid([0.0, 3.0]), [0.0, 3.0])
         hours = series(self.newest)
         real = ll.forward
-        def broken(p, x):                                   # model output r_hat = -2: demand < 0
+        def broken(p, x):                                   # huge negative r_hat (after unscaling): demand < 0
             out, cache = real(p, x)
-            return np.full_like(out, -2.0) if x.shape[0] == 1 else out, cache
+            return np.full_like(out, -1e9) if x.shape[0] == 1 else out, cache
         with patch.object(ll, "forward", broken):
             self.assertIsNone(ll.predict_at(hours, self.newest, [self.newest + H]))
         def nan(p, x):
