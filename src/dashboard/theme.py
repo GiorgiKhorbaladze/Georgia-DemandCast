@@ -105,13 +105,18 @@ label[data-testid="stRadioOption"], [data-testid="stCheckbox"] label, [data-test
   {{min-height: 44px; min-width: 44px; box-sizing: border-box;}}
 label[data-testid="stRadioOption"], [data-testid="stToggle"] label, [data-testid="stCheckbox"] label {{display: flex; align-items: center;}}
 .dc-author a {{display: inline-flex; align-items: center; min-height: 44px; min-width: 44px;}}
+[aria-label="Choose date range"], [aria-label="Choose a date"], [aria-label="Open"], [aria-label="Close"],
+[aria-label^="Help for"], [aria-label="Scroll tabs right"], [aria-label="Scroll tabs left"],
+[data-testid="stTooltipHoverTarget"]
+  {{min-width: 44px !important; min-height: 44px !important; display: inline-flex !important; align-items: center;
+   justify-content: center; box-sizing: border-box;}}
 .modebar-btn {{min-width: 44px; min-height: 44px; display: inline-flex !important; align-items: center; justify-content: center;}}
 [data-testid="stHeaderActionElements"] {{display: none;}}  /* 16 px heading anchors: not needed for navigation */
 :focus-visible {{outline: 2px solid {TEXT} !important; outline-offset: 2px;}}
 @media (max-width: 640px) {{
   .dc-card .dc-value {{font-size: 1.2rem;}}
   .dc-hero h1 {{font-size: 1.45rem;}}
-  .block-container {{padding-left: .6rem; padding-right: .6rem;}}
+  .block-container {{padding-left: .6rem; padding-right: .6rem; padding-top: 4.2rem;}}  /* clear the fixed menu button */
 }}
 </style>
 """

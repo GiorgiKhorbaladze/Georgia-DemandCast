@@ -62,6 +62,18 @@ class Gaps(unittest.TestCase):
         self.assertEqual(len(tr.x), 5)
 
 
+class TouchTargets(unittest.TestCase):
+    def test_small_streamlit_controls_get_44px_hit_boxes(self):
+        import re
+        from src.dashboard.theme import CSS
+        for label in ("Choose date range", "Open", "Help for", "Scroll tabs right"):
+            self.assertIn(label, CSS, label)
+        rule = CSS[CSS.index('[aria-label="Choose date range"]'):]
+        rule = rule[:rule.index("}}") if "}}" in rule else rule.index("}")]
+        self.assertTrue(re.search(r"min-width: 44px", rule) and re.search(r"min-height: 44px", rule))
+        self.assertIn(".modebar-btn {min-width: 44px; min-height: 44px", CSS)
+
+
 class Heatmap(unittest.TestCase):
     def test_year_labels_are_categories(self):
         from src.dashboard.theme import heatmap
