@@ -140,12 +140,12 @@ Display hourly average power and live demand in MW and energy over complete hour
 | Item | Decision | Status |
 |---|---|---|
 | Display units | MW for power and live demand; MWh for energy over complete hours | **Owner-specified;** applied in the UI in #46 on the owner's explicit "კი, გააკეთე". Source-file metadata (e.g. the workbook daily-total formula) is not treated as proof of a unit and is recorded separately |
-| Time zone of hour labels | Asia/Tbilisi local time | **Owner-confirmed.** Still open: whether a label marks the start or end of the hour, and what the workbook `0` column contains |
+| Hour-label convention | A label marks the **start** of a one-hour interval, Asia/Tbilisi local time; label `0` = 00:00-01:00 | **Owner-confirmed 2026-12-26.** Label `24` is **not yet explained**: with labels starting at 0, a label 24 needs its own definition. Until it is clarified, no `final_mappings` row is approved |
 | Day-ahead forecast cutoff | Issued before 17:00 Asia/Tbilisi on D-1 | **Owner-confirmed;** applied to the research study in #49 on the owner's explicit "კი, გააკეთე". Replaces the research-only 10:30 assumption for the official day-ahead comparison |
 | db/004 (provisional hours schema) | Owner replied "კი" (yes) to the numbered question, 2026-12-26 | **Brief answer, not yet a formal go-ahead.** Not applied; `PROVISIONAL_SYNC_APPROVED` stays unset. Needs an explicit confirmation before anyone applies it |
 | final_mappings | Unknown | **Open.** Stays empty; finals do not replace provisional values |
 | Quality rule | Unknown | **Open.** The provisional working rule (all 20 slots ACT) stays labelled provisional |
 | Prospective holdout | Owner replied "ოქ" (ok) to the ~30-day question, 2026-12-26 | **Brief answer, pending explicit confirmation** of start date and rules. No superiority claim in any case before fair, same-cutoff prospective results |
-| Repository/app visibility | - | **Unresolved mismatch.** The project instructions describe the repository as private; GitHub reports it public (checked 2026-12-26). The owner's reply "საჯარო" is not recorded as a visibility decision. Nothing is changed; private workbooks and derived values stay out of Git |
+| Repository/app visibility | Public | **Owner decision 2026-12-26**, explicit; supersedes the earlier "private" project instruction. GitHub already reports the repository public, so no setting is changed. Private workbooks and their values stay out of Git |
 | Commit ca9d953 (reverted workbook-layout note) | - | **No decision.** History is not rewritten without an explicit owner decision |
 | Demand perimeter (components in the total) | - | **Open** |
