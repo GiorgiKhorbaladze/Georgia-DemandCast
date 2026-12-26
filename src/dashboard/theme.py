@@ -171,6 +171,9 @@ def set_language(ka):
 
 
 def _is_date(values):
+    dtype = getattr(values, "dtype", None)
+    if dtype is not None and dtype.kind == "M":            # numpy datetime64 / pandas datetime
+        return True
     try:
         first = next(iter(values))
     except (StopIteration, TypeError):
