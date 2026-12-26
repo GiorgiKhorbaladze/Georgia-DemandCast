@@ -30,7 +30,17 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r requirements.txt -r requirements-live-model.txt
-      - run: python -m unittest tests.test_pgstore tests.test_pg_chain tests.test_ops_chain -v
+      - name: Run PostgreSQL tests, including optional PR integration modules
+        run: |
+          python -m unittest tests.test_pgstore tests.test_pg_chain tests.test_ops_chain -v
+          for module in tests.test_reconcile tests.test_provisional_sync; do
+            path="$(printf '%s' "$module" | tr '.' '/').py"
+            if [ -f "$path" ]; then
+              python -m unittest "$module" -v
+            else
+              echo "Skipping $module: module is not present on this branch"
+            fi
+          done
   browser-ui:
     # Issue #4 gates in a real browser on synthetic data: 13 routes x 390/1440 px hit boxes,
     # overflow, focus, reload persistence and no provider requests. No secrets, no real data.

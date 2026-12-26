@@ -16,7 +16,7 @@ sizes: those stay in the owner's private environment (SECURITY.md; CLAUDE.md).
 | Unit of hourly values | **UNCONFIRMED** | No unit appears anywhere in the workbooks. The daily column equals the hourly sum divided by 1000; this is internal arithmetic only and identifies no unit |
 | Demand definition (what is included) | **UNCONFIRMED** | No definition in the workbooks or the package |
 | Hour-interval convention (meaning of labels 1-24, time zone) | **UNCONFIRMED** | Labels 1-24 are kept as source labels. Every day has 24 values, so no clock change appears in the data; that alone does not establish the convention |
-| Publication rights | **UNCONFIRMED** | No terms seen; public sites not reachable from the development session (section 4) |
+| Publication rights | **UNCONFIRMED** | GSE site states "All rights reserved"; no terms of use or licence found (section 4) |
 | Revision practice | **UNCONFIRMED** | Unknown; any change to a registered file is now detected (section 5) |
 | 2026 coverage | **NOT SUPPLIED** | No 2026 workbook; a new file is reported as `unregistered` until authorized |
 
@@ -71,18 +71,33 @@ before these hours are treated as equivalent to earlier ones in training or eval
 | Q7 | Authorized 2026 source | Owner authorization |
 | Q8 | Independent source for monthly and annual reconciliation (Backlog 2) | Owner selects a source after the check in docs/GSE-Source-Check.md |
 
-## 4. Public sources: blocked in the development session
+## 4. Public sources: checked 2026-12-26 (hosts now allowed in the session)
 
-`www.gse.com.ge`, `gse.com.ge`, `esco.ge`, `geostat.ge`, `gnerc.org` and `matsne.gov.ge` are
-all refused by the session's network policy (direct requests and the fetch tool). Web
-search returned no GSE page offering hourly demand data; it pointed to monthly electricity
-balance pages on `esco.ge` and annual energy balances on `geostat.ge`. These are leads only:
-none was opened, so nothing about their content, units or terms is recorded as fact.
-docs/GSE-Source-Check.md is the manual check to close this.
+Only what the source itself shows is recorded. Code of the GSE website is evidence of how the
+website presents data, not a provider definition; nothing below moves a status in section 1
+from UNCONFIRMED.
+
+| Item | Evidence (accessed 2026-12-26) | What it shows | What it does not show |
+|---|---|---|---|
+| Page | `https://gse.com.ge/ka/momkhmareblebistvis-60/monatsemebi-eleqtroenergetikuli-sistemidan-61/tsarmoeba-da-mokhmareba-121` (menu id 121, „წარმოება და მოხმარება“) | A browser application; content comes from the component `assets/DemandTracking-*.js`; `admin.gse.com.ge/api/ka/menu/tsarmoeba-da-mokhmareba-121` holds no page text | No documented API and no hourly export file on the server |
+| Data files | same component | It reads `admin.gse.com.ge/storage/uploads/fact/GSE_EXPORT_NEW_PERIOD_03M_DDMMYYYY_HHMM.XML` (3-minute) and `.../consumption_files/excel/FORECAST-YYYYMMDD.xls` (day-ahead): the files DemandCast already collects (src/live/gse.py) | Publication schedule, revision policy |
+| Series name | same component | Block `TOTAL CONSUMPTION` is shown as „სულ მოხმარება“; forecast-file rows read: „სულ მოხმარება“, „სულ მიწოდება“, generation by type, export (-), import (+) | What „სულ მოხმარება“ includes (losses, own use, Abkhazia, pumping, direct consumers) |
+| Unit on screen | same component | Chart tooltips label fact and forecast values „MW“ | Provider documentation of the unit |
+| Hourly values | same component | The website's hourly table averages the 20 three-minute files named HH:00 ... HH:57 for hour HH (hour-START grouping, missing tie-line slots counted as 0), rounds to 2 decimals and labels the downloaded sheet „მგვტ.სთ“ | That this is GSE's official hourly method. DemandCast keeps both groupings (docs/Live-Channels.md, item 6), never fills gaps and does not round |
+| Terms | site footer (`admin.gse.com.ge/api/{ka,en}/translations`, key `rights`) | „GSE. ყველა უფლება დაცულია“ / "GSE. All rights reserved." No terms-of-use or open-data page in the site menu (`api/ka/menu`); „კონტრაქტის პირობები“ (id 35) concerns procurement | Any permission to republish values. "All rights reserved" is not a licence |
+
+Consequences: unit, demand definition and hour convention stay UNCONFIRMED, for the owner's
+workbooks and officially. The public display of GSE values rests on the owner's decision
+(docs/Release-v1.md, "Publishing real data"; PR #25), not on a stated licence. Note that the
+website groups hours by START while DemandCast's experimental live models use hour END
+(src/compare_live.py); which matches the owner's archive is open (Q3). ESCO, Geostat and GNERC
+are reachable now but were not reviewed in this pass (Q8 stays open).
 
 ## 5. Governance and controls
 
-- Repository: private, GitHub Free. Branch protection and rulesets are unavailable (API
+- Repository: **public** on GitHub as of 2026-12-26 (observed), although this document and the
+  project instructions describe it as private. Visibility is an owner decision; the development
+  session does not change it. GitHub Free. Branch protection and rulesets are unavailable (API
   answers 403). Owner decision: stay on the free plan. The rules are therefore procedural
   and written in CLAUDE.md: no direct push to `main`, no force-push, no self-approval, no
   merge without independent QA of the exact HEAD.
