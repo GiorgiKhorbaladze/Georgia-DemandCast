@@ -162,12 +162,10 @@ def style(fig, title=None, height=380, legend=True):
     return fig
 
 
-_LANG = {"ka": True}
-
-
 def set_language(ka):
-    """Called once per run by app.py; chart() needs it for date axes."""
-    _LANG["ka"] = bool(ka)
+    """Called once per run by app.py. Kept in st.session_state, i.e. per browser session (QA #42:
+    a module global would be shared by simultaneous sessions)."""
+    st.session_state["_dc_ka"] = bool(ka)
 
 
 def _is_date(values):
@@ -182,18 +180,35 @@ def _is_date(values):
                                       and first[4] == "-" and first[5:7].isdigit())
 
 
+def _subdaily(x):
+    """True if any two consecutive x values are less than a day apart (hourly axes keep the time)."""
+    import pandas as pd
+    try:
+        t = pd.to_datetime(pd.Series(list(x)))
+    except (ValueError, TypeError):
+        return False
+    d = t.sort_values().diff().dropna()
+    return bool(len(d)) and d.min() < pd.Timedelta(days=1)
+
+
 def localize_dates(fig, ka):
     """Plotly writes month names in English on date axes (no Georgian locale is loaded), so in
-    Georgian mode date ticks and hovers become numeric (dd.mm.yyyy): no English month name."""
+    Georgian mode date ticks and hovers become numeric: dd.mm.yyyy, dd.mm HH:MM on sub-daily
+    axes, mm.yyyy on monthly ones. No English month name."""
     xs = [tr.x for tr in fig.data if getattr(tr, "x", None) is not None and _is_date(tr.x)]
     if ka and xs:
-        monthly = all(isinstance(x[0], str) and len(x[0]) == 7 for x in xs)
-        fig.update_xaxes(tickformat="%m.%Y" if monthly else "%d.%m.%Y", hoverformat="%m.%Y" if monthly else "%d.%m.%Y %H:%M")
+        if all(isinstance(x[0], str) and len(x[0]) == 7 for x in xs):
+            tick = hover = "%m.%Y"
+        elif any(_subdaily(x) for x in xs):
+            tick, hover = "%d.%m %H:%M", "%d.%m.%Y %H:%M"
+        else:
+            tick, hover = "%d.%m.%Y", "%d.%m.%Y"
+        fig.update_xaxes(tickformat=tick, hoverformat=hover)
     return fig
 
 
 def chart(fig, key=None):
-    localize_dates(fig, _LANG["ka"])
+    localize_dates(fig, st.session_state.get("_dc_ka", True))
     st.plotly_chart(fig, key=key, config={"displaylogo": False, "responsive": True})
 
 
