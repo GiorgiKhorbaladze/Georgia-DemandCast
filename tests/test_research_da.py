@@ -1,0 +1,101 @@
+"""Day-ahead study on synthetic records only: same hours, same cutoff, no leakage."""
+import math
+import unittest
+from datetime import datetime, timedelta, timezone
+
+from src import research_da as rd
+from src.compare_live import days_between
+from src.live import TBILISI
+
+SLOT = timedelta(minutes=3)
+START = datetime(2026, 11, 20)
+END = datetime(2026, 12, 23)
+
+
+def value(t):
+    return 1500 + 300 * math.sin(2 * math.pi * (t.hour - 6) / 24)
+
+
+def records(until=END):
+    out, t = [], START + SLOT
+    while t <= until:
+        out.append(("actual", t.strftime("%Y-%m-%dT%H:%M"), (t + timedelta(minutes=2)).replace(tzinfo=TBILISI), [value(t - SLOT)]))
+        t += SLOT
+    return out
+
+
+def plan(day, received_local, level):
+    return ("forecast", day, received_local.replace(tzinfo=TBILISI), [level] * 24)
+
+
+def snapshot(received_local, temp):
+    t0 = received_local.replace(minute=0, second=0, microsecond=0)
+    times = [(t0 + timedelta(hours=i)).isoformat(timespec="minutes") for i in range(48)]
+    rows = [{"hourly": {"time": times, "temperature_2m": [temp] * 48}} for _ in range(3)]
+    return received_local.replace(tzinfo=TBILISI), {"data": rows}
+
+
+class DayAhead(unittest.TestCase):
+    def setUp(self):
+        self.recs = records()
+        self.days = days_between(START.date(), END.date())
+        self.now = END.replace(tzinfo=TBILISI).astimezone(timezone.utc)
+
+    def test_issue_time_is_previous_morning(self):
+        self.assertEqual(rd.issue_time("2026-12-20").astimezone(TBILISI).replace(tzinfo=None),
+                         datetime(2026, 12, 19, 10, 30))
+
+    def test_gse_plan_same_cutoff_ignores_later_versions(self):
+        recs = self.recs + [plan("2026-12-20", datetime(2026, 12, 19, 9), 1000.0),
+                            plan("2026-12-20", datetime(2026, 12, 19, 15), 2000.0)]
+        f = rd.study(recs, [], ["2026-12-20"], self.days, self.now)
+        self.assertEqual(set(f.gse_same), {1000.0})
+        self.assertEqual(set(f.gse_final), {2000.0})
+
+    def test_no_same_cutoff_plan_is_missing(self):
+        recs = self.recs + [plan("2026-12-20", datetime(2026, 12, 19, 15), 2000.0)]
+        f = rd.study(recs, [], ["2026-12-20"], self.days, self.now)
+        self.assertTrue(f.gse_same.isna().all())
+
+    def test_candidates_do_not_see_actuals_after_the_issue(self):
+        base = rd.study(self.recs, [], ["2026-12-20"], self.days, self.now)
+        late = [(kind, key, stamp, [v[0] + 500.0]) for kind, key, stamp, v in self.recs
+                if datetime.fromisoformat(key) > datetime(2026, 12, 19, 10, 30)]
+        later = [r for r in self.recs if datetime.fromisoformat(r[1]) <= datetime(2026, 12, 19, 10, 30)] + late
+        changed = rd.study(later, [], ["2026-12-20"], self.days, self.now)
+        for m in rd.MODELS:
+            self.assertEqual(base[m].tolist(), changed[m].tolist(), m)
+        self.assertNotEqual(base.actual.tolist(), changed.actual.tolist())
+
+    def test_periodic_series_is_exact_for_seasonal_candidates(self):
+        f = rd.study(self.recs, [], ["2026-12-20"], self.days, self.now)
+        for m in ("weekly_naive", "median3w", "median3w_bias"):
+            self.assertAlmostEqual((f[m] - f.actual).abs().max(), 0.0, places=6, msg=m)
+        self.assertTrue(f.median3w_temp.isna().all())     # no weather: candidate missing, not invented
+
+    def test_temperature_uses_only_snapshots_received_by_the_issue(self):
+        snaps = []
+        t = datetime(2026, 11, 20)
+        while t < datetime(2026, 12, 21):
+            snaps.append(snapshot(t, 5.0))
+            t += timedelta(hours=6)
+        f1 = rd.study(self.recs, snaps, ["2026-12-20"], self.days, self.now)
+        late = snaps + [snapshot(datetime(2026, 12, 19, 18), -20.0)]      # received after the issue
+        f2 = rd.study(self.recs, late, ["2026-12-20"], self.days, self.now)
+        self.assertEqual(f1.median3w_temp.tolist(), f2.median3w_temp.tolist())
+        self.assertFalse(f1.median3w_temp.isna().all())
+
+    def test_scores_use_common_hours_and_split_on_freeze(self):
+        recs = self.recs + [plan(d, datetime.fromisoformat(d) - timedelta(hours=16), 1500.0)
+                            for d in ("2026-12-19", "2026-12-20")]
+        f = rd.study(recs, [], ["2026-12-19", "2026-12-20"], self.days, self.now)
+        res, n, days = rd.score(f, ["gse_same", "median3w"])
+        self.assertEqual((n, days), (48, 2))
+        self.assertAlmostEqual(res["median3w"]["MAE"], 0.0, places=6)
+        text = rd.report(f)
+        self.assertIn("DEVELOPMENT", text)
+        self.assertIn("HOLDOUT", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

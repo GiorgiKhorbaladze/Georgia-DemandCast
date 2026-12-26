@@ -1,0 +1,269 @@
+"""Pre-registered fixed day-ahead study (owner request 2026-12-26): DemandCast candidates vs the
+GSE day-ahead plan on the same hours, with the same actuals, as of the same issue time.
+
+Protocol, fixed BEFORE looking at any result of this script (registered 2026-12-26, FREEZE below):
+- Target day D, all 24 hour labels. Issue time: D-1 at ISSUE_LOCAL (Tbilisi), inside the
+  08:00-12:00 day-ahead window. Every input is rebuilt from records RECEIVED by that moment
+  (GSE 3-minute actuals, GSE plan files, Open-Meteo snapshots); nothing later is used.
+- GSE plan: the latest version received before our issue time ("same cutoff"), and separately
+  the latest received before D starts ("GSE final") for reference. Our superiority is judged
+  only against "same cutoff"; days without such a version are reported and excluded.
+- Truth: complete hours (20/20 slots, hour END convention, see src/compare_live.py) from the
+  latest versions; one series for every model. Units as stored (MW hourly mean; MWh for the
+  daily energy = sum of 24 hourly means x 1 h). Perimeter and hour convention stay unconfirmed.
+- Scored hours: only where truth, the same-cutoff GSE plan and every candidate exist.
+- Development = target days before FREEZE (already seen, never called a test).
+  Holdout = target days on or after FREEZE: the only period on which a claim may be made.
+- These are REPLAYS (synthesised issue times), not prospective issues; prospective results
+  are the forecasts actually stored in the registry and are scored on the dashboard.
+
+Candidates (all constants fixed a priori; none is tuned on any period):
+- weekly_naive       y(t - 168 h)
+- median3w           median of y(t - 168 h), y(t - 336 h), y(t - 504 h)
+- week_ratio_r3      weekly_naive x level of the last 3 complete hours (as live_week_ratio)
+- median3w_bias      median3w x median of (actual / median3w) over the 7 previous complete days
+                     (robust level correction; days whose median3w is computable as of the issue)
+- median3w_temp      median3w + b * dHDD, dHDD = HDD of the target's forecast temperature minus the
+                     mean HDD of the three reference hours (each from the earliest-received snapshot
+                     that still forecast that hour, i.e. the shortest-lead forecast known at issue),
+                     HDD = max(0, 18 - T), T = mean of Tbilisi, Kutaisi, Batumi. b is fitted by
+                     least squares on the 14 previous days available at issue (walk-forward, needs
+                     >= 7 days); otherwise the candidate is missing that day.
+Radiation is collected since 2026-12-26 and is not used (no history yet).
+"""
+import sys
+from datetime import date, datetime, timedelta, timezone
+from math import fsum
+from statistics import median
+
+from src.compare_live import _by_key, actuals, days_between, hour_start
+from src.live import TBILISI
+from src.score_live import _latest
+
+FREEZE = date(2026, 12, 27)
+ISSUE_LOCAL = (10, 30)
+H = timedelta(hours=1)
+WEEK = timedelta(hours=168)
+MODELS = ("weekly_naive", "median3w", "week_ratio_r3", "median3w_bias", "median3w_temp")
+BASE_T = 18.0
+
+
+def issue_time(day):
+    """Aware UTC issue moment for target day `day` (ISO)."""
+    d = date.fromisoformat(day) - timedelta(days=1)
+    return datetime(d.year, d.month, d.day, *ISSUE_LOCAL, tzinfo=TBILISI).astimezone(timezone.utc)
+
+
+def local(day, hour):
+    return datetime.fromisoformat(day) + H * (hour - 1)
+
+
+def k(t):
+    return str(t.date()), t.hour + 1
+
+
+def gse_plan(records, day, cutoff):
+    """{hour: value} of the latest GSE plan for `day` received by `cutoff`, or None."""
+    entry = _latest(_by_key(records)["forecast", day], cutoff, 24)
+    return None if entry is None else {h: float(v) for h, v in enumerate(entry[1], 1)}
+
+
+def _median3(hours, t):
+    vals = [hours.get(k(t - WEEK * n)) for n in (1, 2, 3)]
+    return None if None in vals else median(vals)
+
+
+def _r3(hours, cutoff_local):
+    t = cutoff_local.replace(minute=0, second=0, microsecond=0) - H
+    now = [hours.get(k(t - H * i)) for i in range(3)]
+    week = [hours.get(k(t - H * i - WEEK)) for i in range(3)]
+    if None in now or None in week or fsum(week) <= 0:
+        return None
+    return fsum(now) / fsum(week)
+
+
+def temperatures(snapshots):
+    """{local naive hour start: [(received_utc, mean T of the 3 cities)]} from snapshots
+    (received_utc, payload); malformed snapshots are skipped."""
+    out = {}
+    for received, payload in snapshots:
+        try:
+            rows = payload["data"]
+            times = rows[0]["hourly"]["time"]
+            temps = [r["hourly"]["temperature_2m"] for r in rows]
+            if len(rows) != 3 or any(len(t) != len(times) for t in temps):
+                continue
+        except (KeyError, TypeError, IndexError):
+            continue
+        for i, stamp in enumerate(times):
+            vals = [t[i] for t in temps]
+            if all(isinstance(v, (int, float)) for v in vals):
+                out.setdefault(datetime.fromisoformat(stamp), []).append((received.astimezone(timezone.utc), fsum(vals) / 3))
+    return out
+
+
+def forecast_temp(temps, t, cutoff):
+    """T forecast for hour start `t` (value labelled at t) from the latest snapshot received by cutoff."""
+    known = [(r, v) for r, v in temps.get(t, []) if r <= cutoff]
+    return max(known)[1] if known else None
+
+
+def short_lead_temp(temps, t, cutoff):
+    """For a past hour: the earliest-received snapshot that still covered it before it began, known by cutoff."""
+    start = t.replace(tzinfo=TBILISI).astimezone(timezone.utc)
+    known = [(r, v) for r, v in temps.get(t, []) if r <= cutoff and r <= start]
+    return max(known)[1] if known else None   # the latest received before the hour = shortest lead
+
+
+def hdd(v):
+    return max(0.0, BASE_T - v)
+
+
+def candidates(hours, temps, day, cutoff, history):
+    """{model: {hour: value}} for target day `day`, inputs as of `cutoff` (aware UTC).
+    `history`: {day: {hour: (actual, median3w, dHDD or None)}} of earlier days known at cutoff."""
+    cut_local = cutoff.astimezone(TBILISI).replace(tzinfo=None)
+    r3 = _r3(hours, cut_local)
+    days_back = sorted(d for d in history if d < day)[-7:]
+    ratios = [a / m for d in days_back for a, m, _ in history[d].values() if m]
+    bias = median(ratios) if len(days_back) == 7 and ratios else None
+    pairs = [(x, a - m) for d in sorted(d for d in history if d < day)[-14:]
+             for a, m, x in history[d].values() if x is not None]
+    n_days = len({d for d in sorted(history)[-14:] if any(v[2] is not None for v in history[d].values())})
+    b = None
+    if n_days >= 7:
+        sxx = fsum(x * x for x, _ in pairs)
+        b = fsum(x * y for x, y in pairs) / sxx if sxx > 0 else 0.0
+    out = {m: {} for m in MODELS}
+    for h in range(1, 25):
+        t = local(day, h)
+        w1, m3 = hours.get(k(t - WEEK)), _median3(hours, t)
+        if w1 is not None:
+            out["weekly_naive"][h] = w1
+            if r3 is not None:
+                out["week_ratio_r3"][h] = w1 * r3
+        if m3 is None:
+            continue
+        out["median3w"][h] = m3
+        if bias is not None:
+            out["median3w_bias"][h] = m3 * bias
+        x = dhdd(temps, t, cutoff)
+        if b is not None and x is not None:
+            out["median3w_temp"][h] = m3 + b * x
+    return out
+
+
+def dhdd(temps, t, cutoff):
+    fc = forecast_temp(temps, t, cutoff)
+    refs = [short_lead_temp(temps, t - WEEK * n, cutoff) for n in (1, 2, 3)]
+    if fc is None or None in refs:
+        return None
+    return hdd(fc) - fsum(hdd(r) for r in refs) / 3
+
+
+def study(records, snapshots, target_days, all_days, now):
+    """Rows (day, hour, actual, gse_same, gse_final, models...). Every input as of issue_time(day)."""
+    import pandas as pd
+    truth = actuals(records, all_days, now)
+    temps = temperatures(snapshots)
+    rows = []
+    for day in target_days:
+        cutoff = issue_time(day)
+        hours = actuals(records, all_days, cutoff)
+        history = {}
+        for d in all_days:
+            if d >= day or hour_start(d, 24) + H > cutoff:
+                continue
+            hist = {}
+            for h in range(1, 25):
+                a, m3 = hours.get((d, h)), _median3(hours, local(d, h))
+                if a is not None and m3 is not None:
+                    hist[h] = (a, m3, dhdd(temps, local(d, h), cutoff))
+            if len(hist) == 24:
+                history[d] = hist
+        cands = candidates(hours, temps, day, cutoff, history)
+        same, final = gse_plan(records, day, cutoff), gse_plan(records, day, hour_start(day, 1).astimezone(timezone.utc))
+        for h in range(1, 25):
+            rows.append({"day": day, "hour": h, "actual": truth.get((day, h)),
+                         "gse_same": (same or {}).get(h), "gse_final": (final or {}).get(h),
+                         **{m: cands[m].get(h) for m in MODELS}})
+    return pd.DataFrame(rows)
+
+
+def score(frame, cols):
+    """MAE, RMSE, WAPE %, bias per column on rows where actual and ALL cols exist; plus daily
+    energy MAE (MWh) and daily peak magnitude / timing errors on complete days."""
+    from src.compare_live import metrics
+    common = frame.dropna(subset=["actual", *cols])
+    out = {}
+    days = [d for d, g in common.groupby("day") if len(g) == 24]
+    full = common[common.day.isin(days)]
+    for c in cols:
+        m = metrics(common[c], common.actual)
+        if days:
+            g = full.groupby("day")
+            m["energy MAE MWh"] = (g[c].sum() - g.actual.sum()).abs().mean()
+            m["peak MAE"] = (g[c].max() - g.actual.max()).abs().mean()
+            m["peak hour MAE"] = (g.apply(lambda x: x.loc[x[c].idxmax(), "hour"]) -
+                                  g.apply(lambda x: x.loc[x.actual.idxmax(), "hour"])).abs().mean()
+        out[c] = m
+    return out, len(common), len(days)
+
+
+def report(frame):
+    lines = ["Fixed day-ahead study (replay; issue D-1 %02d:%02d local; registered 2026-12-26)." % ISSUE_LOCAL, ""]
+    lines.append(f"Target days: {frame.day.nunique()}; with a same-cutoff GSE plan: "
+                 f"{frame.dropna(subset=['gse_same']).day.nunique()}; with GSE final: "
+                 f"{frame.dropna(subset=['gse_final']).day.nunique()}.")
+    for m in MODELS:
+        lines.append(f"- {m}: available on {frame[m].notna().sum()} of {len(frame)} hours")
+    for name, part in (("DEVELOPMENT (seen, not a test)", frame[frame.day < str(FREEZE)]),
+                       ("HOLDOUT (from %s)" % FREEZE, frame[frame.day >= str(FREEZE)])):
+        lines += ["", f"### {name}"]
+        for label, cols in (("all candidates vs GSE same cutoff", ["gse_same", *MODELS]),
+                            ("each candidate vs GSE same cutoff, pairwise", None)):
+            if cols is None:
+                lines.append("")
+                lines.append(f"{label}:")
+                for m in MODELS:
+                    res, n, nd = score(part, ["gse_same", m])
+                    if n:
+                        g, c = res["gse_same"], res[m]
+                        lines.append(f"- {m}: {n} h / {nd} full days, MAE {c['MAE']:.1f} vs GSE {g['MAE']:.1f}, "
+                                     f"bias {c['bias']:+.1f} vs {g['bias']:+.1f}")
+                continue
+            res, n, nd = score(part, cols)
+            lines.append(f"{label}: {n} common hours, {nd} full days")
+            if not n:
+                continue
+            lines.append("| model | MAE | RMSE | WAPE % | bias | energy MAE MWh | peak MAE | peak hour MAE |")
+            lines.append("|---|---|---|---|---|---|---|---|")
+            for c in cols:
+                r = res[c]
+                extra = (f"{r['energy MAE MWh']:.0f} | {r['peak MAE']:.1f} | {r['peak hour MAE']:.2f}"
+                         if "peak MAE" in r else "- | - | -")
+                lines.append(f"| {c} | {r['MAE']:.1f} | {r['RMSE']:.1f} | {r['WAPE %']:.2f} | {r['bias']:+.1f} | {extra} |")
+    return "\n".join(lines)
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    from src import pgstore
+    from src.score_live import LIVE
+    back = int(argv[0]) if argv else 30
+    with pgstore.connect() as conn:
+        now = conn.execute("SELECT clock_timestamp()").fetchone()[0].astimezone(timezone.utc)
+        today = now.astimezone(TBILISI).date()
+        all_days = days_between(today - timedelta(days=back + 28), today)
+        end = (datetime.fromisoformat(all_days[-1]) + timedelta(days=1)).strftime("%Y-%m-%dT00:00")
+        records = conn.execute(LIVE, (all_days[0], end)).fetchall()
+        snapshots = conn.execute("SELECT received_utc, payload FROM demandcast.weather_snapshots "
+                                 "WHERE received_utc >= %s", (now - timedelta(days=back + 28),)).fetchall()
+    targets = [d for d in days_between(today - timedelta(days=back), today - timedelta(days=1))]
+    frame = study(records, snapshots, targets, all_days, now)
+    print(f"Weather snapshots read: {len(snapshots)}.")
+    print(report(frame))
+
+
+if __name__ == "__main__":
+    main()
