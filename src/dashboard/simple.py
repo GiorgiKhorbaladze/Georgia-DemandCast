@@ -8,7 +8,7 @@ import streamlit as st
 
 from src import calendar_ge
 from src.dashboard import derived
-from src.dashboard.theme import COLORS, MUTED, TEAL, VIOLET, T, cards, chart, empty, fmt, style, unit_label
+from src.dashboard.theme import COLORS, badges, MUTED, TEAL, VIOLET, T, cards, chart, empty, fmt, style, unit_label
 
 WHITE = "#FFFFFF"
 
@@ -57,9 +57,43 @@ def _range(ka, key, last, default_days, max_days=None, first=None):
 
 # ---------------- Overview ----------------
 
+def overview_status(ctx):
+    """Lead block of the overview: latest observation, feed status, and the 24h vs Day-Ahead comparison
+    state. Only what is actually loaded is shown; absent data is stated as absent, never filled in."""
+    from src.dashboard.pages import LIVE_STATES
+    ka, live = ctx.ka, ctx.live or {}
+    rows = []
+    if ctx.frame is not None and not ctx.frame.empty:
+        last = ctx.frame.sort_values(["source_date", "source_hour"]).iloc[-1]
+        origin = ctx.archive.origin
+        kind = T(ka, "სინთეზური (სადემონსტრაციო)", "SYNTHETIC (demo)") if origin == "synthetic" else \
+            T(ka, "ჰისტორიული არქივი", "historical archive")
+        rows.append((T(ka, "ბოლო შემოწმებული დაკვირვება", "Latest validated observation") + f": {last.source_date:%Y-%m-%d}, "
+                     + T(ka, f"საათის ნიშნული {int(last.source_hour)}", f"hour label {int(last.source_hour)}")
+                     + f" · {kind}", "warn" if origin == "synthetic" else "ok"))
+    else:
+        rows.append((T(ka, "ბოლო შემოწმებული დაკვირვება: არ არის", "Latest validated observation: none"), "off"))
+    state = live.get("state", "missing")
+    ka_text, en_text, level = LIVE_STATES.get(state, LIVE_STATES["unreadable"])
+    feed = T(ka, "სსე მიწოდება: ", "GSE feed: ") + T(ka, ka_text, en_text)
+    if live.get("latest_slot"):
+        feed += f" · {str(live['latest_slot']).replace('T', ' ')} UTC+4"
+    if live.get("latest_received_utc"):
+        feed += T(ka, " · მიღებულია (UTC) ", " · received (UTC) ") + str(live["latest_received_utc"])
+    rows.append((feed, level))
+    if ctx.dsn:
+        rows.append((T(ka, "მცოცავი 24 სთ / ფიქსირებული დღით ადრე: იხ. „პროგნოზი და ფაქტი“",
+                       "Rolling 24h vs fixed Day-Ahead: see 'Forecast vs actual'"), "ok"))
+    else:
+        rows.append((T(ka, "მცოცავი 24 სთ / ფიქსირებული დღით ადრე: მიუწვდომელია - ოპერატიული ბაზა არ არის დაკავშირებული",
+                       "Rolling 24h vs fixed Day-Ahead: unavailable - operational database not connected"), "off"))
+    badges(rows)
+
+
 def overview(ctx):
     ka = ctx.ka
     st.subheader(T(ka, "მიმოხილვა", "Overview"))
+    overview_status(ctx)
     live, da = ctx.live or {}, ctx.day_ahead or {}
     items = []
     if live.get("latest_value") is not None:
@@ -145,7 +179,7 @@ def consumption(ctx):
         span = (end - start).days + 1
         options = ["hour", "day", "month"]
         level = st.radio(T(ka, "დეტალიზაცია", "Resolution"), options, horizontal=True, key="cs_level",
-                         index=0 if span <= 31 else (1 if span <= 730 else 2),
+                         **({} if "cs_level" in st.session_state else {"index": 0 if span <= 31 else (1 if span <= 730 else 2)}),
                          format_func=lambda v: {"hour": T(ka, "საათი", "Hour"), "day": T(ka, "დღე", "Day"),
                                                 "month": T(ka, "თვე", "Month")}[v])
     part = frame[(frame.source_date.dt.date >= start) & (frame.source_date.dt.date <= end)]
@@ -256,7 +290,7 @@ def forecast_fact(ctx):
     from src.compare_live import LEAD_NAMES, MAX_DAYS, metrics
     ka = ctx.ka
     st.subheader(T(ka, "პროგნოზი და ფაქტი", "Forecast vs actual"))
-    lead = st.radio(T(ka, "რამდენით ადრე", "Lead time"), list(LEAD_NAMES), index=2, horizontal=True, key="ff_lead",
+    lead = st.radio(T(ka, "რამდენით ადრე", "Lead time"), list(LEAD_NAMES), **({} if "ff_lead" in st.session_state else {"index": 2}), horizontal=True, key="ff_lead",
                     format_func=lambda k: LEAD_NAMES[k][0 if ka else 1])
     if not ctx.dsn:
         _no_store(ka)

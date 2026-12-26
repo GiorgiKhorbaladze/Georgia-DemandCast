@@ -212,7 +212,7 @@ def actual(ctx):
     frame = ctx.frame
     first, last = frame.source_date.min().date(), frame.source_date.max().date()
     default_start = max(first, last - pd.Timedelta(days=13).to_pytimedelta())
-    picked = st.date_input(T(ka, "პერიოდი", "Period"), value=(default_start, last), min_value=first, max_value=last, key="act_range")
+    picked = st.date_input(T(ka, "პერიოდი", "Period"), **({} if "act_range" in st.session_state else {"value": (default_start, last)}), min_value=first, max_value=last, key="act_range")
     start, end = (picked if isinstance(picked, (tuple, list)) and len(picked) == 2 else (default_start, last))
     part = frame[(frame.source_date.dt.date >= start) & (frame.source_date.dt.date <= end)]
     if len(part) > 24 * 120:
@@ -443,9 +443,9 @@ def history(ctx):
         mode = st.radio(T(ka, "დონე", "Level"), ["year", "month"], horizontal=True, key="cmp_mode",
                         format_func=lambda v: T(ka, "წელი", "Year") if v == "year" else T(ka, "თვე", "Month"))
     with c2:
-        y1 = st.selectbox(T(ka, "პირველი წელი", "First year"), ylist, index=max(len(ylist) - 2, 0), key="cmp_y1")
+        y1 = st.selectbox(T(ka, "პირველი წელი", "First year"), ylist, **({} if "cmp_y1" in st.session_state else {"index": max(len(ylist) - 2, 0)}), key="cmp_y1")
     with c3:
-        y2 = st.selectbox(T(ka, "მეორე წელი", "Second year"), ylist, index=len(ylist) - 1, key="cmp_y2")
+        y2 = st.selectbox(T(ka, "მეორე წელი", "Second year"), ylist, **({} if "cmp_y2" in st.session_state else {"index": len(ylist) - 1}), key="cmp_y2")
     if mode == "month":
         month = st.selectbox(T(ka, "თვე", "Month"), range(1, 13), format_func=lambda i: months(ka)[i - 1], key="cmp_m")
         first, second = (y1, month), (y2, month)

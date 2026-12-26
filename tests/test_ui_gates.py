@@ -211,3 +211,51 @@ class UnitNotClaimed(Env):
         app.query_params["page"], app.query_params["lang"] = "quality", "en"
         app.run()
         self.assertIn("Unit · unconfirmed", " ".join(m.value for m in app.markdown))
+
+
+class UrlFilters(Env):
+    def run_with(self, page, key, raw):
+        app = AppTest.from_file(APP, default_timeout=90)
+        app.query_params["page"] = page
+        app.query_params["f_" + key] = raw
+        app.run()
+        self.assertFalse(app.exception, (page, key, raw))
+        widgets = [w for w in list(app.radio) + list(app.selectbox) + list(app.date_input) if w.key == key]
+        return app, widgets[0].value
+
+    def test_valid_url_filters_restore_after_reload(self):
+        import datetime
+        self.assertEqual(self.run_with("consumption", "cs_level", '"day"')[1], "day")
+        self.assertEqual(self.run_with("profiles", "pr_by", '"year"')[1], "year")
+        app, value = self.run_with("actual", "act_range", '["2024-12-01", "2024-12-10"]')
+        self.assertEqual(value, (datetime.date(2024, 12, 1), datetime.date(2024, 12, 10)))
+        self.assertEqual(app.query_params["f_act_range"], '["2024-12-01", "2024-12-10"]')
+
+    def test_invalid_url_filters_fall_back_without_error(self):
+        self.assertEqual(self.run_with("consumption", "cs_level", '"bogus"')[1], "hour")
+        self.assertNotEqual(self.run_with("history", "cmp_y1", "1850")[1], 1850)
+        app, value = self.run_with("actual", "act_range", "not json")
+        self.assertEqual(len(value), 2)
+
+    def test_changed_filter_is_written_to_url(self):
+        app = AppTest.from_file(APP, default_timeout=90)
+        app.query_params["page"] = "profiles"
+        app.run()
+        app.radio(key="pr_by").set_value("month").run()
+        self.assertEqual(app.query_params["f_pr_by"], '"month"')
+
+
+class OverviewStatus(Env):
+    def page(self):
+        app = AppTest.from_file(APP, default_timeout=90)
+        app.query_params["page"], app.query_params["lang"] = "overview", "en"
+        app.run()
+        self.assertFalse(app.exception)
+        return " ".join(m.value for m in app.markdown)
+
+    def test_lead_block_states_without_operational_data(self):
+        text = self.page()
+        self.assertIn("Latest validated observation: 2024-12-31, hour label 24", text)
+        self.assertIn("GSE feed:", text)
+        self.assertIn("Rolling 24h vs fixed Day-Ahead: unavailable - operational database not connected", text)
+        self.assertNotIn("Live data is current", text)          # no live data is loaded in the test
