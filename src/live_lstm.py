@@ -15,7 +15,8 @@ model needs no framework). Pre-registered specification (2026-12-26, fixed befor
 - full batch Adam lr 0.01, seed 0, gradient-norm clip 1, at most MAX_EPOCHS, early stopping
   with PATIENCE on validation MSE; the best-validation weights are used. Needs >= MIN_SAMPLES
   training samples and >= MIN_VAL validation samples.
-- None when history is short, an input or week-ago value is missing, or the lead is > 48 h.
+- None when history is short, an input or week-ago value is missing, the lead is > 48 h, or
+  any output is non-finite or negative (never clipped).
 Units and the hour convention stay UNCONFIRMED (docs/Source-Discovery.md).
 """
 from datetime import timedelta
@@ -177,4 +178,9 @@ def predict_at(hours, newest, targets):
     sc = scaler(xs[tr])                          # training inputs only
     p, _ = train(scale(xs[tr], sc), ys[tr] / sc[1], scale(xs[va], sc), ys[va] / sc[1])
     r = forward(p, scale(x[None], sc))[0][0] * sc[1]
-    return [float(w * (1 + r[s - 1])) for w, s in zip(weeks, steps)]
+    return valid([float(w * (1 + r[s - 1])) for w, s in zip(weeks, steps)])
+
+
+def valid(out):
+    """The forecasts, or None if any is non-finite or negative (impossible demand: missing, not clipped)."""
+    return out if all(np.isfinite(v) and v >= 0 for v in out) else None

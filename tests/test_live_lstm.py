@@ -67,6 +67,24 @@ class Lstm(unittest.TestCase):
         self.assertLess(steps, ll.MAX_EPOCHS)
         self.assertTrue(all(np.array_equal(p1[k], p2[k]) for k in p1))
 
+    def test_invalid_outputs_are_missing_not_clipped(self):
+        from unittest.mock import patch
+        self.assertIsNone(ll.valid([1.0, -1e-9]))
+        self.assertIsNone(ll.valid([float("nan")]))
+        self.assertEqual(ll.valid([0.0, 3.0]), [0.0, 3.0])
+        hours = series(self.newest)
+        real = ll.forward
+        def broken(p, x):                                   # model output r_hat = -2: demand < 0
+            out, cache = real(p, x)
+            return np.full_like(out, -2.0) if x.shape[0] == 1 else out, cache
+        with patch.object(ll, "forward", broken):
+            self.assertIsNone(ll.predict_at(hours, self.newest, [self.newest + H]))
+        def nan(p, x):
+            out, cache = real(p, x)
+            return np.full_like(out, np.nan) if x.shape[0] == 1 else out, cache
+        with patch.object(ll, "forward", nan):
+            self.assertIsNone(ll.predict_at(hours, self.newest, [self.newest + H]))
+
     def test_missing_rules(self):
         self.assertIsNone(ll.predict_at(series(self.newest, days=10), self.newest, [self.newest + H]))
         self.assertIsNone(ll.predict_at(series(self.newest), self.newest, [self.newest + H * 49]))
