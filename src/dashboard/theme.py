@@ -30,7 +30,10 @@ html, body, [class*="css"], .stMarkdown, .stRadio, button, input {{font-family: 
 [data-testid="stExpandSidebarButton"], [data-testid="stSidebarCollapsedControl"],
 [data-testid="stSidebarCollapsedControl"] * {{visibility: visible !important;}}
 [data-testid="stExpandSidebarButton"] {{background: linear-gradient(90deg, {TEAL} 0%, #FF5E7E 100%); color: #fff !important;
-  border-radius: 10px; box-shadow: 0 4px 14px rgba(255,122,61,.4);}}
+  border-radius: 10px; box-shadow: 0 4px 14px rgba(255,122,61,.4); width: auto !important; padding: 4px 12px 4px 8px;
+  gap: 6px;}}
+[data-testid="stExpandSidebarButton"]::after {{content: "მენიუ · Menu"; color: #fff; font-weight: 600; font-size: .9rem;
+  visibility: visible;}}
 [data-testid="stExpandSidebarButton"] svg, [data-testid="stExpandSidebarButton"] span {{color: #fff !important; fill: #fff;}}
 [data-testid="stAppViewContainer"] {{background: radial-gradient(1200px 600px at 85% -10%, #2A1C4A 0%, {NAVY} 55%);}}
 [data-testid="stHeader"] {{background: transparent;}}
