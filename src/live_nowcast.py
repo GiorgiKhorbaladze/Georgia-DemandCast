@@ -13,6 +13,10 @@ sample is an honest out-of-sample check, still preliminary because the sample is
 If the 3-minute data are stale or incomplete the correction is skipped (c = 1) and the reason is
 logged; if a complete hour needed by L or the week-earlier reference is missing, the run is skipped.
 
+Pre-registered candidate rule, NOT active (owner 2026-12-26): for day-ahead, no level correction,
+i.e. live_nowcast equal to weekly_naive. Recorded before testing; to be evaluated on day-ahead
+origins after this date only, then accepted or rejected by the owner. The code still applies L.
+
 Not included yet, by design: weather (the stored Open-Meteo snapshots carry temperature and
 humidity only, and src/weather_live.py limits them to display) and the rooftop solar estimate
 (see SOLAR_SOURCES). Actuals: GSE gse channel, hour END convention, as in src/compare_live.py;
@@ -202,15 +206,17 @@ def main(argv=None):
             days = days_between(local.date() - timedelta(days=back + 9), local.date())
             end = (datetime.fromisoformat(days[-1]) + timedelta(days=1)).strftime("%Y-%m-%dT00:00")
             records = conn.execute(LIVE, (days[0], end)).fetchall()
-            # Origins = the real issue times of live_week_ratio (the sync's actual timing, hence the
-            # real 3-minute data available); an hourly :25 grid only when there are none.
-            origins = [r[0].astimezone(timezone.utc) for r in conn.execute(
+            # Origins: an hourly grid at the median minute of the real live_week_ratio issue times,
+            # so the 3-minute data available match the sync's timing while every hour (and the
+            # 08-12 day-ahead window) is covered; minute 25 when there are no real issues yet.
+            minutes = sorted(r[0].astimezone(timezone.utc).minute for r in conn.execute(
                 "SELECT issued_at FROM forecast_batches WHERE model='live_week_ratio' AND horizon='rolling24' "
-                "AND issued_at >= %s AND issued_at < %s ORDER BY issued_at",
-                (now - timedelta(days=back), now - timedelta(hours=2))).fetchall()]
-        if not origins:
-            first = (now - timedelta(days=back)).replace(minute=25, second=0, microsecond=0)
-            origins = [first + H * k for k in range(back * 24) if first + H * k < now - timedelta(hours=2)]
+                "AND issued_at >= %s", (now - timedelta(days=back),)).fetchall())
+        minute = minutes[len(minutes) // 2] if minutes else 25
+        first = (now - timedelta(days=back)).replace(minute=minute, second=0, microsecond=0)
+        origins = [first + H * k for k in range(back * 24) if first + H * k < now - timedelta(hours=2)]
+        print(f"Origins: {len(origins)} hourly at minute {minute} "
+              f"({'median of ' + str(len(minutes)) + ' real issues' if minutes else 'default'}).\n")
         frame = backtest(records, days, origins)
         print(report(frame) if not frame.empty else "backtest: not enough complete live hours")
         return
