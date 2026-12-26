@@ -134,3 +134,18 @@ Display hourly average power and live demand in MW and energy over complete hour
 **Attribution (to show wherever GSE values are displayed or exported):** „წყარო: სს „საქართველოს სახელმწიფო ელექტროსისტემა“ (სსე), gse.com.ge“ / "Source: Georgian State Electrosystem (GSE), gse.com.ge". Exports keep the source file name, the received time (UTC) and the source modified time where available.
 
 **Provenance:** each stored GSE record keeps the channel, the received time (UTC), the source last-modified time and a content hash. Forecast versions are insert-only. DemandCast forecasts are issued immutably and scored prospectively only.
+
+## 4b. Owner decisions record (2026-12-26)
+
+| Item | Decision | Status |
+|---|---|---|
+| Display units | MW for power and live demand; MWh for energy over complete hours | **Owner-approved.** Source-file metadata (e.g. the workbook daily-total formula) is not treated as proof of a unit and is recorded separately |
+| Time zone of hour labels | Asia/Tbilisi local time | **Owner-confirmed.** Still open: whether a label marks the start or end of the hour, and what the workbook `0` column contains |
+| Day-ahead forecast cutoff | Issued before 17:00 Asia/Tbilisi on D-1 | **Owner-confirmed.** Replaces the research-only 10:30 assumption for the official day-ahead comparison |
+| db/004 (provisional hours schema) | Apply: yes | **Owner-approved.** To be applied by the owner/operator with database credentials; not applied from this repository |
+| final_mappings | Unknown | **Open.** Stays empty; finals do not replace provisional values |
+| Quality rule | Unknown | **Open.** The provisional working rule (all 20 slots ACT) stays labelled provisional |
+| Prospective holdout | ~30 days | **Owner-approved.** No superiority claim before it is complete on fair, same-cutoff data |
+| Repository/app visibility | Public | **Owner decision.** Stays public; private workbooks and their derived values stay out of Git |
+| Commit ca9d953 (reverted workbook-layout note) | No history rewrite | Implied by "keep everything public"; history is not rewritten |
+| Demand perimeter (components in the total) | - | **Open** |
