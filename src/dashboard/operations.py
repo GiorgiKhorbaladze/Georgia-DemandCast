@@ -74,7 +74,7 @@ def show(dsn, ka, page):
     data = data[data.model.isin(picked)]
     if data.empty:
         return
-    unit = t("ერთეული დაუდასტურებელია", "unit unconfirmed")
+    unit = "MWh" if h == "m12" else "MW"
     st.caption(t("მოდელები იყენებენ მხოლოდ საათობრივ არქივს. მიმდინარე ინტერვალი (nowcast) სიზუსტის შეფასებიდან გამორიცხულია.",
                  "Archive-only models. Current intervals (nowcasts) are excluded from scoring."))
     fig=go.Figure()

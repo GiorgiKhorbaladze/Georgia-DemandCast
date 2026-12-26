@@ -195,22 +195,16 @@ class EveryChartHasATable(Env):
         self.assertGreater(total, 5)                       # the check is not vacuous
 
 
-class UnitNotClaimed(Env):
-    def test_no_route_claims_mw(self):
-        import re
-        for lang in ("en", "ka"):
-            for key, _, _ in PAGES:
-                app = AppTest.from_file(APP, default_timeout=90)
-                app.query_params["page"], app.query_params["lang"] = key, lang
-                app.run()
-                texts = [e.value for kind in ("markdown", "caption", "info", "warning", "subheader") for e in getattr(app, kind)]
-                texts += [m.label + str(m.value) for m in app.metric]
-                blob = " ".join(map(str, texts))
-                self.assertIsNone(re.search(r"\bMWh?\b|მგვტ", blob), f"{lang} {key}")
-        app = AppTest.from_file(APP, default_timeout=90)
-        app.query_params["page"], app.query_params["lang"] = "quality", "en"
-        app.run()
-        self.assertIn("Unit · unconfirmed", " ".join(m.value for m in app.markdown))
+class Units(Env):
+    def test_owner_units_shown_and_no_unconfirmed_label(self):
+        for lang, unit in (("en", "Power · MW"), ("ka", "სიმძლავრე · მგვტ")):
+            app = AppTest.from_file(APP, default_timeout=90)
+            app.query_params["page"], app.query_params["lang"] = "quality", lang
+            app.run()
+            text = " ".join(m.value for m in app.markdown)
+            self.assertIn(unit, text)
+            self.assertNotIn("unit unconfirmed", text.lower())
+            self.assertNotIn("ერთეული დაუდასტურებელია", text)
 
 
 class UrlFilters(Env):
