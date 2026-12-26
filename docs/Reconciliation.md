@@ -1,0 +1,38 @@
+# Provisional GSE hours and the owner's final workbooks (Issue #35)
+
+Status: experimental. Nothing here is scheduled or applied to the production database by a
+workflow. Units, demand definition and hour convention stay UNCONFIRMED (docs/Source-Discovery.md).
+
+## Sources kept apart
+- **Provisional**: means of the 20 grid slots of a complete hour from GSE's 3-minute files
+  (channel `gse`), latest received version of each slot. GSE publishes no hourly file
+  (docs/Source-Discovery.md, section 4), so hours are derived, for both groupings: `end`
+  ((h-1):03..h:00) and `start` ((h-1):00..(h-1):57, the GSE website's own table). No gap is
+  filled, no value rounded. `src/reconcile.py: provisional()`.
+- **Final**: the owner's workbook, validated by `src/ingest.py`, imported by
+  `python -m src.pgstore import --archive data/processed/demand.csv --dataset historical`
+  (same file twice = no-op; a changed value = new version, old ones kept).
+
+## Storage (db/004_provisional.sql, owner applies)
+- `provisional_hourly`: insert-only; key includes the sha256 of the 20 slot values, so a
+  revised GSE slot adds a row and an identical derivation is a no-op. `as_of` = latest receipt.
+- `provisional_current`: latest derivation per hour and convention (readable by the app,
+  as it is derived from GSE data the app already shows).
+- `canonical_hourly`: per convention, the final value wherever one exists, else provisional,
+  with `status`. A later provisional row cannot displace a final value. **No grant** to the
+  public app or the Actions writer: it contains the owner's private values.
+- As-of evaluation keeps using receipt times on raw records (src/compare_live.py,
+  src/research_da.py); stored forecasts and their inputs are never rewritten.
+
+## Every 3-4 months (owner)
+1. Put the new workbook in `data/raw/gse/` (never in Git); `python -m src.manifest --check`.
+2. `python src/ingest.py`, then the `pgstore import` command above.
+3. `python -m src.reconcile report 120` on the owner console: overlap hours, mean difference,
+   MAE, RMSE, maximum and "exactly equal" counts for each convention. The convention with
+   (near-)exact equality is evidence for Q3; a systematic difference is evidence of a different
+   perimeter (Q1). The report prints aggregates only: do not paste it into a public log.
+4. Quarantine or threshold rules are not applied automatically: they need the owner's decision.
+
+## Not done (owner decisions)
+- Applying db/004 to Supabase and scheduling `reconcile.store` after each sync.
+- Choosing the convention and perimeter rule for the canonical series.
