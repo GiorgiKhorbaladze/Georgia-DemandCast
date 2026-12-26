@@ -93,9 +93,10 @@ def canonical(finals, prov, approved=False):
     return out
 
 
-def overlap(finals, prov):
-    """Differences provisional - final on hours present in both (MW as stored; unit UNCONFIRMED)."""
-    keys = sorted(set(finals) & set(prov))
+def overlap(finals, prov, qualified=None):
+    """Differences provisional - final on hours present in both (MW as stored; unit UNCONFIRMED).
+    qualified=True / False restricts to qualified / unqualified provisional hours; None = all."""
+    keys = sorted(k for k in set(finals) & set(prov) if qualified is None or prov[k]["qualified"] is qualified)
     d = [prov[k]["value"] - float(finals[k]) for k in keys]
     if not d:
         return {"hours": 0}
@@ -106,27 +107,34 @@ def overlap(finals, prov):
             "exact_equal": sum(1 for x in d if x == 0)}
 
 
-def report(finals, provs):
-    """Text: per convention, overlap statistics; final-only and provisional-only hour counts.
-    Interpretation (which convention, whether perimeters match) is left to the owner."""
-    lines = ["Final vs provisional overlap (aggregate only; units and conventions UNCONFIRMED).", ""]
-    lines.append("| convention | overlap h | days | mean diff | MAE | RMSE | max abs | MAE % of mean | exactly equal |")
-    lines.append("|---|---|---|---|---|---|---|---|---|")
+def _rows(finals, provs, qualified):
+    out = []
     for c in CONVENTIONS:
-        o = overlap(finals, provs[c])
+        o = overlap(finals, provs[c], qualified)
         if not o["hours"]:
-            lines.append(f"| {c} | 0 | 0 | - | - | - | - | - | - |")
+            out.append(f"| {c} | 0 | 0 | - | - | - | - | - | - |")
             continue
-        lines.append(f"| {c} | {o['hours']} | {o['days']} | {o['mean_diff']:+.3f} | {o['mae']:.3f} | {o['rmse']:.3f} | "
-                     f"{o['max_abs']:.3f} | {o['mae_pct_of_mean']:.3f} | {o['exact_equal']} |")
+        out.append(f"| {c} | {o['hours']} | {o['days']} | {o['mean_diff']:+.3f} | {o['mae']:.3f} | {o['rmse']:.3f} | "
+                   f"{o['max_abs']:.3f} | {o['mae_pct_of_mean']:.3f} | {o['exact_equal']} |")
+    return out
+
+
+def report(finals, provs):
+    """Text: per convention, overlap statistics on QUALIFIED provisional hours (primary alignment
+    evidence) and, separately, on unqualified ones; sample sizes; hour counts. Interpretation
+    (which convention, whether perimeters match) is left to the owner."""
+    head = ["| convention | overlap h | days | mean diff | MAE | RMSE | max abs | MAE % of mean | exactly equal |",
+            "|---|---|---|---|---|---|---|---|---|"]
+    lines = ["Final vs provisional overlap (aggregate only; units, conventions and the quality rule UNCONFIRMED).",
+             "'Qualified' = all 20 slots ACT: a PROVISIONAL rule (GSE does not document its QUALITY codes).", "",
+             "PRIMARY alignment evidence - qualified provisional hours only:", *head, *_rows(finals, provs, True), "",
+             "Secondary - unqualified provisional hours (not alignment evidence):", *head, *_rows(finals, provs, False), ""]
     for c in CONVENTIONS:
         q = sum(1 for v in provs[c].values() if v["qualified"])
-        lines.append(f"- {c}: provisional hours {len(provs[c])}, qualified (all 20 slots ACT) {q}")
-    for c in CONVENTIONS:
-        lines.append(f"- {c}: provisional-only hours {len(set(provs[c]) - set(finals))}, "
-                     f"final-only hours {len(set(finals) - set(provs[c]))}")
-    lines.append("- Canonical series uses the final value wherever one exists; no threshold or quarantine "
-                 "rule is applied automatically (owner decision).")
+        lines.append(f"- {c}: provisional hours {len(provs[c])} (qualified {q}, unqualified {len(provs[c]) - q}); "
+                     f"provisional-only {len(set(provs[c]) - set(finals))}, final-only {len(set(finals) - set(provs[c]))}")
+    lines.append("- Finals enter the canonical series only for a grouping with an owner-approved final_mappings row "
+                 "(empty by default); no threshold or quarantine rule is applied automatically (owner decision).")
     return "\n".join(lines)
 
 

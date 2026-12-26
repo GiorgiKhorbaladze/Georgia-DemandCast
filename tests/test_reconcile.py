@@ -74,7 +74,22 @@ class Reconcile(unittest.TestCase):
         self.assertAlmostEqual(o["max_abs"], 89.0)
         text = rc.report(finals, {"end": {}, "start": p})
         self.assertIn("| end | 0 |", text)
-        self.assertIn("provisional-only hours 12", text)
+        self.assertIn("provisional-only 12", text)
+        self.assertNotIn("wherever", text)
+        self.assertIn("PROVISIONAL rule", text)
+
+    def test_qualified_and_unqualified_overlap_are_separate(self):
+        p = rc.provisional(recs(quality=lambda t: "SUB" if t.hour < 3 else "ACT"), ["2026-12-20"], NOW, "start")
+        finals = {("2026-12-20", h): 1000.0 + h - 1 for h in range(1, 7)}
+        finals["2026-12-20", 1] = 900.0                     # unqualified hour with a large difference
+        q, u = rc.overlap(finals, p, True), rc.overlap(finals, p, False)
+        self.assertEqual((q["hours"], q["exact_equal"], q["mae"]), (3, 3, 0.0))
+        self.assertEqual((u["hours"], u["exact_equal"]), (3, 2))
+        self.assertEqual(rc.overlap(finals, p)["hours"], 6)
+        text = rc.report(finals, {"end": {}, "start": p})
+        primary = text.split("Secondary")[0]
+        self.assertIn("| start | 3 | 1 | +0.000 | 0.000 |", primary)       # the 100 MW gap is not primary evidence
+        self.assertIn("qualified 21, unqualified 3", text)
 
 
 @unittest.skipUnless(DSN, "DEMANDCAST_TEST_PG_DSN not set")

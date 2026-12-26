@@ -34,10 +34,12 @@ workflow. Units, demand definition and hour convention stay UNCONFIRMED (docs/So
 ## Every 3-4 months (owner)
 1. Put the new workbook in `data/raw/gse/` (never in Git); `python -m src.manifest --check`.
 2. `python src/ingest.py`, then the `pgstore import` command above.
-3. `python -m src.reconcile report 120` on the owner console: overlap hours, mean difference,
-   MAE, RMSE, maximum and "exactly equal" counts for each convention. The convention with
-   (near-)exact equality is evidence for Q3; a systematic difference is evidence of a different
-   perimeter (Q1). The report prints aggregates only: do not paste it into a public log.
+3. `python -m src.reconcile report 120` on the owner console: per convention, overlap hours,
+   days, mean difference, MAE, RMSE, maximum and "exactly equal" counts, first on QUALIFIED
+   provisional hours only (the primary alignment evidence), then separately on unqualified
+   ones. "Qualified" (all 20 slots ACT) is a provisional rule. Near-exact equality on qualified
+   hours is evidence for Q3; a systematic difference is evidence of a different perimeter
+   (Q1); small samples are evidence of neither. Aggregates only: never paste into a public log.
 4. Quarantine or threshold rules are not applied automatically: they need the owner's decision.
 
 ## Not done (owner decisions)
