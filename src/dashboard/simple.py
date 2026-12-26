@@ -36,8 +36,8 @@ def mark_holidays(fig, start, end, ka=True):
 
 
 def holiday_note(ka):
-    st.caption(T(ka, "ფერადი ზოლი - უქმე დღე (შრომის კოდექსი, მ. 20, და მთავრობის ერთჯერადი გადაწყვეტილებები). სია დადასტურებულია მფლობელის მიერ.",
-                 "Shaded band - public holiday (Labour Code, Art. 20, and one-off government days off). The list is confirmed by the owner."))
+    st.caption(T(ka, "ფერადი ზოლი - უქმე დღე (შრომის კოდექსი, მ. 20, და მთავრობის ერთჯერადი გადაწყვეტილებები).",
+                 "Shaded band - public holiday (Labour Code, Art. 20, and one-off government days off)."))
 
 
 def _no_store(ka):
@@ -64,7 +64,7 @@ def overview(ctx):
     items = []
     if live.get("latest_value") is not None:
         slot = str(live.get("latest_slot", "")).replace("T", " ")
-        items.append((T(ka, "ახლა · GSE", "Now · GSE"), fmt(live["latest_value"]),
+        items.append((T(ka, "ახლა · სსე", "Now · GSE"), fmt(live["latest_value"]),
                       T(ka, "მგვტ", "MW") + (" · " + slot[-5:] if slot else "")))
     today = [d for d in da.get("days", []) if d["date"] == str(_today())]
     if today:
@@ -222,7 +222,7 @@ def plan_fact(ctx):
     from src.compare_live import MAX_DAYS, metrics
     ka = ctx.ka
     st.subheader(T(ka, "გეგმა და ფაქტი", "Plan vs actual"))
-    st.caption(T(ka, "GSE-ის დღით ადრე გეგმა (სამიზნე დღის დაწყებამდე მიღებული ვერსია) და ფაქტობრივი საათობრივი მოხმარება.",
+    st.caption(T(ka, "სსე-ის დღით ადრე გეგმა (სამიზნე დღის დაწყებამდე მიღებული ვერსია) და ფაქტობრივი საათობრივი მოხმარება.",
                  "GSE's day-ahead plan (the version received before the target day began) against actual hourly consumption."))
     if not ctx.dsn:
         _no_store(ka)
@@ -236,7 +236,7 @@ def plan_fact(ctx):
     _metric_cards(ka, metrics(frame.plan, frame.actual))
     fig = go.Figure()
     fig.add_scatter(x=frame.time, y=frame.actual, name=T(ka, "ფაქტი", "Actual"), line=dict(color=WHITE, width=2.5))
-    fig.add_scatter(x=frame.time, y=frame.plan, name=T(ka, "GSE-ის გეგმა", "GSE plan"), line=dict(color=TEAL, width=2, dash="dot"))
+    fig.add_scatter(x=frame.time, y=frame.plan, name=T(ka, "სსე-ის გეგმა", "GSE plan"), line=dict(color=TEAL, width=2, dash="dot"))
     mark_holidays(fig, pd.Timestamp(start), pd.Timestamp(end), ka)
     fig.update_yaxes(title_text=unit_label(ka))
     chart(style(fig, T(ka, "გეგმა და ფაქტი, საათობრივად", "Plan and actual, hourly"), 420), "pf_main")
@@ -272,14 +272,14 @@ def forecast_fact(ctx):
             base = frame.drop_duplicates("time").sort_values("time")
             fig.add_scatter(x=base.time, y=base.actual, name=T(ka, "ფაქტი", "Actual"), line=dict(color=WHITE, width=2.5))
             if lead == "da":
-                fig.add_scatter(x=base.time, y=base.plan, name=T(ka, "GSE-ის გეგმა", "GSE plan"), line=dict(color=TEAL, width=2, dash="dot"))
+                fig.add_scatter(x=base.time, y=base.plan, name=T(ka, "სსე-ის გეგმა", "GSE plan"), line=dict(color=TEAL, width=2, dash="dot"))
             rows = []
             for i, m in enumerate(chosen):
                 part = frame[frame.model == m]
                 fig.add_scatter(x=part.time, y=part.forecast, name=m, line=dict(color=COLORS[(i + 1) % len(COLORS)], width=1.6))
                 rows.append({T(ka, "მოდელი", "Model"): m, **metrics(part.forecast, part.actual)})
             if lead == "da":
-                rows.append({T(ka, "მოდელი", "Model"): T(ka, "GSE-ის გეგმა", "GSE plan"), **metrics(base.plan, base.actual)})
+                rows.append({T(ka, "მოდელი", "Model"): T(ka, "სსე-ის გეგმა", "GSE plan"), **metrics(base.plan, base.actual)})
             mark_holidays(fig, pd.Timestamp(start), pd.Timestamp(end), ka)
             fig.update_yaxes(title_text=unit_label(ka))
             chart(style(fig, T(ka, "პროგნოზი და ფაქტი", "Forecast and actual"), 440), "ff_main")

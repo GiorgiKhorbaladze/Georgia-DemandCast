@@ -121,9 +121,9 @@ def status_badges(ctx):
         items.append((T(ka, f"ბოლო დაკვირვებიდან {lag} დღე", f"{lag} days since last observation"), "warn" if lag > 2 else "ok"))
     live = ctx.live or {}
     if live.get("latest_slot"):
-        items.append(("GSE · " + live["latest_slot"].replace("T", " ") + " · UTC+4", "ok" if live["state"] == "ok" else "warn"))
+        items.append((T(ka, "სსე · ", "GSE · ") + live["latest_slot"].replace("T", " ") + " · UTC+4", "ok" if live["state"] == "ok" else "warn"))
     else:
-        items.append((T(ka, "GSE-ის მიმდინარე მონაცემები მიუწვდომელია", "GSE live data unavailable"), "off"))
+        items.append((T(ka, "სსე-ის მიმდინარე მონაცემები მიუწვდომელია", "GSE live data unavailable"), "off"))
     if not ctx.ops:
         items.append((T(ka, "გაცემული პროგნოზები: არ არის", "Issued forecasts: none"), "off"))
     items.append((T(ka, "სიმძლავრე · მგვტ", "Power · MW"), "ok"))
@@ -254,9 +254,9 @@ LIVE_STATES = {
 def direct_summary(ctx):
     feed, ka = ctx.live, ctx.ka
     if feed.get("latest_value") is None:
-        st.info(T(ka, "GSE-ის ბოლო ჩანაწერი ვერ მივიღეთ.", "Latest GSE observation unavailable."))
+        st.info(T(ka, "სსე-ის ბოლო ჩანაწერი ვერ მივიღეთ.", "Latest GSE observation unavailable."))
         return
-    title = T(ka, "GSE · ბოლო 3-წუთიანი ჩანაწერი", "GSE · latest 3-minute observation")
+    title = T(ka, "სსე · ბოლო 3-წუთიანი ჩანაწერი", "GSE · latest 3-minute observation")
     if feed["state"] == "stale":
         st.warning(T(ka, "ჩანაწერი მოძველებულია", "Stale observation"))
     st.metric(title, str(feed["latest_value"]) + " MW")
@@ -269,7 +269,7 @@ def live_section(ctx):
     """Live hourly means from the read-only store bridge. Research display: the 3-minute series
     is not confirmed to match the historical demand definition, and the hour convention is UNCONFIRMED."""
     ka = ctx.ka
-    st.markdown("##### " + T(ka, "ოპერატიული მონაცემები (GSE, 3-წუთიანი → საათური)", "Live data (GSE, 3-minute → hourly)"))
+    st.markdown("##### " + T(ka, "ოპერატიული მონაცემები (სსე, 3-წუთიანი → საათური)", "Live data (GSE, 3-minute → hourly)"))
     feed = ctx.live or {"state": "missing", "hours": []}
     ka_text, en_text, level = LIVE_STATES.get(feed["state"], LIVE_STATES["unreadable"])
     items = [(T(ka, ka_text, en_text), level)]
@@ -281,7 +281,7 @@ def live_section(ctx):
     badges(items)
     if feed.get("direct"):
         direct_summary(ctx)
-        st.caption(T(ka, "წყარო - GSE-ის 3-წუთიანი ექსპორტი. ერთი ჩანაწერი საათობრივ საშუალოს არ წარმოადგენს.",
+        st.caption(T(ka, "წყარო - სსე-ის 3-წუთიანი ექსპორტი. ერთი ჩანაწერი საათობრივ საშუალოს არ წარმოადგენს.",
                      "Source - GSE 3-minute export. A single observation is not an hourly mean."))
         return
     if not feed["hours"]:
@@ -298,7 +298,7 @@ def live_section(ctx):
     shown = hours[["date", "hour_label", "mean", "slots", "complete", "channels"]].copy()
     shown["channels"] = shown.channels.map(lambda c: ", ".join(f"{k}:{v}" for k, v in c.items()))
     st.dataframe(shown.iloc[::-1], hide_index=True)
-    st.caption(T(ka, f"წყარო: GSE-ის 3-წუთიანი ექსპორტი (სარეზერვო: Pipeworx); მიღების დრო (UTC): {feed.get('latest_received_utc', '-')}. "
+    st.caption(T(ka, f"წყარო: სსე-ის 3-წუთიანი ექსპორტი (სარეზერვო: Pipeworx); მიღების დრო (UTC): {feed.get('latest_received_utc', '-')}. "
                      "საათის კონვენცია (ბოლოს მთავრდება) და ისტორიულ არქივთან თანხვედრა დადასტურებული არ არის; გამოტოვებული სლოტები არ ივსება.",
                  f"Source: GSE 3-minute export (failover: Pipeworx); received (UTC): {feed.get('latest_received_utc', '-')}. "
                  "Hour convention ('end') and equivalence with the historical archive are UNCONFIRMED; missing slots are never filled."))
@@ -307,14 +307,14 @@ def live_section(ctx):
 def gse_day_ahead_section(ctx):
     """GSE's own published day-ahead forecast (not ours), with receipt and source times."""
     ka = ctx.ka
-    st.markdown("##### " + T(ka, "GSE-ის დღით ადრე პროგნოზი (GSE-ის გამოქვეყნებული)", "GSE day-ahead forecast (published by GSE)"))
+    st.markdown("##### " + T(ka, "სსე-ის დღით ადრე პროგნოზი (სსე-ის გამოქვეყნებული)", "GSE day-ahead forecast (published by GSE)"))
     feed = ctx.day_ahead or {"state": "missing", "days": []}
     ka_text, en_text, level = LIVE_STATES.get(feed["state"], LIVE_STATES["unreadable"])
     ka_text = ka_text.replace("ფაქტობრივი ჩანაწერები", "პროგნოზები")
     en_text = en_text.replace("actual records", "forecasts")
     badges([(T(ka, ka_text, en_text), level)])
     if feed.get("direct") and not feed["days"]:
-        st.info(T(ka, "GSE-ის პროგნოზი ვერ მივიღეთ.", "GSE forecast unavailable."))
+        st.info(T(ka, "სსე-ის პროგნოზი ვერ მივიღეთ.", "GSE forecast unavailable."))
         return
     if not feed["days"]:
         return
@@ -323,10 +323,10 @@ def gse_day_ahead_section(ctx):
         fig.add_scatter(x=list(range(1, 25)), y=day["values"], name=day["date"],
                         line=dict(color=[MUTED, COLORS[2], TEAL][k - len(feed["days"]) + 3], width=2))
     fig.update_xaxes(title_text=T(ka, "საათის ნიშნული", "Hour label"), dtick=2)
-    chart(style(fig, T(ka, "საერთო მოხმარება - GSE-ის პროგნოზი", "Total consumption - GSE forecast"), 320), "fc_gse_da")
+    chart(style(fig, T(ka, "საერთო მოხმარება - სსე-ის პროგნოზი", "Total consumption - GSE forecast"), 320), "fc_gse_da")
     last = feed["days"][-1]
     if feed.get("direct"):
-        st.caption(T(ka, "GSE · მიღების დრო (UTC) ", "GSE · received (UTC) ") + last["received_utc"] +
+        st.caption(T(ka, "სსე · მიღების დრო (UTC) ", "GSE · received (UTC) ") + last["received_utc"] +
                    T(ka, " · მგვტ", " · MW"))
         return
     st.caption(T(ka, f"არხი: {last['channel']} · მიღებულია (UTC): {last['received_utc']} · წყაროს დრო: {last['source_last_modified_utc'] or '-'} · ვერსია {last['revision']}. სიმძლავრე - მგვტ.",
@@ -857,21 +857,21 @@ def system_events(ctx):
 # ---------------- 10. Methodology ----------------
 
 METHODOLOGY_KA = """
-**მონაცემები.** ისტორიული საათური არქივი (2021-2025 სრული წლები და 2026 ნაწილობრივი წელი, ფაილის მიხედვით) აგებულია მფლობელის Excel ფაილებიდან `src/ingest.py`-ის წესებით; მნიშვნელობები ინახება ზუსტად, დამრგვალების გარეშე. ყოველ ფაილს აქვს SHA-256. 2026 წლის ფაილის დღიური სვეტი გამოიყენება მხოლოდ საკონტროლოდ.
+**მონაცემები.** საათობრივი არქივი მოიცავს 2021-2025 წლებს სრულად და 2026 წლის ხელმისაწვდომ ნაწილს. ის აგებულია მფლობელის Excel ფაილებიდან. მნიშვნელობები ინახება ზუსტად, დამრგვალების გარეშე, ხოლო თითოეული ფაილის მთლიანობა დაცულია საკონტროლო ჯამით (SHA-256). 2026 წლის ფაილის დღიური ჯამები მხოლოდ შესამოწმებლად გამოიყენება.
 
-**ნაწილობრივი წელი.** ნაწილობრივი წელი სრულ წელს არ ედარება: წლიური ზრდა და CAGR ითვლება მხოლოდ სრულ წლებზე, ხოლო შედარება ხდება იგივე კალენდარული პერიოდით.
+**არასრული წელი.** 2026 წელი 2025 წელს მთლიანად არ ედარება. წლიური ზრდა და საშუალო წლიური ზრდის ტემპი (CAGR) მხოლოდ სრული წლებით ითვლება, ხოლო არასრული წელი წინა წლების იმავე კალენდარულ პერიოდს ედარება.
 
-**სისტემური მოვლენები.** ავარიის თარიღები მფლობელის მიერ დადასტურებულია და ინახება კერძო რეესტრში; საათობრივი საზღვრები მხოლოდ კანდიდატებია (ნორმალურ დღეებთან თანაფარდობის წესი). საათის ნიშნული არ არის მოვლენის დაწყების დრო. ფაქტობრივი მნიშვნელობები არასოდეს იშლება და არ იცვლება; „მოსალოდნელი ნორმალური“ სერია შეფასებაა.
+**ავარიული მოვლენები.** ავარიების თარიღები დადასტურებულია მფლობელის მიერ და ინახება დახურულ რეესტრში. მოვლენის დაწყებისა და დასრულების საათები მხოლოდ სავარაუდოა: ისინი განისაზღვრება ჩვეულებრივ დღეებთან შედარებით. საათის ნომერი მოვლენის ზუსტ დაწყების დროს არ ნიშნავს. ფაქტობრივი მონაცემები არასოდეს იშლება და არ იცვლება, ხოლო „მოსალოდნელი ნორმალური“ მრუდი მხოლოდ შეფასებაა.
 
-**ერთეულები.** სიმძლავრე იზომება მგვტ-ში, ენერგია - მგვტსთ-ში. მოთხოვნის შემადგენლობა და საათის კონვენცია (ნიშნულები 1-24) დადასტურებული არ არის, სანამ არ აისახება `docs/Source-Discovery.md`-ში. ამიტომ საათის ნიშნულები არ გარდაიქმნება საათობრივ დროის ნიშნულებად.
+**ერთეულები.** სიმძლავრე მოცემულია მგვტ-ში, ენერგია - მგვტსთ-ში. რა შედის მოხმარებაში და რომელ საათს აღნიშნავს ნომრები 1-24 (საათის დასაწყისს თუ დასასრულს), ჯერ დოკუმენტურად დადასტურებული არ არის. ამიტომ საათის ნომრებს ზუსტ დროზე არ ვაკონვერტირებთ.
 
-**ანალიტიკა.** ზრდის ტემპები გამოითვლება საათურ საშუალოზე (ნაკიანი წელი არ მოქმედებს). დღესასწაულების სია (python-holidays) გადაუმოწმებელია და ჩართულია მხოლოდ მომხმარებლის მოთხოვნით. უჩვეულო დღეები და საათები მხოლოდ განსახილველად არის მონიშნული.
+**ანალიტიკა.** ზრდის ტემპი ითვლება საათობრივი საშუალოთი, რომ ნაკიანმა წელმა შედეგი არ შეცვალოს. უქმე დღეების სია ეფუძნება შრომის კოდექსის მე-20 მუხლს და მთავრობის ერთჯერად გადაწყვეტილებებს და დადასტურებულია მფლობელის მიერ. უჩვეულო დღეები და საათები მხოლოდ ყურადღების მისაქცევად არის მონიშნული და ავტომატურად არ ითვლება შეცდომად.
 
-**ისტორიული რეიტინგი.** თითოეული დღის 24 მნიშვნელობას ვადარებთ ფაქტს. ხელმისაწვდომად მივიჩნევთ დაკვირვებებს D−2 დღის ჩათვლით. მოდელები დალაგებულია არჩეულ პერიოდში საშუალო აბსოლუტური ცდომილების მიხედვით. ამინდი და GSE-ის პროგნოზი ამ ტესტში არ გამოიყენება.
+**მოდელების ისტორიული შედარება.** თითოეული დღისთვის მოდელის 24 საათობრივ პროგნოზს ფაქტს ვადარებთ. მოდელი იყენებს მხოლოდ იმ მონაცემებს, რომლებიც პროგნოზის დღემდე ორი დღით ადრე (D-2) იქნებოდა ხელმისაწვდომი. მოდელები ლაგდება არჩეულ პერიოდში საშუალო აბსოლუტური ცდომილების მიხედვით. ამ შედარებაში არც ამინდი გამოიყენება და არც სსე-ის პროგნოზი.
 
-**ამინდი.** ამინდის გავლენის ანალიზი ცალკე კვლევაა. ექვსი მოდელის შედარებაში მეტეოროლოგიური მონაცემები არ მონაწილეობს.
+**ამინდი.** ამინდის გავლენა ცალკე კვლევის საგანია. ექვსი მოდელის შედარებაში მეტეოროლოგიური მონაცემები არ მონაწილეობს.
 
-**შეზღუდვები.** ისტორიული ტესტი არ არის ოპერატიული პროგნოზი. პროსპექტული სიზუსტე შეფასდება მხოლოდ რეესტრში გაცემული პროგნოზებით. საწარმოო მოდელის არჩევა და მუდმივი საცავი საჭიროებს CENTRAL-ის თანხმობას.
+**შეზღუდვები.** ისტორიული შედარება ოპერატიული პროგნოზი არ არის. მოდელის რეალური სიზუსტე შეფასდება მხოლოდ წინასწარ გაცემული და რეესტრში დაფიქსირებული პროგნოზებით. საწარმოო მოდელის არჩევისა და მონაცემების მუდმივი შენახვისთვის საჭიროა CENTRAL-ის თანხმობა.
 """
 
 METHODOLOGY_EN = """
