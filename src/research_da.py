@@ -204,7 +204,9 @@ def study(records, snapshots, target_days, all_days, now):
             for h in range(1, 25):
                 a, m3 = hours.get((d, h)), _median3(hours, local(d, h))
                 if a is not None and m3 is not None:
-                    hist[h] = (a, m3, dhdd(temps, local(d, h), cutoff))
+                    # QA #41 P2: each training row uses ITS OWN D-1 cutoff (weather vintage as it
+                    # was when that day would have been forecast), never the current cutoff.
+                    hist[h] = (a, m3, dhdd(temps, local(d, h), issue_time(d)))
             if len(hist) == 24:
                 history[d] = hist
         cands = candidates(hours, temps, day, cutoff, history, records)
