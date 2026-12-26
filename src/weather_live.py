@@ -1,4 +1,7 @@
-"""Hourly Open-Meteo snapshots. For non-commercial display, not an input to issued models."""
+"""Hourly Open-Meteo snapshots (non-commercial use, CC BY 4.0). Each snapshot keeps its receipt time,
+so a model may use only the forecast vintage received before its issue. Owner decision 2026-12-26:
+snapshots may become model inputs; shortwave radiation is collected for a later, separately flagged
+rooftop-solar estimate. No model uses them yet."""
 from datetime import datetime, timezone, timedelta
 from hashlib import sha256
 import json
@@ -10,10 +13,13 @@ from src.weather.openmeteo import REGIONS, TZ, VARIABLES
 from src.live import TBILISI
 
 CITIES = ("tbilisi", "kutaisi", "batumi")
+LIVE_VARIABLES = VARIABLES + ("shortwave_radiation",)
+UNITS = {"temperature_2m": ("°C", -100, 75), "relative_humidity_2m": ("%", 0, 100),
+         "shortwave_radiation": ("W/m²", 0, 1500)}
 URL = "https://api.open-meteo.com/v1/forecast?" + urlencode({
     "latitude": ",".join(str(REGIONS[c][2]) for c in CITIES),
     "longitude": ",".join(str(REGIONS[c][3]) for c in CITIES),
-    "hourly": ",".join(VARIABLES), "timezone": TZ, "forecast_days": 7,
+    "hourly": ",".join(LIVE_VARIABLES), "timezone": TZ, "forecast_days": 7,
 }, safe=",")
 
 
@@ -28,7 +34,8 @@ def validate(data, day):
             raise ValueError("Wrong city")
         if row["utc_offset_seconds"] != 14400 or row["hourly"]["time"] != times:
             raise ValueError("Unexpected local grid")
-        for key, unit, low, high in zip(VARIABLES, ("°C", "%"), (-100, 0), (75, 100)):
+        for key in LIVE_VARIABLES:
+            unit, low, high = UNITS[key]
             values = row["hourly"][key]
             if row["hourly_units"][key] != unit or len(values) != len(times) or not all(
                 type(v) in (float, int) and isfinite(v) and low <= v <= high for v in values
