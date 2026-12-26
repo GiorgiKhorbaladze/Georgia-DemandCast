@@ -76,7 +76,8 @@ def run(conn, model=MODEL, predict=values, prefix="live-v1", days_back=9):
         local = now.astimezone(TBILISI).replace(tzinfo=None)
         days = days_between(local.date() - timedelta(days=days_back), local.date())
         end = (datetime.fromisoformat(days[-1]) + timedelta(days=1)).strftime("%Y-%m-%dT00:00")
-        hours = actuals(conn.execute(LIVE, (days[0], end)).fetchall(), days, now)
+        records = conn.execute(LIVE, (days[0], end)).fetchall()
+        hours = actuals(records, days, now)
         for horizon in HORIZONS:
             if horizon == "day_ahead" and not 8 <= local.hour < 12:
                 continue
@@ -89,7 +90,9 @@ def run(conn, model=MODEL, predict=values, prefix="live-v1", days_back=9):
                                 (horizon, model, cut, boundary.replace(tzinfo=TBILISI))).fetchone()
             if done:
                 continue
-            vals, newest = predict(hours, grid, local)
+            # a predictor flagged `uses_records` also gets the raw 3-minute records and the DB clock
+            vals, newest = (predict(hours, grid, local, records=records, now=now)
+                            if getattr(predict, "uses_records", False) else predict(hours, grid, local))
             if vals is None:
                 print(f"::notice::{model} {horizon}: skipped, live hours incomplete")
                 continue

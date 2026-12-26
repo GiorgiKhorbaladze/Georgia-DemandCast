@@ -17,6 +17,12 @@ on:
       backtest_days:
         description: 'Live XGBoost rolling-origin backtest over this many recent days (0 = off; aggregate metrics only)'
         default: '0'
+      backtest_only:
+        description: 'true = run the requested backtests but issue no experimental forecast (for unmerged branches)'
+        default: 'false'
+      nowcast_backtest_days:
+        description: 'live_nowcast replay over this many recent days (0 = off; aggregate metrics only)'
+        default: '0'
   schedule:
     - cron: '17 * * * *'  # hourly; the collector itself keeps 3-minute slot resolution
 permissions:
@@ -46,7 +52,9 @@ jobs:
         run: pip install -r requirements.txt
       - name: Issue experimental forecasts and collect weather
         if: env.DEMANDCAST_PG_DSN != ''
-        run: python -m src.operations
+        env:
+          BACKTEST_ONLY: ${{ inputs.backtest_only || 'false' }}
+        run: if [ "$BACKTEST_ONLY" != "true" ]; then python -m src.operations; fi
       - name: Collect into a temporary store
         if: env.DEMANDCAST_PG_DSN != ''
         env:
@@ -64,16 +72,28 @@ jobs:
         run: python -m src.pgstore sync-live --sqlite "$RUNNER_TEMP/live.sqlite" >> "$GITHUB_STEP_SUMMARY"
       - name: Issue the live-data experimental model (after the sync, on the freshest hours)
         if: env.DEMANDCAST_PG_DSN != ''
-        run: python -m src.live_model
+        env:
+          BACKTEST_ONLY: ${{ inputs.backtest_only || 'false' }}
+        run: if [ "$BACKTEST_ONLY" != "true" ]; then python -m src.live_model; fi
       - name: Issue the live XGBoost experimental model (Issue #34)
         if: env.DEMANDCAST_PG_DSN != ''
         env:
           BACKTEST_DAYS: ${{ inputs.backtest_days || '0' }}
+          BACKTEST_ONLY: ${{ inputs.backtest_only || 'false' }}
         run: |
           case "$BACKTEST_DAYS" in ''|*[!0-9]*) echo "::error::backtest_days must be a whole number"; exit 1;; esac
           pip install -q -r requirements-live-model.txt
-          python -m src.live_xgb
+          if [ "$BACKTEST_ONLY" != "true" ]; then python -m src.live_xgb; fi
           if [ "$BACKTEST_DAYS" != "0" ]; then python -m src.live_xgb backtest "$BACKTEST_DAYS" >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Issue the live nowcast experimental model
+        if: env.DEMANDCAST_PG_DSN != ''
+        env:
+          NOWCAST_DAYS: ${{ inputs.nowcast_backtest_days || '0' }}
+          BACKTEST_ONLY: ${{ inputs.backtest_only || 'false' }}
+        run: |
+          case "$NOWCAST_DAYS" in ''|*[!0-9]*) echo "::error::nowcast_backtest_days must be a whole number"; exit 1;; esac
+          if [ "$BACKTEST_ONLY" != "true" ]; then python -m src.live_nowcast; fi
+          if [ "$NOWCAST_DAYS" != "0" ]; then python -m src.live_nowcast backtest "$NOWCAST_DAYS" >> "$GITHUB_STEP_SUMMARY"; fi
       - name: Free-tier usage
         if: env.DEMANDCAST_PG_DSN != ''
         run: |
