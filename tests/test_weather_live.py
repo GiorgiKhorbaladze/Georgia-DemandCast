@@ -17,16 +17,19 @@ class Snapshots(unittest.TestCase):
             times = [(self.origin.replace(tzinfo=None) + timedelta(hours=i)).isoformat(timespec="minutes")
                      for i in range(168)]
             self.rows.append(dict(latitude=lat, longitude=lon, utc_offset_seconds=14400,
-                                  hourly_units={"temperature_2m": "°C", "relative_humidity_2m": "%"},
+                                  hourly_units={"temperature_2m": "°C", "relative_humidity_2m": "%",
+                                                "shortwave_radiation": "W/m²"},
                                   hourly={"time": times, "temperature_2m": [10.] * 168,
-                                          "relative_humidity_2m": [50] * 168}))
+                                          "relative_humidity_2m": [50] * 168,
+                                          "shortwave_radiation": [0.] * 168}))
 
     def test_grid_and_units(self):
         wx.validate(self.rows, self.day)
         for rows in (self.rows[::-1], self.rows[:-1], [dict(self.rows[0], utc_offset_seconds=0)] + self.rows[1:]):
             with self.assertRaises(ValueError):
                 wx.validate(rows, self.day)
-        for key, value in (("time", self.day), ("temperature_2m", None), ("relative_humidity_2m", 101)):
+        for key, value in (("time", self.day), ("temperature_2m", None), ("relative_humidity_2m", 101),
+                           ("shortwave_radiation", -1.0)):
             old = self.rows[0]["hourly"][key][0]
             self.rows[0]["hourly"][key][0] = value
             with self.assertRaises(ValueError):
