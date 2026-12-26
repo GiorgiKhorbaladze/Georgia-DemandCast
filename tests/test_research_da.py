@@ -65,6 +65,8 @@ class DayAhead(unittest.TestCase):
         changed = rd.study(later, [], ["2026-12-20"], self.days, self.now)
         for m in rd.MODELS:
             self.assertEqual(base[m].tolist(), changed[m].tolist(), m)
+        for m in ("live_week_ratio", "live_nowcast", "live_xgboost"):
+            self.assertTrue(base[m].notna().all(), m)          # replayed, not silently missing
         self.assertNotEqual(base.actual.tolist(), changed.actual.tolist())
 
     def test_periodic_series_is_exact_for_seasonal_candidates(self):

@@ -20,7 +20,11 @@ Protocol, fixed BEFORE looking at any result of this script (registered 2026-12-
 Candidates (all constants fixed a priori; none is tuned on any period):
 - weekly_naive       y(t - 168 h)
 - median3w           median of y(t - 168 h), y(t - 336 h), y(t - 504 h)
-- week_ratio_r3      weekly_naive x level of the last 3 complete hours (as live_week_ratio)
+- live_week_ratio    the deployed model's own code (src.live_model.values), as of the cutoff
+- live_nowcast       src.live_nowcast.forecast with the 3-minute records received by the cutoff
+- live_xgboost       src.live_xgb.predict_at: trained and fed only on hours complete as of the
+                     cutoff (same receipt cutoff as every other input); missing when too little
+                     history (MIN_ROWS) or a needed hour is absent
 - median3w_bias      median3w x median of (actual / median3w) over the 7 previous complete days
                      (robust level correction; days whose median3w is computable as of the issue)
 - median3w_temp      median3w + b * dHDD, dHDD = HDD of the target's forecast temperature minus the
@@ -46,7 +50,8 @@ FREEZE = date(2026, 12, 27)
 ISSUE_LOCAL = (10, 30)
 H = timedelta(hours=1)
 WEEK = timedelta(hours=168)
-MODELS = ("weekly_naive", "median3w", "week_ratio_r3", "median3w_bias", "median3w_temp")
+MODELS = ("weekly_naive", "median3w", "live_week_ratio", "live_nowcast", "live_xgboost",
+          "median3w_bias", "median3w_temp")
 BASE_T = 18.0
 
 
@@ -73,15 +78,6 @@ def gse_plan(records, day, cutoff):
 def _median3(hours, t):
     vals = [hours.get(k(t - WEEK * n)) for n in (1, 2, 3)]
     return None if None in vals else median(vals)
-
-
-def _r3(hours, cutoff_local):
-    t = cutoff_local.replace(minute=0, second=0, microsecond=0) - H
-    now = [hours.get(k(t - H * i)) for i in range(3)]
-    week = [hours.get(k(t - H * i - WEEK)) for i in range(3)]
-    if None in now or None in week or fsum(week) <= 0:
-        return None
-    return fsum(now) / fsum(week)
 
 
 def temperatures(snapshots):
@@ -123,11 +119,10 @@ def hdd(v):
     return max(0.0, BASE_T - v)
 
 
-def candidates(hours, temps, day, cutoff, history):
+def candidates(hours, temps, day, cutoff, history, records=None):
     """{model: {hour: value}} for target day `day`, inputs as of `cutoff` (aware UTC).
     `history`: {day: {hour: (actual, median3w, dHDD or None)}} of earlier days known at cutoff."""
     cut_local = cutoff.astimezone(TBILISI).replace(tzinfo=None)
-    r3 = _r3(hours, cut_local)
     days_back = sorted(d for d in history if d < day)[-7:]
     ratios = [a / m for d in days_back for a, m, _ in history[d].values() if m]
     bias = median(ratios) if len(days_back) == 7 and ratios else None
@@ -139,13 +134,28 @@ def candidates(hours, temps, day, cutoff, history):
         sxx = fsum(x * x for x, _ in pairs)
         b = fsum(x * y for x, y in pairs) / sxx if sxx > 0 else 0.0
     out = {m: {} for m in MODELS}
+    targets = [local(day, h) for h in range(1, 25)]
+    grid = [(f"{day}/{h}", "forecast") for h in range(1, 25)]
+    from src import live_model, live_nowcast, live_xgb
+    vals, _ = live_model.values(hours, grid, cut_local)
+    if vals is not None:
+        out["live_week_ratio"] = dict(zip(range(1, 25), vals))
+    nc = live_nowcast.forecast(hours, live_nowcast.slots(records or [], cutoff), cut_local, targets)
+    if nc is not None:
+        out["live_nowcast"] = dict(zip(range(1, 25), nc["live_nowcast"]))
+    recent = live_model.last_complete(hours, cut_local)
+    if recent is not None:
+        try:
+            xg = live_xgb.predict_at(hours, recent[0], targets)
+        except ImportError:
+            xg = None                      # xgboost not installed: candidate missing
+        if xg is not None:
+            out["live_xgboost"] = dict(zip(range(1, 25), xg))
     for h in range(1, 25):
         t = local(day, h)
         w1, m3 = hours.get(k(t - WEEK)), _median3(hours, t)
         if w1 is not None:
             out["weekly_naive"][h] = w1
-            if r3 is not None:
-                out["week_ratio_r3"][h] = w1 * r3
         if m3 is None:
             continue
         out["median3w"][h] = m3
@@ -185,7 +195,7 @@ def study(records, snapshots, target_days, all_days, now):
                     hist[h] = (a, m3, dhdd(temps, local(d, h), cutoff))
             if len(hist) == 24:
                 history[d] = hist
-        cands = candidates(hours, temps, day, cutoff, history)
+        cands = candidates(hours, temps, day, cutoff, history, records)
         same, final = gse_plan(records, day, cutoff), gse_plan(records, day, hour_start(day, 1).astimezone(timezone.utc))
         for h in range(1, 25):
             rows.append({"day": day, "hour": h, "actual": truth.get((day, h)),
