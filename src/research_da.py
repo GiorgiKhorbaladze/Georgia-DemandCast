@@ -28,6 +28,8 @@ Candidates (all constants fixed a priori; none is tuned on any period):
 - live_xgboost       src.live_xgb.predict_at: trained and fed only on hours complete as of the
                      cutoff (same receipt cutoff as every other input); missing when too little
                      history (MIN_ROWS) or a needed hour is absent
+- live_sarimax       src.live_sarimax.predict_at (pre-registered 2026-12-26, added after the
+                     first runs of this study; its own spec is fixed in that module)
 - median3w_bias      median3w x median of (actual / median3w) over the 7 previous complete days
                      (robust level correction; days whose median3w is computable as of the issue)
 - median3w_temp      median3w + b * dHDD, dHDD = HDD of the target's forecast temperature minus the
@@ -53,7 +55,7 @@ FREEZE = date(2026, 12, 27)
 ISSUE_LOCAL = (10, 30)
 H = timedelta(hours=1)
 WEEK = timedelta(hours=168)
-MODELS = ("weekly_naive", "median3w", "live_week_ratio", "live_nowcast", "live_xgboost",
+MODELS = ("weekly_naive", "median3w", "live_week_ratio", "live_nowcast", "live_xgboost", "live_sarimax",
           "median3w_bias", "median3w_temp")
 BASE_T = 18.0
 
@@ -154,6 +156,13 @@ def candidates(hours, temps, day, cutoff, history, records=None):
             xg = None                      # xgboost not installed: candidate missing
         if xg is not None:
             out["live_xgboost"] = dict(zip(range(1, 25), xg))
+        try:
+            from src import live_sarimax
+            sx = live_sarimax.predict_at(hours, recent[0], targets)
+        except ImportError:
+            sx = None                      # statsmodels not installed: candidate missing
+        if sx is not None:
+            out["live_sarimax"] = dict(zip(range(1, 25), sx))
     for h in range(1, 25):
         t = local(day, h)
         w1, m3 = hours.get(k(t - WEEK)), _median3(hours, t)
