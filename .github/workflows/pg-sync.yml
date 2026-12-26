@@ -14,6 +14,9 @@ on:
       max_fetch:
         description: 'Cap on GSE slot downloads (480 per day; 30 days needs 15000)'
         default: '3000'
+      forecast_days:
+        description: 'Days of GSE day-ahead plan files to re-fetch before today (one file per day)'
+        default: '7'
       backtest_days:
         description: 'Live XGBoost rolling-origin backtest over this many recent days (0 = off; aggregate metrics only)'
         default: '0'
@@ -54,10 +57,12 @@ jobs:
           # repeats are no-ops (channel, kind, key, content_sha256), so overlap is free.
           DAYS: ${{ inputs.days || '1' }}
           MAX_FETCH: ${{ inputs.max_fetch || '3000' }}
+          FORECAST_DAYS: ${{ inputs.forecast_days || '7' }}
         run: |
           case "$DAYS" in *[!0-9.]*) echo "::error::days must be a number"; exit 1;; esac
           case "$MAX_FETCH" in ''|*[!0-9]*) echo "::error::max_fetch must be a whole number"; exit 1;; esac
-          python -m src.live.collect collect --days "$DAYS" --max-fetch "$MAX_FETCH" --forecast-days 7 --pipeworx-calls 3 \
+          case "$FORECAST_DAYS" in ''|*[!0-9]*) echo "::error::forecast_days must be a whole number"; exit 1;; esac
+          python -m src.live.collect collect --days "$DAYS" --max-fetch "$MAX_FETCH" --forecast-days "$FORECAST_DAYS" --pipeworx-calls 3 \
             --db "$RUNNER_TEMP/live.sqlite" --status "$RUNNER_TEMP/status.json" --report "$RUNNER_TEMP/report.json"
       - name: Append to PostgreSQL
         if: env.DEMANDCAST_PG_DSN != ''
