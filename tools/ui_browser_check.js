@@ -41,6 +41,12 @@ async function measure(p) {
       if (await p.locator('[data-testid="stException"]').count()) fails.push(`${where}: app exception`);
       const over = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       if (over > 1) fails.push(`${where}: horizontal overflow ${over}px`);
+      const clash = await p.evaluate(() => { let n = 0; for (const l of document.querySelectorAll('[role="tablist"]')) {
+          const ts = [...l.querySelectorAll('[role="tab"]')];
+          for (const t of ts) if (t.scrollWidth > t.clientWidth + 1) n++;             // label clipped or spilling
+          for (let i = 1; i < ts.length; i++) if (ts[i].getBoundingClientRect().left < ts[i - 1].getBoundingClientRect().right - 1) n++; }
+        return n; });
+      if (clash) fails.push(`${where}: ${clash} overlapping/clipped tab label(s)`);
       const plot = p.locator('[data-testid="stPlotlyChart"]').first();
       if (await plot.count()) { await plot.hover(); await p.waitForTimeout(300); }   // reveal the modebar
       let items = await measure(p);

@@ -110,6 +110,7 @@ label[data-testid="stRadioOption"], [data-testid="stToggle"] label, [data-testid
 [data-testid="stTooltipHoverTarget"]
   {{min-width: 44px !important; min-height: 44px !important; display: inline-flex !important; align-items: center;
    justify-content: center; box-sizing: border-box;}}
+.stTabs [role="tab"] {{flex-shrink: 0; white-space: nowrap;}}
 [data-testid="stExpander"] summary {{min-height: 44px; display: flex; align-items: center;}}
 button[aria-label^="Remove"], [aria-label="Clear all"],
 [data-baseweb="select"] [role="button"] {{min-width: 44px !important; min-height: 44px !important;
