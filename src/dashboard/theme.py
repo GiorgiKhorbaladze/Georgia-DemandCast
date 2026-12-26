@@ -110,6 +110,11 @@ label[data-testid="stRadioOption"], [data-testid="stToggle"] label, [data-testid
 [data-testid="stTooltipHoverTarget"]
   {{min-width: 44px !important; min-height: 44px !important; display: inline-flex !important; align-items: center;
    justify-content: center; box-sizing: border-box;}}
+[data-testid="stExpander"] summary {{min-height: 44px; display: flex; align-items: center;}}
+button[aria-label^="Remove"], [aria-label="Clear all"],
+[data-baseweb="select"] [role="button"] {{min-width: 44px !important; min-height: 44px !important;
+  display: inline-flex !important; align-items: center; justify-content: center;}}
+[data-baseweb="tag"] {{min-height: 44px;}}
 .modebar-btn {{min-width: 44px; min-height: 44px; display: inline-flex !important; align-items: center; justify-content: center;}}
 [data-testid="stHeaderActionElements"] {{display: none;}}  /* 16 px heading anchors: not needed for navigation */
 :focus-visible {{outline: 2px solid {TEXT} !important; outline-offset: 2px;}}
@@ -135,7 +140,7 @@ def weekdays(ka):
 
 
 def unit_label(ka):
-    return T(ka, "სიმძლავრე (მგვტ)", "Power (MW)")
+    return T(ka, "მნიშვნელობა (ერთეული დაუდასტურებელია)", "Value (unit unconfirmed)")
 
 
 def apply_css():
@@ -263,10 +268,40 @@ def show_gaps(fig):
     return fig
 
 
+def figure_table(fig):
+    """The figure's plotted points as a long table (series, x, y): the accessible twin of the chart.
+    Built from the trace data itself, so the table and the chart cannot disagree."""
+    import pandas as pd
+    parts = []
+    for i, tr in enumerate(fig.data):
+        name = tr.name if getattr(tr, "name", None) else f"series {i + 1}"
+        if getattr(tr, "type", None) == "heatmap":
+            z = [list(r) for r in tr.z] if tr.z is not None else []
+            xs = list(tr.x) if tr.x is not None else list(range(len(z[0]) if z else 0))
+            ys = list(tr.y) if tr.y is not None else list(range(len(z)))
+            parts.append(pd.DataFrame([{"series": name, "x": xs[c], "y": ys[r], "value": z[r][c]}
+                                       for r in range(len(z)) for c in range(len(z[r]))]))
+            continue
+        x, y = getattr(tr, "x", None), getattr(tr, "y", None)
+        if y is None and x is None:
+            continue
+        y = list(y) if y is not None else [None] * len(x)
+        x = list(x) if x is not None else list(range(len(y)))
+        if getattr(tr, "orientation", None) == "h":
+            x, y = y, x
+        parts.append(pd.DataFrame({"series": name, "x": x, "value": y}))
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=["series", "x", "value"])
+
+
 def chart(fig, key=None):
+    ka = st.session_state.get("_dc_ka", True)
+    table = figure_table(fig)                         # before gap breaks: the source points only
     show_gaps(fig)
-    localize_dates(fig, st.session_state.get("_dc_ka", True))
+    localize_dates(fig, ka)
     st.plotly_chart(fig, key=key, config={"displaylogo": False, "responsive": True})
+    if not table.empty:
+        with st.expander(T(ka, "გრაფიკის მონაცემები (ცხრილი)", "Chart data (table)"), expanded=False):
+            st.dataframe(table, hide_index=True, key=f"{key}_parity" if key else None)
 
 
 def card(label, value, note=""):

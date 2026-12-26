@@ -65,7 +65,7 @@ def overview(ctx):
     if live.get("latest_value") is not None:
         slot = str(live.get("latest_slot", "")).replace("T", " ")
         items.append((T(ka, "ახლა · სსე", "Now · GSE"), fmt(live["latest_value"]),
-                      T(ka, "მგვტ", "MW") + (" · " + slot[-5:] if slot else "")))
+                      T(ka, "ერთეული დაუდასტურებელია", "unit unconfirmed") + (" · " + slot[-5:] if slot else "")))
     today = [d for d in da.get("days", []) if d["date"] == str(_today())]
     if today:
         values = today[0]["values"]

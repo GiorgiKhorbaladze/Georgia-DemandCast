@@ -49,7 +49,7 @@ def show(dsn, ka, page):
         if df.empty:
             st.info(t("შესადარებელი საათები ჯერ არ დაგროვილა.", "No matched hours yet."))
         else:
-            report = df.groupby(["model","model_version"]).agg(hours=("hour","size"),DemandCast_MAE_MW=("demandcast_ae","mean"),GSE_MAE_MW=("gse_ae","mean"))
+            report = df.groupby(["model","model_version"]).agg(hours=("hour","size"),DemandCast_MAE=("demandcast_ae","mean"),GSE_MAE=("gse_ae","mean"))
             st.dataframe(report.round(2))
             st.download_button("CSV · DemandCast / GSE", df.to_csv(index=False), "matched.csv")
         return
@@ -74,7 +74,7 @@ def show(dsn, ka, page):
     data = data[data.model.isin(picked)]
     if data.empty:
         return
-    unit = "MWh" if h=="m12" else "MW"
+    unit = t("ერთეული დაუდასტურებელია", "unit unconfirmed")
     st.caption(t("მოდელები იყენებენ მხოლოდ საათობრივ არქივს. მიმდინარე ინტერვალი (nowcast) სიზუსტის შეფასებიდან გამორიცხულია.",
                  "Archive-only models. Current intervals (nowcasts) are excluded from scoring."))
     fig=go.Figure()

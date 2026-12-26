@@ -82,7 +82,7 @@ class Heatmap(unittest.TestCase):
         self.assertEqual(fig.layout.xaxis.type, "category")
 
 
-class App(unittest.TestCase):
+class Env(unittest.TestCase):
     def setUp(self):
         self.temp = TemporaryDirectory()
         folder = Path(self.temp.name)
@@ -98,6 +98,8 @@ class App(unittest.TestCase):
         self.env.stop()
         self.temp.cleanup()
 
+
+class App(Env):
     def test_language_survives_reload_via_url(self):
         app = AppTest.from_file(APP, default_timeout=60)
         app.query_params["lang"] = "en"
@@ -136,3 +138,76 @@ class App(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Persistence(Env):
+    def test_filter_survives_leaving_and_revisiting_a_page(self):
+        app = AppTest.from_file(APP, default_timeout=60)
+        app.query_params["page"] = "consumption"
+        app.run()
+        radios = [r for r in app.radio if r.key and r.key not in ("page",)]
+        self.assertTrue(radios, "consumption page has a keyed filter")
+        r = radios[0]
+        key, before = r.key, r.value
+        r.set_value(r.index != len(r.options) - 1 and "day" or "hour").run()
+        new = app.radio(key=key).value
+        self.assertNotEqual(new, before)
+        app.sidebar.radio(key="page").set_value("overview").run()
+        app.sidebar.radio(key="page").set_value("consumption").run()
+        self.assertEqual(app.radio(key=key).value, new)
+        self.assertFalse(app.exception)
+
+
+class Parity(unittest.TestCase):
+    def test_table_matches_chart_points(self):
+        from src.dashboard.theme import figure_table
+        t = list(pd.date_range("2026-12-01", periods=4, freq="h"))
+        fig = go.Figure([go.Scatter(x=t, y=[1.5, 2.25, 3, 4], name="a"), go.Bar(x=["x", "y"], y=[7, 8], name="b"),
+                         go.Heatmap(z=[[1, 2], [3, 4]], x=["m1", "m2"], y=["2023", "2024"], name="h")])
+        tab = figure_table(fig)
+        self.assertEqual(tab[tab.series == "a"].value.tolist(), [1.5, 2.25, 3, 4])
+        self.assertEqual(tab[tab.series == "b"].value.tolist(), [7, 8])
+        h = tab[tab.series == "h"]
+        self.assertEqual(h[(h.x == "m2") & (h.y == "2023")].value.tolist(), [2])
+
+    def test_table_has_no_gap_rows(self):
+        from src.dashboard.theme import figure_table, show_gaps
+        t = list(pd.date_range("2026-12-01", periods=5, freq="h"))
+        del t[2]
+        fig = go.Figure(go.Scatter(x=t, y=[1, 2, 4, 5], mode="lines"))
+        before = figure_table(fig)
+        show_gaps(fig)
+        self.assertEqual(before.value.tolist(), [1, 2, 4, 5])
+
+
+class EveryChartHasATable(Env):
+    def test_each_route(self):
+        total = 0
+        for key, _, _ in PAGES:
+            app = AppTest.from_file(APP, default_timeout=90)
+            app.query_params["page"] = key
+            app.run()
+            self.assertFalse(app.exception, key)
+            charts = len(app.get("plotly_chart"))
+            tables = [e for e in app.expander if e.label in ("Chart data (table)", "გრაფიკის მონაცემები (ცხრილი)")]
+            self.assertEqual(charts, len(tables), key)
+            total += charts
+        self.assertGreater(total, 5)                       # the check is not vacuous
+
+
+class UnitNotClaimed(Env):
+    def test_no_route_claims_mw(self):
+        import re
+        for lang in ("en", "ka"):
+            for key, _, _ in PAGES:
+                app = AppTest.from_file(APP, default_timeout=90)
+                app.query_params["page"], app.query_params["lang"] = key, lang
+                app.run()
+                texts = [e.value for kind in ("markdown", "caption", "info", "warning", "subheader") for e in getattr(app, kind)]
+                texts += [m.label + str(m.value) for m in app.metric]
+                blob = " ".join(map(str, texts))
+                self.assertIsNone(re.search(r"\bMWh?\b|მგვტ", blob), f"{lang} {key}")
+        app = AppTest.from_file(APP, default_timeout=90)
+        app.query_params["page"], app.query_params["lang"] = "quality", "en"
+        app.run()
+        self.assertIn("Unit · unconfirmed", " ".join(m.value for m in app.markdown))
