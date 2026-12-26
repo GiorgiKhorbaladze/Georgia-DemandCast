@@ -47,9 +47,3 @@ workflow. Units, demand definition and hour convention stay UNCONFIRMED (docs/So
 - Choosing the convention and perimeter rule (a `final_mappings` row) and the quality rule.
 - Scheduled incremental collection into `provisional_hourly`, missing-hour monitoring and the
   remaining Issue #35 criteria: this PR does not complete the issue.
-
-## Owner workbook layout (observed structure only, 2026-12-26)
-
-A structure-only inventory of the owner's 2021-2025 workbooks is held privately outside Git (no values, no hashes in this repository). It records an observed layout only: month sheets `01`-`12`; a row-2 header `პერიოდი`, `0`, `1`…`24`, `Max`, `Min`; column C holds `=SUM(D:AA)/1000` per row. This is not evidence of the source unit, the demand perimeter or the meaning of hour labels, which stay UNCONFIRMED.
-
-An unapproved candidate mapping (sheet + day to date, columns `1`…`24` to hour labels, values kept exact; the `0`, `Max` and `Min` columns not imported) is part of the private handoff. It enables nothing: `final_mappings` stays empty and no import runs until the owner confirms unit, perimeter, hour convention and grouping.
