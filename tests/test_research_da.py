@@ -87,6 +87,24 @@ class DayAhead(unittest.TestCase):
         self.assertEqual(f1.median3w_temp.tolist(), f2.median3w_temp.tolist())
         self.assertFalse(f1.median3w_temp.isna().all())
 
+    def test_training_rows_use_their_own_weather_vintage(self):
+        """QA #41 P2: a snapshot received after a historical day's own cutoff cannot change the fit."""
+        snaps, t = [], datetime(2026, 11, 20)
+        while t < datetime(2026, 12, 21):
+            snaps.append(snapshot(t, 5.0 + 0.7 * (t.day % 5)))   # target dHDD != 0
+            t += timedelta(hours=6)
+        recs = [(kind, key, stamp, [v[0] + 15.0 * (datetime.fromisoformat(key).day % 4)])
+                 for kind, key, stamp, v in self.recs]          # actual != median3w, so b is fitted
+        base = rd.study(recs, snaps, ["2026-12-20"], self.days, self.now)
+        # revision of 2026-12-15 hours received 2026-12-16 03:00: after that day's own cutoff
+        # (2026-12-14 10:30) but before the target's cutoff (2026-12-19 10:30)
+        rev = snaps + [(datetime(2026, 12, 16, 3, tzinfo=TBILISI),
+                        {"data": [{"hourly": {"time": [(datetime(2026, 12, 15) + timedelta(hours=i)).isoformat(timespec="minutes")
+                                                       for i in range(24)], "temperature_2m": [-30.0] * 24}}] * 3})]
+        changed = rd.study(recs, rev, ["2026-12-20"], self.days, self.now)
+        self.assertFalse(base.median3w_temp.isna().all())
+        self.assertEqual(base.median3w_temp.tolist(), changed.median3w_temp.tolist())
+
     def test_weather_version_is_the_latest_received_by_the_cutoff(self):
         """Owner 2026-12-26: max received_utc <= cutoff; a later version is invisible."""
         t = datetime(2026, 12, 20, 14)
