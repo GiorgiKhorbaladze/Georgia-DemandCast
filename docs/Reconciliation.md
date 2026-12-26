@@ -18,9 +18,16 @@ workflow. Units, demand definition and hour convention stay UNCONFIRMED (docs/So
   revised GSE slot adds a row and an identical derivation is a no-op. `as_of` = latest receipt.
 - `provisional_current`: latest derivation per hour and convention (readable by the app,
   as it is derived from GSE data the app already shows).
-- `canonical_hourly`: per convention, the final value wherever one exists, else provisional,
-  with `status`. A later provisional row cannot displace a final value. **No grant** to the
-  public app or the Actions writer: it contains the owner's private values.
+- Quality: every slot's GSE QUALITY code is kept (`quality` = counts per code, part of the
+  digest, so a code-only revision is a new row). `qualified` = all 20 slots ACT: a provisional
+  rule, because GSE does not document its codes; other hours are stored and flagged.
+- `final_mappings`: empty by default. One row per grouping the owner approved, with the match
+  rule, approver and date.
+- `reconcile_candidates`: final and provisional side by side for both groupings, no decision.
+- `canonical_hourly`: a final value only for a grouping with an approved mapping, otherwise the
+  provisional value (`provisional` or `provisional_unqualified`). A later provisional row cannot
+  displace an applied final. **No grant** of either view to the public app or the Actions
+  writer: they contain the owner's private values.
 - As-of evaluation keeps using receipt times on raw records (src/compare_live.py,
   src/research_da.py); stored forecasts and their inputs are never rewritten.
 
@@ -35,4 +42,6 @@ workflow. Units, demand definition and hour convention stay UNCONFIRMED (docs/So
 
 ## Not done (owner decisions)
 - Applying db/004 to Supabase and scheduling `reconcile.store` after each sync.
-- Choosing the convention and perimeter rule for the canonical series.
+- Choosing the convention and perimeter rule (a `final_mappings` row) and the quality rule.
+- Scheduled incremental collection into `provisional_hourly`, missing-hour monitoring and the
+  remaining Issue #35 criteria: this PR does not complete the issue.
