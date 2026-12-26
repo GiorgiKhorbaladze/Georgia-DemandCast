@@ -259,3 +259,13 @@ class MetricsTable(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GeorgianDates(unittest.TestCase):
+    def test_date_axes_have_no_english_month_names_in_georgian(self):
+        import plotly.graph_objects as go
+        from src.dashboard.theme import localize_dates
+        fig = localize_dates(go.Figure(go.Scatter(x=["2026-12-01", "2026-12-02"], y=[1, 2])), True)
+        self.assertEqual(fig.layout.xaxis.tickformat, "%d.%m.%Y")
+        self.assertIsNone(localize_dates(go.Figure(go.Scatter(x=["2026-12-01"], y=[1])), False).layout.xaxis.tickformat)
+        self.assertIsNone(localize_dates(go.Figure(go.Bar(x=[1, 2], y=[1, 2])), True).layout.xaxis.tickformat)

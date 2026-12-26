@@ -162,7 +162,32 @@ def style(fig, title=None, height=380, legend=True):
     return fig
 
 
+_LANG = {"ka": True}
+
+
+def set_language(ka):
+    """Called once per run by app.py; chart() needs it for date axes."""
+    _LANG["ka"] = bool(ka)
+
+
+def _is_date(values):
+    try:
+        first = next(iter(values))
+    except (StopIteration, TypeError):
+        return False
+    return hasattr(first, "year") or (isinstance(first, str) and len(first) >= 10 and first[4] == "-" and first[7] == "-")
+
+
+def localize_dates(fig, ka):
+    """Plotly writes month names in English on date axes (no Georgian locale is loaded), so in
+    Georgian mode date ticks and hovers become numeric (dd.mm.yyyy): no English month name."""
+    if ka and any(getattr(tr, "x", None) is not None and _is_date(tr.x) for tr in fig.data):
+        fig.update_xaxes(tickformat="%d.%m.%Y", hoverformat="%d.%m.%Y %H:%M")
+    return fig
+
+
 def chart(fig, key=None):
+    localize_dates(fig, _LANG["ka"])
     st.plotly_chart(fig, key=key, config={"displaylogo": False, "responsive": True})
 
 
