@@ -85,6 +85,17 @@ class DayAhead(unittest.TestCase):
         self.assertEqual(f1.median3w_temp.tolist(), f2.median3w_temp.tolist())
         self.assertFalse(f1.median3w_temp.isna().all())
 
+    def test_weather_version_is_the_latest_received_by_the_cutoff(self):
+        """Owner 2026-12-26: max received_utc <= cutoff; a later version is invisible."""
+        t = datetime(2026, 12, 20, 14)
+        temps = rd.temperatures([snapshot(datetime(2026, 12, 19, 2), 1.0), snapshot(datetime(2026, 12, 19, 8), 2.0),
+                                 snapshot(datetime(2026, 12, 19, 5), 3.0), snapshot(datetime(2026, 12, 19, 12), 9.0)])
+        cutoff = rd.issue_time("2026-12-20")                        # 2026-12-19 10:30 local
+        self.assertEqual(rd.forecast_temp(temps, t, cutoff), 2.0)   # 08:00 version, not 12:00 or 05:00
+        self.assertIsNone(rd.forecast_temp(temps, t, datetime(2026, 12, 18, tzinfo=timezone.utc)))
+        past = datetime(2026, 12, 19, 6)                            # reference hour before the cutoff
+        self.assertEqual(rd.short_lead_temp(temps, past, cutoff), 3.0)   # latest received by its start
+
     def test_scores_use_common_hours_and_split_on_freeze(self):
         recs = self.recs + [plan(d, datetime.fromisoformat(d) - timedelta(hours=16), 1500.0)
                             for d in ("2026-12-19", "2026-12-20")]

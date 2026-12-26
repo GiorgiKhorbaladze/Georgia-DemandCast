@@ -24,8 +24,10 @@ Candidates (all constants fixed a priori; none is tuned on any period):
 - median3w_bias      median3w x median of (actual / median3w) over the 7 previous complete days
                      (robust level correction; days whose median3w is computable as of the issue)
 - median3w_temp      median3w + b * dHDD, dHDD = HDD of the target's forecast temperature minus the
-                     mean HDD of the three reference hours (each from the earliest-received snapshot
-                     that still forecast that hour, i.e. the shortest-lead forecast known at issue),
+                     mean HDD of the three reference hours. Target hour: the snapshot with the latest
+                     received_utc <= issue cutoff. Reference (past) hours: the snapshot with the latest
+                     received_utc <= min(cutoff, that hour's start), i.e. the shortest-lead FORECAST of
+                     it, so target and references are both forecasts, not one forecast vs analysis.
                      HDD = max(0, 18 - T), T = mean of Tbilisi, Kutaisi, Batumi. b is fitted by
                      least squares on the 14 previous days available at issue (walk-forward, needs
                      >= 7 days); otherwise the candidate is missing that day.
@@ -103,16 +105,18 @@ def temperatures(snapshots):
 
 
 def forecast_temp(temps, t, cutoff):
-    """T forecast for hour start `t` (value labelled at t) from the latest snapshot received by cutoff."""
+    """T forecast for hour start `t` (value labelled at t) from the snapshot with the latest
+    received_utc <= cutoff."""
     known = [(r, v) for r, v in temps.get(t, []) if r <= cutoff]
-    return max(known)[1] if known else None
+    return max(known, key=lambda e: e[0])[1] if known else None
 
 
 def short_lead_temp(temps, t, cutoff):
-    """For a past hour: the earliest-received snapshot that still covered it before it began, known by cutoff."""
+    """For a past hour: the latest snapshot received by both the cutoff and the hour's start (the
+    shortest-lead forecast of it)."""
     start = t.replace(tzinfo=TBILISI).astimezone(timezone.utc)
     known = [(r, v) for r, v in temps.get(t, []) if r <= cutoff and r <= start]
-    return max(known)[1] if known else None   # the latest received before the hour = shortest lead
+    return max(known, key=lambda e: e[0])[1] if known else None
 
 
 def hdd(v):
