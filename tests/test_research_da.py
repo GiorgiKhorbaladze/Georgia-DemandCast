@@ -108,6 +108,15 @@ class DayAhead(unittest.TestCase):
         text = rd.report(f)
         self.assertIn("DEVELOPMENT", text)
         self.assertIn("HOLDOUT", text)
+        self.assertIn("06:30 UTC", text)
+        self.assertIn("Not GSE's official issuance time", text)
+        lines = rd.receipts([("2026-12-20", datetime(2026, 12, 19, 9, tzinfo=TBILISI), None),
+                             ("2026-12-20", datetime(2026, 12, 19, 15, tzinfo=TBILISI), None),
+                             ("2026-12-21", datetime(2026, 12, 20, 13, tzinfo=TBILISI),
+                              datetime(2026, 12, 20, 12, 40, tzinfo=TBILISI))], ["2026-12-20", "2026-12-21"])
+        joined = "\n".join(lines)
+        self.assertIn("first receipt by the cutoff (-13.5 h): 1", joined)
+        self.assertIn("min -15.0, median -13.0, max -11.0", joined)
 
 
 if __name__ == "__main__":

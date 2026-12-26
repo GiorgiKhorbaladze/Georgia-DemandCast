@@ -2,8 +2,11 @@
 GSE day-ahead plan on the same hours, with the same actuals, as of the same issue time.
 
 Protocol, fixed BEFORE looking at any result of this script (registered 2026-12-26, FREEZE below):
-- Target day D, all 24 hour labels. Issue time: D-1 at ISSUE_LOCAL (Tbilisi), inside the
-  08:00-12:00 day-ahead window. Every input is rebuilt from records RECEIVED by that moment
+- Target day D, all 24 hour labels. Study cutoff: D-1 at ISSUE_LOCAL = 10:30 Tbilisi (06:30 UTC),
+  a research choice inside DemandCast's 08:00-12:00 day-ahead window. It is NOT GSE's official
+  issuance time, which is unconfirmed; the report lists when GSE plan files were actually received
+  (and their source Last-Modified), so the claim is limited to "both forecasts with the data
+  available at the 10:30 cutoff"; operational issuance-time alignment is unconfirmed. Every input is rebuilt from records RECEIVED by that moment
   (GSE 3-minute actuals, GSE plan files, Open-Meteo snapshots); nothing later is used.
 - GSE plan: the latest version received before our issue time ("same cutoff"), and separately
   the latest received before D starts ("GSE final") for reference. Our superiority is judged
@@ -224,8 +227,36 @@ def score(frame, cols):
     return out, len(common), len(days)
 
 
-def report(frame):
-    lines = ["Fixed day-ahead study (replay; issue D-1 %02d:%02d local; registered 2026-12-26)." % ISSUE_LOCAL, ""]
+def receipts(rows, target_days):
+    """Markdown lines on GSE plan file timing: rows (key, received_utc, source_last_modified_utc)."""
+    import pandas as pd
+    out = ["GSE plan files (kind 'forecast'), per target day D: first receipt and source Last-Modified,"
+           " local time relative to D 00:00 (negative = on D-1).", ""]
+    f = pd.DataFrame(rows, columns=["day", "received", "modified"])
+    f = f[f.day.isin(target_days)]
+    if f.empty:
+        return out + ["- none in the window"]
+    def rel(day, stamp):
+        if stamp is None or pd.isna(stamp):
+            return None
+        return (stamp.astimezone(TBILISI).replace(tzinfo=None) - datetime.fromisoformat(day)) / H
+    first = f.groupby("day").apply(lambda g: rel(g.name, g.received.min()))
+    mod = f.groupby("day").apply(lambda g: rel(g.name, g.modified.dropna().min()) if g.modified.notna().any() else None)
+    cut = -(24 - ISSUE_LOCAL[0] - ISSUE_LOCAL[1] / 60)
+    out.append(f"- days with a plan file: {first.size}; first receipt by the cutoff ({cut:+.1f} h): {(first <= cut).sum()}")
+    out.append(f"- first receipt, hours from D 00:00: min {first.min():+.1f}, median {first.median():+.1f}, max {first.max():+.1f}")
+    m = mod.dropna()
+    if len(m):
+        out.append(f"- source Last-Modified of the first version: min {m.min():+.1f}, median {m.median():+.1f}, "
+                   f"max {m.max():+.1f} ({len(m)} days)")
+    out.append(f"- versions per day: median {f.groupby('day').size().median():.0f}, max {f.groupby('day').size().max()}")
+    return out
+
+
+def report(frame, receipt_lines=()):
+    lines = ["Fixed day-ahead study (replay, registered 2026-12-26). Study cutoff: D-1 %02d:%02d Tbilisi "
+             "(UTC+4) = D-1 %02d:%02d UTC. Not GSE's official issuance time (unconfirmed)."
+             % (*ISSUE_LOCAL, ISSUE_LOCAL[0] - 4, ISSUE_LOCAL[1]), "", *receipt_lines, ""]
     lines.append(f"Target days: {frame.day.nunique()}; with a same-cutoff GSE plan: "
                  f"{frame.dropna(subset=['gse_same']).day.nunique()}; with GSE final: "
                  f"{frame.dropna(subset=['gse_final']).day.nunique()}.")
@@ -271,12 +302,14 @@ def main(argv=None):
         all_days = days_between(today - timedelta(days=back + 28), today)
         end = (datetime.fromisoformat(all_days[-1]) + timedelta(days=1)).strftime("%Y-%m-%dT00:00")
         records = conn.execute(LIVE, (all_days[0], end)).fetchall()
+        receipt_rows = conn.execute("SELECT key, received_utc, source_last_modified_utc FROM demandcast.scoring_live "
+                                    "WHERE kind='forecast' AND key >= %s", (all_days[0],)).fetchall()
         snapshots = conn.execute("SELECT received_utc, payload FROM demandcast.weather_snapshots "
                                  "WHERE received_utc >= %s", (now - timedelta(days=back + 28),)).fetchall()
     targets = [d for d in days_between(today - timedelta(days=back), today - timedelta(days=1))]
     frame = study(records, snapshots, targets, all_days, now)
     print(f"Weather snapshots read: {len(snapshots)}.")
-    print(report(frame))
+    print(report(frame, receipts(receipt_rows, targets)))
 
 
 if __name__ == "__main__":
