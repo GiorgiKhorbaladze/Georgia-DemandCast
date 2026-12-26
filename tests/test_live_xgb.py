@@ -74,11 +74,37 @@ class LiveXGBoost(unittest.TestCase):
     def test_learns_a_level_shift_the_ratio_misses(self):
         """Weekly ratio lags a steady drift; the correction should cut the error."""
         origins = [T0 + timedelta(days=24) + H * 6 * k for k in range(8)]
-        frame = live_xgb.backtest(self.hours, origins)
+        frame = live_xgb.backtest(lambda o: self.hours, self.hours, origins)
         self.assertEqual(frame.origin.nunique(), 8)
         mae = {m: (frame[m] - frame.actual).abs().mean() for m in ("live_xgboost", "live_week_ratio", "weekly_naive")}
         self.assertLess(mae["live_xgboost"], mae["weekly_naive"])
         self.assertLess(mae["live_xgboost"], mae["live_week_ratio"])
+
+    def test_backtest_inputs_ignore_later_corrections(self):
+        """QA #36 (P2): a correction known only later changes the score, never inputs or training."""
+        origins = [T0 + timedelta(days=24)]
+        revised = dict(self.hours)
+        for k in range(-30, 30):                       # hours before and after the origin, revised later
+            t = origins[0] + H * k
+            revised[key(t)] = self.hours[key(t)] + 400.0
+        base = live_xgb.backtest(lambda o: self.hours, self.hours, origins)
+        later = live_xgb.backtest(lambda o: self.hours, revised, origins)
+        self.assertEqual(base.live_xgboost.tolist(), later.live_xgboost.tolist())
+        self.assertEqual(base.weekly_naive.tolist(), later.weekly_naive.tolist())
+        self.assertNotEqual(base.actual.tolist(), later.actual.tolist())
+
+    def test_as_of_uses_records_received_by_the_origin(self):
+        from src.live import TBILISI
+        slot = timedelta(minutes=3)
+        recs, t = [], datetime(2026, 12, 1) + slot
+        while t <= datetime(2026, 12, 2):
+            recs.append(("actual", t.strftime("%Y-%m-%dT%H:%M"), (t + timedelta(minutes=1)).replace(tzinfo=TBILISI), [1000.0]))
+            t += slot
+        recs.append(("actual", "2026-12-01T10:03", datetime(2026, 12, 1, 20, tzinfo=TBILISI), [1600.0]))  # late revision
+        hours_at = live_xgb.as_of(recs, ["2026-12-01", "2026-12-02"])
+        self.assertEqual(hours_at(datetime(2026, 12, 1, 15))[key(datetime(2026, 12, 1, 10))], 1000.0)
+        self.assertEqual(hours_at(datetime(2026, 12, 1, 21))[key(datetime(2026, 12, 1, 10))], 1030.0)
+        self.assertNotIn(key(datetime(2026, 12, 1, 16)), hours_at(datetime(2026, 12, 1, 15)))
 
     def test_values_hook_uses_the_grid(self):
         from src import pgstore
