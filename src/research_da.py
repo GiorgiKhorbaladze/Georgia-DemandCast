@@ -274,8 +274,13 @@ def report(frame, receipt_lines=()):
                     res, n, nd = score(part, ["gse_same", m])
                     if n:
                         g, c = res["gse_same"], res[m]
-                        lines.append(f"- {m}: {n} h / {nd} full days, MAE {c['MAE']:.1f} vs GSE {g['MAE']:.1f}, "
-                                     f"bias {c['bias']:+.1f} vs {g['bias']:+.1f}")
+                        lines.append(f"- {m}: {n} common h / {nd} full days, MAE {c['MAE']:.1f} vs GSE {g['MAE']:.1f}, "
+                                     f"RMSE {c['RMSE']:.1f} vs {g['RMSE']:.1f}, bias {c['bias']:+.1f} vs {g['bias']:+.1f}"
+                                     + (" (fewer than 7 full days: no conclusion)" if nd < 7 else ""))
+                    else:
+                        lines.append(f"- {m}: 0 common hours - model {int(part[m].notna().sum())} h, GSE same-cutoff "
+                                     f"{int(part.gse_same.notna().sum())} h, actual {int(part.actual.notna().sum())} h, "
+                                     f"model and GSE together {int((part[m].notna() & part.gse_same.notna()).sum())} h")
                 continue
             res, n, nd = score(part, cols)
             lines.append(f"{label}: {n} common hours, {nd} full days")

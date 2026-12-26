@@ -109,6 +109,10 @@ class DayAhead(unittest.TestCase):
         self.assertIn("DEVELOPMENT", text)
         self.assertIn("HOLDOUT", text)
         self.assertIn("06:30 UTC", text)
+        for m in rd.MODELS:                                         # every model has its own pairwise line
+            self.assertIn(f"- {m}: ", text)
+        self.assertIn("- median3w_temp: 0 common hours - model 0 h", text)
+        self.assertIn("fewer than 7 full days: no conclusion", text)
         self.assertIn("Not GSE's official issuance time", text)
         lines = rd.receipts([("2026-12-20", datetime(2026, 12, 19, 9, tzinfo=TBILISI), None),
                              ("2026-12-20", datetime(2026, 12, 19, 15, tzinfo=TBILISI), None),
