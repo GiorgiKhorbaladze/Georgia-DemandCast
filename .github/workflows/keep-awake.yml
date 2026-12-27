@@ -1,0 +1,21 @@
+name: keep-app-awake
+# Visits the public Streamlit app twice a day so it does not go to sleep.
+# Public repo: GitHub Actions minutes are free. No secrets, no data written.
+on:
+  schedule:
+    - cron: "17 4 * * *"
+    - cron: "17 16 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm install --no-save playwright@1.63.0 && npx playwright install --with-deps chromium
+      - run: node tools/wake_app.js https://georgia-demandcast.streamlit.app/
