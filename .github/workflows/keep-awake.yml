@@ -1,0 +1,24 @@
+name: keep-app-awake
+# Visits the public Streamlit app every 6 hours so it does not go to sleep.
+# Streamlit Community Cloud sleeps apps after 12 h without traffic:
+#   https://docs.streamlit.io/deploy/streamlit-community-cloud/manage-your-app
+# Standard GitHub-hosted runners are free for public repositories:
+#   https://docs.github.com/en/actions/concepts/billing-and-usage
+# No secrets, no data written.
+on:
+  schedule:
+    - cron: "17 */6 * * *"   # every 6 h; Tbilisi 04:17, 10:17, 16:17, 22:17
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm install --no-save playwright@1.63.0 && npx playwright install --with-deps chromium
+      - run: node tools/wake_app.js https://georgia-demandcast.streamlit.app/

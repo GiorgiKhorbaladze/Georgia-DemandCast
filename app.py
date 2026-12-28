@@ -5,6 +5,7 @@ from pathlib import Path
 import streamlit as st
 
 from src.dashboard.pages import MAIN_PAGES, PAGES, RENDER, Context
+from src.dashboard import theme
 from src.dashboard.theme import T, apply_css, author_card, brand, hero
 from src import datasource
 from src.live import dashboard_feed, status_view
@@ -15,6 +16,7 @@ st.set_page_config(page_title="Georgia DemandCast", page_icon="⚡", layout="wid
 apply_css()
 brand()
 ka = st.sidebar.radio("Language / ენა", ["ქართული", "English"], horizontal=True) == "ქართული"
+theme.set_language(ka)
 keys = [key for key, _, _ in PAGES]
 wanted = st.query_params.get("page", "overview")
 page = st.sidebar.radio(T(ka, "გვერდი", "Page"), keys, index=keys.index(wanted) if wanted in keys else 0,
