@@ -2,14 +2,18 @@
 any workflow and not shown on the site.
 
 Pre-registered specification (2026-12-26, fixed before any result; not tuned):
-- endog: the last WINDOW_DAYS x 24 hourly values up to the origin hour `newest` (hour END
-  grouping, src/compare_live.py); missing hours stay NaN (the Kalman filter skips them).
+- endog: the last WINDOW_DAYS x 24 hourly values up to the origin hour `newest`, as built by
+  src/compare_live.py; missing hours stay NaN (the Kalman filter skips them).
 - exog: the value one week earlier, y(t - 168 h); every target needs it, so the lead is at most
   168 h and day-ahead is covered. No weather: archived forecasts are too short a history.
 - order (1, 0, 0), seasonal (0, 1, 1, 24), trend none; MLE with at most MAXITER iterations.
 - Missing forecast (None) when fewer than MIN_OBS observed hours, an exog value is missing,
   the fit fails or does not converge, or any output is non-finite or negative. CPU: one fit per origin, about a second on 504 points.
-Units and the hour convention stay UNCONFIRMED (docs/Source-Discovery.md).
+Hour keys: (day, label h) with label h = GSE index h-1, the one-hour interval starting at
+(h-1):00 Asia/Tbilisi (owner-confirmed rule). Each hourly value is the mean of that hour's 20
+three-minute GSE slots; the slot-to-hour grouping (src/live/hourly.py, "end") is an
+experimental choice that the owner rule does not settle. Values are hourly mean power in MW,
+used as stored (docs/Source-Discovery.md, section 4b).
 """
 import warnings
 from datetime import timedelta
