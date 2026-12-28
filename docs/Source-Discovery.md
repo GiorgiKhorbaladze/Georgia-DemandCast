@@ -1,7 +1,8 @@
 # Milestone 1 - Source discovery and governance
 
-Status: **partial**. Workbook structure and integrity are verified. Unit, demand definition
-and hour-interval convention are **UNCONFIRMED** and stay so until documentary evidence is
+Status: **partial**. Workbook structure and integrity are verified. Display units and the
+hour-label rule are owner-specified (section 4b); the official composition of the demand series
+and the meaning of GSE quality codes stay **UNCONFIRMED** until documentary evidence is
 recorded here. Questions that need the data provider, the public GSE site or the owner are
 open and listed with what would close them. External data that has not been verified is
 not used.
@@ -13,9 +14,9 @@ sizes: those stay in the owner's private environment (SECURITY.md; CLAUDE.md).
 
 | Item | Status | Evidence so far |
 |---|---|---|
-| Unit of hourly values | **UNCONFIRMED** | No unit appears anywhere in the workbooks. The daily column equals the hourly sum divided by 1000; this is internal arithmetic only and identifies no unit |
-| Demand definition (what is included) | **UNCONFIRMED** | No definition in the workbooks or the package |
-| Hour-interval convention (meaning of labels 1-24, time zone) | **UNCONFIRMED** | Labels 1-24 are kept as source labels. Every day has 24 values, so no clock change appears in the data; that alone does not establish the convention |
+| Unit of hourly values | **OWNER-SPECIFIED** (2026-12-13) | MW for hourly average power and live demand; MWh for energy over complete hours (section 4b). No provider document is stored here |
+| Demand definition (what is included) | Target **OWNER-CONFIRMED**; composition **UNCONFIRMED** | Target: GSE's published consumption series, exactly as published (section 4b). Which components it includes is not documented |
+| Hour-interval convention (meaning of labels 1-24, time zone) | **OWNER-CONFIRMED** (2026-12-26) | A label marks the start of a one-hour interval, Asia/Tbilisi; GSE index 0 = 00:00-01:00; hour label h = GSE index h-1 (section 4b). No provider document is stored here |
 | Publication rights (GSE public sources) | **OWNER-CONFIRMED / CLEARED** (2026-12-26) | Project owner confirmed that the relevant GSE demand data are publicly available and that GSE agrees to their use in this project. Scope: GSE public sources only (section 4a). Not covered: owner/private workbooks, Pipeworx relay, visibility changes. No written GSE document is stored in this repository |
 | Revision practice | **UNCONFIRMED** | Unknown; any change to a registered file is now detected (section 5) |
 | 2026 coverage | **NOT SUPPLIED** | No 2026 workbook; a new file is reported as `unregistered` until authorized |
@@ -63,8 +64,8 @@ before these hours are treated as equivalent to earlier ones in training or eval
 | # | Question | What closes it |
 |---|---|---|
 | Q1 | Demand definition: inclusion of transmission and distribution losses, exports, generator own use, pumping, consumption in Abkhazia, large direct consumers | Written definition from the provider |
-| Q2 | Unit of the hourly values and of the daily column | Provider documentation |
-| Q3 | Hour convention and time zone of labels 1-24 | Provider documentation |
+| Q2 | Unit | Owner-specified MW/MWh (section 4b); provider documentation would add written evidence |
+| Q3 | Hour convention and time zone of labels 1-24 | Owner-confirmed rule (section 4b); provider documentation would add written evidence |
 | Q4 | Rights to publish the series, derived statistics and forecasts | GSE public sources: owner-confirmed 2026-12-26 (section 4a). Private workbooks: still open |
 | Q5 | Revision practice and how revisions are announced | Provider practice |
 | Q6 | Origin of the non-integer values (section 2) | Provider explanation |
@@ -86,8 +87,8 @@ from UNCONFIRMED.
 | Hourly values | same component | The website's hourly table averages the 20 three-minute files named HH:00 ... HH:57 for hour HH (hour-START grouping, missing tie-line slots counted as 0), rounds to 2 decimals and labels the downloaded sheet „მგვტ.სთ“ | That this is GSE's official hourly method. DemandCast keeps both groupings (docs/Live-Channels.md, item 6), never fills gaps and does not round |
 | Terms | site footer (`admin.gse.com.ge/api/{ka,en}/translations`, key `rights`) | „GSE. ყველა უფლება დაცულია“ / "GSE. All rights reserved." No terms-of-use or open-data page in the site menu (`api/ka/menu`); „კონტრაქტის პირობები“ (id 35) concerns procurement | Any permission to republish values. "All rights reserved" is not a licence |
 
-Consequences: unit, demand definition and hour convention stay UNCONFIRMED, for the owner's
-workbooks and officially. The public display of GSE values rests on the owner's decision
+Consequences: the public website evidence alone does not confirm unit, demand definition or
+hour convention; the owner decisions in section 4b, not this evidence, set the unit and hour rule. The public display of GSE values rests on the owner's decision
 (docs/Release-v1.md, "Publishing real data"; PR #25), not on a stated licence. Note that the
 website groups hours by START while DemandCast's experimental live models use hour END
 (src/compare_live.py); which matches the owner's archive is open (Q3). ESCO, Geostat and GNERC
@@ -129,23 +130,24 @@ Display hourly average power and live demand in MW and energy over complete hour
 - the Pipeworx relay (stays excluded from public display);
 - any change to repository or app visibility, which remains a separate owner decision.
 
-**Still UNCONFIRMED, unaffected by this record:** the unit, the demand perimeter, the hour convention (including the workbook `0` column), the official forecast cutoff and the quality-code meaning.
+**Still open, unaffected by this record:** the official composition of the demand series and the meaning of GSE quality codes. Unit, hour rule, target series and cutoff are recorded as owner decisions in section 4b.
 
 **Attribution (to show wherever GSE values are displayed or exported):** „წყარო: სს „საქართველოს სახელმწიფო ელექტროსისტემა“ (სსე), gse.com.ge“ / "Source: Georgian State Electrosystem (GSE), gse.com.ge". Exports keep the source file name, the received time (UTC) and the source modified time where available.
 
 **Provenance:** each stored GSE record keeps the channel, the received time (UTC), the source last-modified time and a content hash. Forecast versions are insert-only. DemandCast forecasts are issued immutably and scored prospectively only.
 
-## 4b. Owner decisions record (2026-12-26)
+## 4b. Owner decisions record (2026-12-26, corrected)
 
 | Item | Decision | Status |
 |---|---|---|
-| Display units | MW for power and live demand; MWh for energy over complete hours | **Owner-specified;** applied in the UI in #46 on the owner's explicit "კი, გააკეთე". Source-file metadata (e.g. the workbook daily-total formula) is not treated as proof of a unit and is recorded separately |
-| Hour-label convention | Owner: a label marks the **start** of a one-hour interval, Asia/Tbilisi; "0 = 00:00-01:00" | **Owner-confirmed as a counting rule.** It does **not** explain the owner workbooks: there, column C is headed `0` but holds a daily-total formula (`=SUM(D:AA)/1000`), and the hourly values are in D:AA headed `1`-`24`. Workbook column `0` is therefore **not** an 00:00-01:00 value. Open: does the 0-01 rule refer to the GSE live timestamps / first interval while column C is a daily total, and how do workbook columns `1`-`24` map to clock intervals (to be confirmed with GSE or the owner)? `final_mappings` stays empty until then |
-| Day-ahead forecast cutoff | Issued before 17:00 Asia/Tbilisi on D-1 | **Owner-confirmed;** applied to the research study in #49 on the owner's explicit "კი, გააკეთე". Replaces the research-only 10:30 assumption for the official day-ahead comparison |
-| db/004 (provisional hours schema) | - | **Pending explicit authorization.** Additive schema change (no data deletion found), but still a schema change: not applied; `PROVISIONAL_SYNC_APPROVED` stays off |
+| Target series | GSE's publicly published consumption series, **exactly as published** | **Owner-confirmed.** No component is added or removed, and no generation + import - export formula is built |
+| Series composition | Unknown | **Open.** Which components the published series includes (losses, own use, pumping, direct consumers, territorial scope) is still to be clarified with GSE |
+| Units | MW for power and live demand; MWh for energy over complete hours | **Owner-specified.** Applied in the UI in #46 |
+| Hour-label rule | A label marks the **start** of a one-hour interval, Asia/Tbilisi; GSE index 0 = 00:00-01:00; hour label h = GSE index h-1 | **Owner-confirmed** |
+| Day-ahead forecast cutoff | D-1 17:00 Asia/Tbilisi | **Owner-confirmed;** applied to the research study in #49 |
+| Quality-code rule | Unknown | **Open.** The provisional working rule (all 20 slots ACT) stays labelled provisional |
 | final_mappings | Unknown | **Open.** Stays empty; finals do not replace provisional values |
-| Quality rule | Unknown | **Open.** The provisional working rule (all 20 slots ACT) stays labelled provisional |
+| db/004 (provisional hours schema) | - | **Pending explicit authorization.** Not applied; `PROVISIONAL_SYNC_APPROVED` stays off |
 | Prospective holdout | Recommended protocol (not owner-approved) | Shadow test over **30 eligible days**. Start only once the daily issue archive and GSE forecast vintages received in advance are stored reliably. Models and metrics are frozen beforehand; no tuning during the holdout; comparison only on common issue origins and targets. No start date is set. No superiority claim before results |
-| Repository/app visibility | Public | **Owner decision 2026-12-26**, explicit; supersedes the earlier "private" project instruction. GitHub already reports the repository public, so no setting is changed. Private workbooks and their values stay out of Git |
-| Commit ca9d953 (reverted workbook-layout note) | No history rewrite | Owner reviewed the diff: layout/header and formula description only, no workbook values. If even the layout should not be public, simplify it with a new commit; no force-push |
-| Target series / demand perimeter | Operational target: GSE's publicly published consumption series, **exactly as published** | **Owner-confirmed.** No component is added or removed, and no generation + import - export formula is built. The official composition (source methodology) is still to be clarified |
+| Repository/app visibility | Public | **Owner decision 2026-12-26.** No setting is changed. Private workbooks, their values and notes derived from them stay out of Git |
+| Commit ca9d953 (reverted note) | No history rewrite | Owner reviewed the diff: no workbook values. No force-push |
