@@ -1,7 +1,9 @@
 """Plan vs actual and forecast vs actual over a user-chosen window, from the read-only store.
 
-Actual = mean of the 20 three-minute GSE slots of an hour (hour END, an experimental
-convention shared with src/score_live.py); an hour with any slot missing is left out,
+Hour label h (1-24) = GSE index h-1: the one-hour interval starting at (h-1):00 Asia/Tbilisi
+(owner-confirmed rule). Actual for hour h = mean of its 20 three-minute GSE slots stamped
+(h-1):03 ... h:00 ("end" slot grouping, src/live/hourly.py; an experimental choice shared with
+src/score_live.py, not settled by the owner rule); an hour with any slot missing is left out,
 never filled. Plan = GSE's day-ahead series as received before the target day began.
 Forecasts = experimental DemandCast issues, the latest one issued at least the chosen
 lead time before the hour started. Values are compared as stored; nothing is rescaled.
