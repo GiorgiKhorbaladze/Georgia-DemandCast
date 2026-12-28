@@ -3,8 +3,7 @@
 Status: experimental. Nothing here is scheduled or applied to the production database by a
 workflow. Unit and demand perimeter stay unresolved (docs/Source-Discovery.md). Hour convention:
 GSE index 0 = 00:00-01:00, a label marks the interval start, Asia/Tbilisi (owner-confirmed).
-The 2021-2025 workbook mapping rests on source structure plus that owner rule, with no direct
-public-data cross-check. No `final_mappings` row is written while db/004 awaits authorization.
+No `final_mappings` row is written while db/004 awaits authorization.
 
 ## Sources kept apart
 - **Provisional**: means of the 20 grid slots of a complete hour from GSE's 3-minute files
@@ -24,11 +23,8 @@ public-data cross-check. No `final_mappings` row is written while db/004 awaits 
 - Quality: every slot's GSE QUALITY code is kept (`quality` = counts per code, part of the
   digest, so a code-only revision is a new row). `qualified` = all 20 slots ACT: a provisional
   rule, because GSE does not document its codes; other hours are stored and flagged.
-- Workbook hour labels (`src/hour_mapping.py`): label h = GSE index h-1, interval start,
-  Asia/Tbilisi (1 = 00:00-01:00, 24 = 23:00-24:00); owner-confirmed rule. 2026 (J:AG) is also
-  cross-checked against GSE public 3-minute data for December 2026; 2021-2025 (D:AA) rests on
-  source structure and the owner rule only. Column C ("0") in 2021-2025 is a daily aggregate
-  formula and is never mapped.
+- Hour labels (`src/hour_mapping.py`): label h = GSE index h-1, interval start, Asia/Tbilisi
+  (1 = 00:00-01:00, 24 = 23:00-24:00); owner-confirmed rule.
 - `final_mappings`: empty by default. One row per grouping the owner approved, with the match
   rule, approver and date.
 - `reconcile_candidates`: final and provisional side by side for both groupings, no decision.
