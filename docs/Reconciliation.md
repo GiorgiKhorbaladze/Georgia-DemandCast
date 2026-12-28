@@ -21,6 +21,11 @@ workflow. Units, demand definition and hour convention stay UNCONFIRMED (docs/So
 - Quality: every slot's GSE QUALITY code is kept (`quality` = counts per code, part of the
   digest, so a code-only revision is a new row). `qualified` = all 20 slots ACT: a provisional
   rule, because GSE does not document its codes; other hours are stored and flagged.
+- Workbook hour labels (`src/hour_mapping.py`): label h = GSE index h-1, interval start,
+  Asia/Tbilisi (1 = 00:00-01:00, 24 = 23:00-24:00); owner-confirmed rule. 2026 (J:AG) is also
+  cross-checked against GSE public 3-minute data for December 2026; 2021-2025 (D:AA) rests on
+  source structure and the owner rule only. Column C ("0") in 2021-2025 is a daily aggregate
+  formula and is never mapped.
 - `final_mappings`: empty by default. One row per grouping the owner approved, with the match
   rule, approver and date.
 - `reconcile_candidates`: final and provisional side by side for both groupings, no decision.
