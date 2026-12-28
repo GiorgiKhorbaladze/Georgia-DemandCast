@@ -17,7 +17,11 @@ model needs no framework). Pre-registered specification (2026-12-26, fixed befor
   training samples and >= MIN_VAL validation samples.
 - None when history is short, an input or week-ago value is missing, the lead is > 48 h, or
   any output is non-finite or negative (never clipped).
-Units and the hour convention stay UNCONFIRMED (docs/Source-Discovery.md).
+Hour keys: (day, label h) with label h = GSE index h-1, the one-hour interval starting at
+(h-1):00 Asia/Tbilisi (owner-confirmed rule). Each hourly value is the mean of that hour's 20
+three-minute GSE slots; the slot-to-hour grouping (src/live/hourly.py, "end") is an
+experimental choice that the owner rule does not settle. Values are hourly mean power in MW,
+used as stored (docs/Source-Discovery.md, section 4b).
 """
 from datetime import timedelta
 from math import cos, pi, sin
