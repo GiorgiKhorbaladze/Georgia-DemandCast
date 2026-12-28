@@ -10,9 +10,11 @@ Protocol, fixed BEFORE looking at any result of this script (registered 2026-12-
 - GSE plan: the latest version received before our issue time ("same cutoff"), and separately
   the latest received before D starts ("GSE final") for reference. Our superiority is judged
   only against "same cutoff"; days without such a version are reported and excluded.
-- Truth: complete hours (20/20 slots, hour END convention, see src/compare_live.py) from the
-  latest versions; one series for every model. Units as stored (MW hourly mean; MWh for the
-  daily energy = sum of 24 hourly means x 1 h). Perimeter and hour convention stay unconfirmed.
+- Truth: complete hours (20/20 slots; 3-minute slots grouped by the experimental "end"
+  convention, see src/compare_live.py) from the latest versions; one series for every model.
+  Units as stored (MW hourly mean; MWh for the daily energy = sum of 24 hourly means x 1 h).
+  Hour label h = GSE index h-1, interval start, Asia/Tbilisi (owner-confirmed). Still open: the
+  demand perimeter and the 3-minute slot-to-hour grouping.
 - Scored hours: only where truth, the same-cutoff GSE plan and every candidate exist.
 - Development = target days before FREEZE (already seen, never called a test).
   Holdout = target days on or after FREEZE: the only period on which a claim may be made.
