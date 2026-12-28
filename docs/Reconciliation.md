@@ -1,9 +1,11 @@
 # Provisional GSE hours and the owner's final workbooks (Issue #35)
 
 Status: experimental. Nothing here is scheduled or applied to the production database by a
-workflow. Unit and demand perimeter stay unresolved (docs/Source-Discovery.md). Hour convention:
-GSE index 0 = 00:00-01:00, a label marks the interval start, Asia/Tbilisi (owner-confirmed).
-No `final_mappings` row is written while db/004 awaits authorization.
+workflow. Owner decisions (docs/Source-Discovery.md, section 4b): the target is GSE's published
+consumption series exactly as published; units MW for power and MWh for energy over complete
+hours; hour label h = GSE index h-1, interval start, Asia/Tbilisi (index 0 = 00:00-01:00);
+day-ahead cutoff D-1 17:00 Asia/Tbilisi. Still open: the series composition and the
+quality-code rule. No `final_mappings` row is written while db/004 awaits authorization.
 
 ## Sources kept apart
 - **Provisional**: means of the 20 grid slots of a complete hour from GSE's 3-minute files
@@ -42,7 +44,7 @@ No `final_mappings` row is written while db/004 awaits authorization.
    days, mean difference, MAE, RMSE, maximum and "exactly equal" counts, first on QUALIFIED
    provisional hours only (the primary alignment evidence), then separately on unqualified
    ones. "Qualified" (all 20 slots ACT) is a provisional rule. Near-exact equality on qualified
-   hours is evidence for Q3; a systematic difference is evidence of a different perimeter
+   hours checks the owner hour rule (Q3); a systematic difference is evidence of a different perimeter
    (Q1); small samples are evidence of neither. Aggregates only: never paste into a public log.
 4. Quarantine or threshold rules are not applied automatically: they need the owner's decision.
 
