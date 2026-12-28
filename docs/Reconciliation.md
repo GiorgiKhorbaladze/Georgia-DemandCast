@@ -1,7 +1,10 @@
 # Provisional GSE hours and the owner's final workbooks (Issue #35)
 
 Status: experimental. Nothing here is scheduled or applied to the production database by a
-workflow. Units, demand definition and hour convention stay UNCONFIRMED (docs/Source-Discovery.md).
+workflow. Unit and demand perimeter stay unresolved (docs/Source-Discovery.md). Hour convention:
+GSE index 0 = 00:00-01:00, a label marks the interval start, Asia/Tbilisi (owner-confirmed).
+The 2021-2025 workbook mapping rests on source structure plus that owner rule, with no direct
+public-data cross-check. No `final_mappings` row is written while db/004 awaits authorization.
 
 ## Sources kept apart
 - **Provisional**: means of the 20 grid slots of a complete hour from GSE's 3-minute files
@@ -49,6 +52,6 @@ workflow. Units, demand definition and hour convention stay UNCONFIRMED (docs/So
 
 ## Not done (owner decisions)
 - Applying db/004 to Supabase and scheduling `reconcile.store` after each sync.
-- Choosing the convention and perimeter rule (a `final_mappings` row) and the quality rule.
+- Choosing the 3-minute grouping and perimeter rule (a `final_mappings` row) and the quality rule.
 - Scheduled incremental collection into `provisional_hourly`, missing-hour monitoring and the
   remaining Issue #35 criteria: this PR does not complete the issue.
