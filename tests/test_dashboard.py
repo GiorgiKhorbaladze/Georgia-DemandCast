@@ -259,3 +259,37 @@ class MetricsTable(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GeorgianDates(unittest.TestCase):
+    def test_date_axes_have_no_english_month_names_in_georgian(self):
+        import plotly.graph_objects as go
+        from src.dashboard.theme import localize_dates
+        fig = localize_dates(go.Figure(go.Scatter(x=["2026-12-01", "2026-12-02"], y=[1, 2])), True)
+        self.assertEqual(fig.layout.xaxis.tickformat, "%d.%m.%Y")
+        self.assertIsNone(localize_dates(go.Figure(go.Scatter(x=["2026-12-01"], y=[1])), False).layout.xaxis.tickformat)
+        self.assertIsNone(localize_dates(go.Figure(go.Bar(x=[1, 2], y=[1, 2])), True).layout.xaxis.tickformat)
+        import pandas as pd
+        stamps = pd.date_range("2026-12-01", periods=3, freq="h").values      # hourly datetime64
+        self.assertEqual(localize_dates(go.Figure(go.Scatter(x=stamps, y=[1, 2, 3])), True).layout.xaxis.tickformat, "%d.%m %H:%M")
+        days = pd.date_range("2026-12-01", periods=3, freq="D").values
+        self.assertEqual(localize_dates(go.Figure(go.Scatter(x=days, y=[1, 2, 3])), True).layout.xaxis.tickformat, "%d.%m.%Y")
+        self.assertEqual(localize_dates(go.Figure(go.Scatter(x=["2026-11", "2026-12"], y=[1, 2])), True).layout.xaxis.tickformat, "%m.%Y")
+
+    def test_language_is_per_session(self):
+        from streamlit.testing.v1 import AppTest
+        script = """
+import streamlit as st
+import plotly.graph_objects as go
+from src.dashboard import theme
+theme.set_language(st.session_state.get("want", True))
+fig = go.Figure(go.Scatter(x=["2026-12-01", "2026-12-02"], y=[1, 2]))
+theme.chart(fig)
+"""
+        ka, en = AppTest.from_string(script), AppTest.from_string(script)
+        en.session_state["want"] = False
+        ka.run(); en.run(); ka.run()                       # interleaved sessions
+        import json
+        spec = lambda at: json.loads(at.get("plotly_chart")[0].proto.spec)["layout"].get("xaxis", {}).get("tickformat")
+        self.assertEqual(spec(ka), "%d.%m.%Y")
+        self.assertIsNone(spec(en))

@@ -2,11 +2,10 @@
 GSE day-ahead plan on the same hours, with the same actuals, as of the same issue time.
 
 Protocol, fixed BEFORE looking at any result of this script (registered 2026-12-26, FREEZE below):
-- Target day D, all 24 hour labels. Study cutoff: D-1 at ISSUE_LOCAL = 10:30 Tbilisi (06:30 UTC),
-  a research choice inside DemandCast's 08:00-12:00 day-ahead window. It is NOT GSE's official
-  issuance time, which is unconfirmed; the report lists when GSE plan files were actually received
-  (and their source Last-Modified), so the claim is limited to "both forecasts with the data
-  available at the 10:30 cutoff"; operational issuance-time alignment is unconfirmed. Every input is rebuilt from records RECEIVED by that moment
+- Target day D, all 24 hour labels. Study cutoff: D-1 at ISSUE_LOCAL = 17:00 Tbilisi (13:00 UTC; owner-confirmed day-ahead cutoff, 2026-12-26),
+  i.e. a forecast counts as day-ahead only if issued by then. The report lists when GSE plan files
+  were actually received (and their source Last-Modified), so the claim is limited to "both
+  forecasts with the data available at the 17:00 cutoff". Every input is rebuilt from records RECEIVED by that moment
   (GSE 3-minute actuals, GSE plan files, Open-Meteo snapshots); nothing later is used.
 - GSE plan: the latest version received before our issue time ("same cutoff"), and separately
   the latest received before D starts ("GSE final") for reference. Our superiority is judged
@@ -52,7 +51,7 @@ from src.live import TBILISI
 from src.score_live import _latest
 
 FREEZE = date(2026, 12, 27)
-ISSUE_LOCAL = (10, 30)
+ISSUE_LOCAL = (17, 0)                  # owner-confirmed day-ahead cutoff: D-1 17:00 Asia/Tbilisi
 H = timedelta(hours=1)
 WEEK = timedelta(hours=168)
 MODELS = ("weekly_naive", "median3w", "live_week_ratio", "live_nowcast", "live_xgboost", "live_lstm",
@@ -263,7 +262,7 @@ def receipts(rows, target_days):
 
 def report(frame, receipt_lines=()):
     lines = ["Fixed day-ahead study (replay, registered 2026-12-26). Study cutoff: D-1 %02d:%02d Tbilisi "
-             "(UTC+4) = D-1 %02d:%02d UTC. Not GSE's official issuance time (unconfirmed)."
+             "(UTC+4) = D-1 %02d:%02d UTC. Owner-confirmed day-ahead cutoff (2026-12-26)."
              % (*ISSUE_LOCAL, ISSUE_LOCAL[0] - 4, ISSUE_LOCAL[1]), "", *receipt_lines, ""]
     lines.append(f"Target days: {frame.day.nunique()}; with a same-cutoff GSE plan: "
                  f"{frame.dropna(subset=['gse_same']).day.nunique()}; with GSE final: "
