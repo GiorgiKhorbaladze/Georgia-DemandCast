@@ -5,6 +5,8 @@
 const { chromium } = require('playwright');
 const URL = process.argv[2] || 'https://georgia-demandcast.streamlit.app/';
 const MARKER = /Georgia\s*DemandCast/;
+// Test hook only: scales the marker waits (default 1). tools/wake_app_test.js uses it.
+const SCALE = Number(process.env.WAKE_WAIT_SCALE || 1);
 
 async function findMarker(page, ms) {
   const end = Date.now() + ms;
@@ -27,7 +29,7 @@ async function findMarker(page, ms) {
   let clicked = false;
   const wake = p.getByRole('button', { name: /get this app back up/i });
   if (await wake.count()) { await wake.first().click(); clicked = true; }
-  const ok = await findMarker(p, clicked ? 240000 : 90000);
+  const ok = await findMarker(p, (clicked ? 240000 : 90000) * SCALE);
   console.log(JSON.stringify({ url: URL, wake_clicked: clicked, app_marker: ok }));
   await b.close();
   if (!ok) { console.error('App marker not found: app did not load'); process.exit(1); }
