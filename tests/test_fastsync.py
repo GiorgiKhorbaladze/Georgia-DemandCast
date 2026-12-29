@@ -86,7 +86,7 @@ class Run(unittest.TestCase):
             finally:
                 c.close()
             self.assertEqual(versions, 2)
-            self.assertEqual(r["stored"].get("revised"), 1)
+            self.assertEqual(r["stored"].get("revision"), 1)
 
     def test_missing_slot_reported_not_filled(self):
         with TemporaryDirectory() as d:
