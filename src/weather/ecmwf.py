@@ -14,10 +14,10 @@ such a snapshot is flagged ``issued_uncertain`` rather than guessed.
 Storage: append-only JSON lines under data/weather/ecmwf/ (ignored by Git), one line per
 snapshot, deduplicated by the sha256 of the forecast payload. No DB migration.
 
-Terms (to verify, see docs/Source-Discovery.md): Open-Meteo's free API is non-commercial,
-CC BY 4.0 attribution, about 10 000 calls a day; ECMWF open data is CC BY 4.0.
+Terms, licence and rate limits of Open-Meteo and ECMWF open data are UNVERIFIED here; see
+docs/Source-Discovery.md section 7 before any non-research use.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 from math import isfinite
@@ -38,7 +38,7 @@ UNITS = {"temperature_2m": ("°C", -60, 60), "relative_humidity_2m": ("%", 0, 10
          "wind_speed_10m": ("km/h", 0, 400), "cloud_cover": ("%", 0, 100)}
 META_URL = f"https://api.open-meteo.com/data/{MODEL}/static/meta.json"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
-ATTRIBUTION = "Weather data: ECMWF IFS via Open-Meteo.com (CC BY 4.0)"
+ATTRIBUTION = "Weather data: ECMWF IFS via Open-Meteo.com"  # licence wording unverified (docs section 7)
 UA = {"User-Agent": "demandcast-research"}
 
 
@@ -65,13 +65,20 @@ def run_time(meta):
     return datetime.fromtimestamp(t, timezone.utc)
 
 
-def validate(data):
-    """Five locations in CITIES order, Tbilisi local grid, every variable present with its unit.
+def validate(data, hours=168):
+    """Five locations in CITIES order; each with exactly `hours` hourly steps, consecutive one
+    hour apart, and the same time grid for every city; Tbilisi local; every variable present.
     Values may be null (end of the IFS horizon); non-null values must be finite and in range.
     Returns the number of null values."""
     if not isinstance(data, list) or len(data) != len(CITIES):
         raise ValueError("expected one response per city")
     nulls = 0
+    grid = data[0]["hourly"]["time"] if isinstance(data[0], dict) and "hourly" in data[0] else None
+    if not isinstance(grid, list) or len(grid) != hours:
+        raise ValueError(f"expected exactly {hours} hourly steps")
+    steps = [datetime.fromisoformat(t) for t in grid]
+    if any(b - a != timedelta(hours=1) for a, b in zip(steps, steps[1:])):
+        raise ValueError("time grid is not consecutive hourly")
     for city, row in zip(CITIES, data):
         _, _, lat, lon = REGIONS[city]
         if abs(row["latitude"] - lat) > .25 or abs(row["longitude"] - lon) > .25:
@@ -79,9 +86,9 @@ def validate(data):
         if row.get("utc_offset_seconds") != 14400:
             raise ValueError("unexpected time zone")
         hourly, units = row["hourly"], row["hourly_units"]
-        n = len(hourly["time"])
-        if n == 0:
-            raise ValueError("empty time grid")
+        if hourly.get("time") != grid:
+            raise ValueError(f"{city}: time grid differs from the other cities")
+        n = hours
         for key in VARIABLES:
             unit, low, high = UNITS[key]
             values = hourly.get(key)
@@ -101,7 +108,7 @@ def snapshot(opener=urlopen, now=None, days=7):
     data = _get(forecast_url(days), opener)
     received = now or datetime.now(timezone.utc)
     after = run_time(_get(META_URL, opener))
-    nulls = validate(data)
+    nulls = validate(data, days * 24)
     raw = json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return {"model": MODEL, "cities": list(CITIES), "variables": list(VARIABLES),
             "issued_utc": before.isoformat(), "issued_uncertain": before != after,

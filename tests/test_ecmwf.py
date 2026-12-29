@@ -2,18 +2,18 @@ import io
 import json
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from src.weather import ecmwf
 from src.weather.openmeteo import REGIONS
 
 
-def payload(n=3, null_last=False, unit_override=None, value=10.0):
+def payload(n=168, null_last=False, unit_override=None, value=10.0):
     rows = []
     for c in ecmwf.CITIES:
         _, _, lat, lon = REGIONS[c]
-        hourly = {"time": [f"2026-12-28T{h:02d}:00" for h in range(n)]}
+        hourly = {"time": [(datetime(2026, 12, 28) + timedelta(hours=h)).isoformat(timespec="minutes") for h in range(n)]}
         units = {}
         for v in ecmwf.VARIABLES:
             hourly[v] = [value] * n
@@ -52,6 +52,20 @@ class Validate(unittest.TestCase):
         self.assertEqual(ecmwf.validate(payload()), 0)
         self.assertEqual(ecmwf.validate(payload(null_last=True)), 30)
 
+    def test_grid_rules(self):
+        with self.assertRaises(ValueError):
+            ecmwf.validate(payload(n=167))                      # incomplete
+        p = payload(); p[0]["hourly"]["time"][5] = "2026-12-28T05:30"
+        with self.assertRaises(ValueError):
+            ecmwf.validate(p)                                   # not hourly
+        p = payload(); p[3]["hourly"]["time"] = [t.replace("2026-12-28", "2026-12-27", 1) for t in p[3]["hourly"]["time"]]
+        with self.assertRaises(ValueError):
+            ecmwf.validate(p)                                   # city grid shifted
+        p = payload(); del p[1]["hourly"]["time"][-1]
+        for v in ecmwf.VARIABLES: del p[1]["hourly"][v][-1]
+        with self.assertRaises(ValueError):
+            ecmwf.validate(p)                                   # one city short
+
     def test_rejects(self):
         for bad in (payload()[:4], payload(unit_override="temperature_2m"), payload(value=1e6)):
             with self.assertRaises(ValueError):
@@ -67,7 +81,7 @@ class Snapshot(unittest.TestCase):
         s = ecmwf.snapshot(Opener(payload()), now=now)
         self.assertEqual(s["issued_utc"], "2026-12-28T06:00:00+00:00")
         self.assertEqual(s["received_utc"], now.isoformat())
-        self.assertEqual((s["valid_first"], s["valid_last"], s["valid_tz"]), ("2026-12-28T00:00", "2026-12-28T02:00", "Asia/Tbilisi"))
+        self.assertEqual((s["valid_first"], s["valid_last"], s["valid_tz"]), ("2026-12-28T00:00", "2027-01-03T23:00", "Asia/Tbilisi"))
         self.assertFalse(s["issued_uncertain"])
 
     def test_run_change_flagged(self):

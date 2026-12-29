@@ -134,19 +134,22 @@ Hours of the grid that fall before `issued_utc` are not forecasts. A model input
 
 | Sample day | `previous_runs` (day-1 vintage) | `historical_forecast` |
 |---|---|---|
-| 2021-06-01, 2022-06-01, 2023-06-01 | no values (0/24, all six variables) | no values |
+| 2021-06-01 | no values (0/24, all six variables) | no values |
+| 2022-06-01 | no values | no values |
+| 2023-06-01 | no values | no values |
 | 2024-03-01 | 24/24 except `shortwave_radiation` 0/24 | same |
 | 2024-06-01, 2025-06-01 | 24/24 all six | 24/24 all six |
 | 2026-12-01 | 24/24 all six | request timed out (not counted as missing) |
 
-- **Verified:**
-  - Open-Meteo holds no ECMWF IFS 0.25° forecast data for 2021-2023.
-  - All six variables are present from mid-2024.
+- **Observed only on the sample days in the table** (one day each, Tbilisi):
+  - No ECMWF IFS 0.25° values were returned for 2021-06-01, 2022-06-01 and 2023-06-01.
+  - All six variables were returned for 2024-06-01, 2025-06-01 and 2026-12-01 (`previous_runs`).
+  - This does not establish coverage of whole years, of other days or cities, or of a continuous period.
   - A live 5-city × 6-variable snapshot (7 days, 0 null values) was collected and validated on the runner.
 - **Not verified:**
-  - The exact first day of coverage. It lies between 2023-06-01 and 2024-03-01, and for shortwave radiation between 2024-03-01 and 2024-06-01.
+  - Coverage of any day other than the samples, the first day of coverage, and whether coverage is continuous.
   - Whether `previous_runs` day-1 values come from a run issued before the D-1 17:00 cutoff. The run time is not attached per value.
   - The model metadata reports a native resolution of 10 800 s (3 h); whether the hourly values are interpolated is not verified.
-- **Consequence for later stages:** forecast-vintage backtests can cover at most about mid-2024 onward. For 2021 to mid-2024, only actual-weather (archive) research is possible, and it must be labelled separately.
+- **Consequence for later stages:** before any forecast-vintage backtest, the full span it uses must be checked day by day for gaps. On the samples, no vintages exist before 2024. Earlier years can only be studied with actual weather (archive), labelled separately.
 
 **Limits and terms: UNVERIFIED in this session.** The open-meteo.com terms pages are not reachable from here. Earlier project documentation records the free API as non-commercial use, CC BY 4.0 attribution and about 10 000 calls a day. Data from a shared IP was refused on 2026-12-28 with "Daily API request limit exceeded"; metadata was still served. Any official or commercial (GSE operational) use needs the owner's legal check and decision first. The collector and probe use 3 and 15 requests per run.
