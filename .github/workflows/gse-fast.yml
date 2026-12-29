@@ -6,7 +6,7 @@ name: GSE actuals (fast)
 # delayed or skipped, so freshness is monitored (src/live/fastsync.freshness), not guaranteed.
 on:
   schedule:
-    - cron: '4-59/15 * * * *'   # :04, :19, :34, :49, staggered off pg-sync (:17)
+    - cron: '5-59/15 * * * *'   # :05, :20, :35, :50, staggered off pg-sync (:17); schedule reset
   workflow_dispatch:
 permissions:
   contents: read

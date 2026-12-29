@@ -144,7 +144,7 @@ class Separation(unittest.TestCase):
     def test_workflow_separate_schedule_and_steps(self):
         fast = (self.ROOT / ".github/workflows/gse-fast.yml").read_text()
         slow = (self.ROOT / ".github/workflows/pg-sync.yml").read_text()
-        self.assertIn("cron: '4-59/15 * * * *'", fast)
+        self.assertIn("cron: '5-59/15 * * * *'", fast)
         self.assertIn("group: gse-fast", fast)
         for banned in ("live_model", "live_xgb", "live_nowcast", "src.operations", "PIPEWORX", "PEPEWORK", "collect collect"):
             self.assertNotIn(banned, fast)
