@@ -14,6 +14,13 @@ on:
 permissions:
   contents: read
   actions: write
+# Workflow-level serialization (atomic, enforced by GitHub, unlike the API guard below): at most
+# one run of this workflow executes at a time. cancel-in-progress: false never cancels the active
+# collector; a cron or dispatch start that arrives meanwhile waits as the single pending run, and a
+# newer pending start replaces an older pending one before it executes any step.
+concurrency:
+  group: gse-loop
+  cancel-in-progress: false
 jobs:
   loop:
     runs-on: ubuntu-latest
@@ -25,7 +32,7 @@ jobs:
       - name: Inactive without the database secret
         if: env.DEMANDCAST_PG_DSN == ''
         run: echo "::notice title=GSE loop inactive::DEMANDCAST_PG_DSN is not set; nothing to do."
-      - name: Exit if another loop is already running
+      - name: Exit if another loop is already running (secondary check; serialization is the concurrency group)
         id: guard
         if: env.DEMANDCAST_PG_DSN != ''
         run: |

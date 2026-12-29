@@ -199,3 +199,27 @@ class Loop(unittest.TestCase):
         self.assertIn("--loop-minutes 295", wf)
         for banned in ("live_model", "live_xgb", "PIPEWORX", "PEPEWORK", "src.operations"):
             self.assertNotIn(banned, wf)
+
+
+class LoopSerialization(unittest.TestCase):
+    """Overlap race (PR #61 review): near-simultaneous cron/dispatch starts must not run two
+    collectors. GitHub's workflow-level concurrency group is atomic; the API guard is not."""
+    def wf(self):
+        import yaml
+        return yaml.safe_load((Separation.ROOT / ".github/workflows/gse-loop.yml").read_text())
+
+    def test_workflow_level_group_never_cancels_active_run(self):
+        wf = self.wf()
+        self.assertEqual(wf["concurrency"], {"group": "gse-loop", "cancel-in-progress": False})
+        self.assertNotIn("concurrency", wf["jobs"]["loop"])      # whole workflow, not just a job
+
+    def test_group_is_static_so_every_trigger_shares_it(self):
+        group = self.wf()["concurrency"]["group"]
+        self.assertNotIn("${{", group)                             # no run_id/ref/event in the key
+        triggers = self.wf()[True]                                 # YAML 'on'
+        self.assertIn("workflow_dispatch", triggers)
+        self.assertIn("schedule", triggers)
+
+    def test_self_dispatch_skipped_when_cancelled(self):
+        steps = {s.get("name"): s for s in self.wf()["jobs"]["loop"]["steps"]}
+        self.assertIn("!cancelled()", steps["Start the next loop"]["if"])
