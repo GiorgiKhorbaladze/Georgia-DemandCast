@@ -83,7 +83,9 @@ def run(checkpoint_key, db, http=request, now=None):
     store = Store(db)
     try:
         stats = {}
-        failed, deferred = fetch_gse_slots(store, moments, False, stats, http)
+        # Re-fetch the short overlap so later GSE revisions are retained as new versions.
+        # Store.put is content-addressed, so unchanged files remain idempotent.
+        failed, deferred = fetch_gse_slots(store, moments, True, stats, http)
     finally:
         store.close()
     report.update(latest_slot=slot_key(latest), lag_minutes=(now - latest).total_seconds() / 60,
