@@ -1,0 +1,139 @@
+"""Lightweight GSE-only actual-slot collector (Issue #54).
+
+Split from the hourly pg-sync path: no forecast files, no Pipeworx, no weather, no model
+training or issuance. Each run:
+1. reads the checkpoint, i.e. the newest GSE actual slot already stored in PostgreSQL
+   (`demandcast.scoring_live`, readable by the ingest role);
+2. finds GSE's newest slot (`gse.latest_slot`: one existence probe per step back);
+3. fetches the slots from `checkpoint - OVERLAP_SLOTS` to the newest, capped at `MAX_SLOTS`
+   (newest first kept). A gap larger than the cap is reported as `recovery_needed`; the full
+   pg-sync path (workflow_dispatch `days`) remains the recovery tool;
+4. writes them to a temporary SQLite store with the existing `Store.put/log` lineage
+   (source URL, payload hash, Last-Modified). The workflow then appends them to PostgreSQL with
+   `src.pgstore sync-live`, idempotent on (channel, kind, key, content_sha256).
+
+GitHub cron is best-effort: scheduled starts can be delayed or dropped, so zero delay cannot be
+guaranteed without a separate scheduler. `freshness()` makes any such delay visible.
+"""
+import argparse
+import json
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+
+from src.live import TBILISI, floor_slot, gse, slot_key
+from src.live.collect import fetch_gse_slots, slots_between
+from src.live.http import request
+from src.live.store import Store
+
+SCHEDULE_MINUTES = 15
+OVERLAP_SLOTS = 4             # 12 min re-checked behind the checkpoint (late or revised files)
+MAX_SLOTS = 40                # 2 h per short run; more is left to the recovery path
+FIRST_RUN_SLOTS = 20          # no checkpoint: the last hour only
+LOOKBACK_STEPS = 10           # existence probes when locating GSE's newest slot (30 min)
+SOURCE_LIMIT_MINUTES = 15     # acceptance: newest stored slot at most 15 min behind the clock
+OVERDUE_MINUTES = 2 * SCHEDULE_MINUTES + 5
+
+CHECKPOINT_Q = """
+SELECT max(key), max(received_utc) FROM demandcast.scoring_live
+WHERE kind='actual' AND received_utc <= CURRENT_TIMESTAMP
+"""
+
+
+def checkpoint(conn):
+    """(newest stored GSE actual slot key, newest receipt UTC) or (None, None)."""
+    row = conn.execute(CHECKPOINT_Q).fetchone()
+    return (row[0], row[1]) if row else (None, None)
+
+
+def window(checkpoint_key, latest):
+    """Slot moments to fetch, and whether the gap exceeds the short-run cap."""
+    if checkpoint_key is None:
+        first = latest - timedelta(minutes=3 * (FIRST_RUN_SLOTS - 1))
+    else:
+        first = datetime.fromisoformat(checkpoint_key) - timedelta(minutes=3 * OVERLAP_SLOTS)
+    first = min(first, latest)
+    moments = slots_between(first, latest)
+    capped = len(moments) > MAX_SLOTS
+    return moments[-MAX_SLOTS:], capped
+
+
+class Counter:
+    """Wraps the HTTP function to count requests (for the run report)."""
+    def __init__(self, http):
+        self.http, self.calls = http, 0
+
+    def __call__(self, *a, **kw):
+        self.calls += 1
+        return self.http(*a, **kw)
+
+
+def run(checkpoint_key, db, http=request, now=None):
+    started = time.monotonic()
+    now = now or datetime.now(TBILISI).replace(tzinfo=None)
+    http = Counter(http)
+    report = {"checkpoint": checkpoint_key, "now_tbilisi": slot_key(now), "latest_slot": None,
+              "window": None, "recovery_needed": False}
+    latest = gse.latest_slot(now, max_lookback=LOOKBACK_STEPS, http=http)
+    if latest is None:
+        report.update(error="no GSE slot found in the look-back", requests=http.calls,
+                      seconds=round(time.monotonic() - started, 2))
+        return report
+    moments, capped = window(checkpoint_key, latest)
+    store = Store(db)
+    try:
+        stats = {}
+        # Re-fetch the short overlap so later GSE revisions are retained as new versions.
+        # Store.put is content-addressed, so unchanged files remain idempotent.
+        failed, deferred = fetch_gse_slots(store, moments, True, stats, http)
+    finally:
+        store.close()
+    report.update(latest_slot=slot_key(latest), lag_minutes=(now - latest).total_seconds() / 60,
+                  window={"first": slot_key(moments[0]), "last": slot_key(moments[-1]), "slots": len(moments)},
+                  stored=stats, failed=[k for k, _ in failed], recovery_needed=capped,
+                  requests=http.calls, seconds=round(time.monotonic() - started, 2))
+    return report
+
+
+def freshness(stored_slot, stored_received_utc, now_utc=None):
+    """State of the stored actual series for display and alerting.
+    'stale': newest stored slot more than SOURCE_LIMIT_MINUTES behind the clock;
+    'overdue': additionally no receipt for OVERDUE_MINUTES (scheduled starts missed)."""
+    now_utc = now_utc or datetime.now(timezone.utc)
+    if stored_slot is None:
+        return {"state": "empty", "source_lag_minutes": None, "receipt_age_minutes": None}
+    slot = datetime.fromisoformat(stored_slot).replace(tzinfo=TBILISI)
+    lag = (now_utc - slot).total_seconds() / 60
+    age = (now_utc - stored_received_utc).total_seconds() / 60 if stored_received_utc else None
+    state = "ok" if lag <= SOURCE_LIMIT_MINUTES else ("overdue" if age is None or age > OVERDUE_MINUTES else "stale")
+    return {"state": state, "source_lag_minutes": round(lag, 1),
+            "receipt_age_minutes": None if age is None else round(age, 1),
+            "limit_minutes": SOURCE_LIMIT_MINUTES, "overdue_minutes": OVERDUE_MINUTES}
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description="Lightweight GSE actual-slot collector (Issue #54)")
+    p.add_argument("--sqlite", required=True)
+    p.add_argument("--report")
+    p.add_argument("--checkpoint", help="override (tests/manual); default: read from PostgreSQL")
+    a = p.parse_args(argv)
+    key = a.checkpoint
+    if key is None:
+        from src.pgstore import connect
+        conn = connect()
+        try:
+            key, _ = checkpoint(conn)
+        finally:
+            conn.close()
+    report = run(key, a.sqlite)
+    text = json.dumps(report, default=str)
+    print(text)
+    if a.report:
+        open(a.report, "w").write(text)
+    if report.get("recovery_needed"):
+        print("::warning title=Gap larger than the short window::run pg-sync manually with days>=1 to recover")
+    return 0 if report.get("latest_slot") and not report.get("failed") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
