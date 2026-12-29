@@ -65,6 +65,29 @@ class Run(unittest.TestCase):
             fastsync.run("2026-12-29T12:21", db, http=FakeHTTP(LATEST), now=NOW)
             self.assertEqual(slots(db), first)                           # no duplicate records
 
+    def test_overlapping_revised_slot_is_refetched_and_versioned(self):
+        target = "2026-12-29T12:30"
+
+        class RevisedHTTP(FakeHTTP):
+            def value(self, moment):
+                value = super().value(moment)
+                return value + 25 if slot_key(moment) == target else value
+
+        with TemporaryDirectory() as d:
+            db = str(Path(d) / "f.sqlite")
+            fastsync.run("2026-12-29T12:21", db, http=FakeHTTP(LATEST), now=NOW)
+            r = fastsync.run("2026-12-29T12:21", db, http=RevisedHTTP(LATEST), now=NOW)
+            c = sqlite3.connect(db)
+            try:
+                versions = c.execute(
+                    "SELECT count(*) FROM records WHERE channel='gse' AND kind='actual' AND key=?",
+                    (target,),
+                ).fetchone()[0]
+            finally:
+                c.close()
+            self.assertEqual(versions, 2)
+            self.assertEqual(r["stored"].get("revised"), 1)
+
     def test_missing_slot_reported_not_filled(self):
         with TemporaryDirectory() as d:
             db = str(Path(d) / "f.sqlite")
