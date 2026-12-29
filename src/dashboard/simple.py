@@ -95,6 +95,33 @@ def overview(ctx):
     holiday_note(ka)
 
 
+STORE_LAG_WARN_MINUTES = 90
+
+
+def provisional_hour(live_hours, frame, today):
+    """The live feed's newest hour of today when it is NOT complete and not already a stored complete
+    hour: (time of hour start, mean of the slots present, slots present). Never a completed fact."""
+    for h in reversed(live_hours or []):
+        if h.get("date") != str(today) or h.get("complete"):
+            continue
+        if frame is not None and not frame.empty and frame[(frame.date == str(today)) & (frame.hour == h["hour_label"])].actual.notna().any():
+            return None
+        return pd.Timestamp(str(today)) + pd.Timedelta(hours=h["hour_label"] - 1), h["mean"], h["slots"]
+    return None
+
+
+def freshness(store, live, now_local):
+    """(caption parts, warn) separating collection delay from hour completion.
+    store: (newest stored slot key, newest receipt UTC) from compare_live.store_status."""
+    slot, received = store or (None, None)
+    warn = False
+    if slot and live.get("latest_slot"):
+        lag = (datetime.fromisoformat(live["latest_slot"]) - datetime.fromisoformat(slot)).total_seconds() / 60
+        warn = lag > STORE_LAG_WARN_MINUTES
+    return {"now": now_local.strftime("%H:%M"), "live_slot": (live.get("latest_slot") or "")[-5:] or None,
+            "stored_slot": slot, "stored_received_utc": received}, warn
+
+
 def today_traces(frame, da_days, today, ka=True):
     """[(name, x, y, colour, dash)] for today and tomorrow: today's actual (store), today's plan
     (store, else the GSE feed) and tomorrow's plan (GSE feed)."""
@@ -117,15 +144,37 @@ def today_traces(frame, da_days, today, ka=True):
 def today_chart(ctx):
     """Today's actual and today's and tomorrow's GSE plan, full width."""
     ka, today = ctx.ka, _today()
+    from src.live import TBILISI
     frame = cached_plan(ctx.dsn, str(today), str(today)) if ctx.dsn else None
+    live = ctx.live or {}
     traces = today_traces(frame, (ctx.day_ahead or {}).get("days"), today, ka)
     if not traces:
         return
     fig = go.Figure()
     for name, x, y, colour, dash in traces:
         fig.add_scatter(x=x, y=y, name=name, line=dict(color=colour, width=2.5 if dash is None else 2, dash=dash))
+    prov = provisional_hour(live.get("hours"), frame, today)
+    if prov:
+        x, y, n = prov
+        fig.add_scatter(x=[x], y=[y], mode="markers", marker=dict(color=WHITE, size=10, symbol="circle-open"),
+                        name=T(ka, f"მიმდინარე საათი, არასრული ({n}/20)", f"Current hour, incomplete ({n}/20)"))
     fig.update_yaxes(title_text=unit_label(ka))
     chart(style(fig, T(ka, "დღეს და ხვალ", "Today and tomorrow"), 340), "sv_today")
+    done = frame[(frame.date == str(today)) & frame.actual.notna()] if frame is not None and not frame.empty else None
+    last_complete = (done.time.max() + pd.Timedelta(hours=1)).strftime("%H:%M") if done is not None and len(done) else None
+    info, warn = freshness(cached_store(ctx.dsn) if ctx.dsn else None, live, datetime.now(TBILISI))
+    st.caption(" · ".join(p for p in [
+        T(ka, "ახლა ", "Now ") + info["now"],
+        info["live_slot"] and T(ka, "ბოლო 3-წუთიანი ჩანაწერი ", "Latest 3-minute slot ") + info["live_slot"],
+        T(ka, "ბოლო სრული საათი ბაზაში მთავრდება ", "Latest complete stored hour ends ") + (last_complete or "-"),
+        info["stored_received_utc"] and T(ka, "ბაზაში ბოლოს მიღებულია ", "Last stored receipt ")
+        + info["stored_received_utc"].astimezone(TBILISI).strftime("%Y-%m-%d %H:%M"),
+    ] if p))
+    if warn:
+        st.warning(T(ka, "ფაქტის ხაზი ბაზაში შენახულ სრულ საათებს აჩვენებს. მონაცემთა შეგროვება ჩამორჩება მიმდინარე 3-წუთიან ჩანაწერს; "
+                         "ეს შეგროვების დაყოვნებაა და არა საათის დაუსრულებლობა.",
+                     "The Actual line shows complete hours from the store. Collection lags the live 3-minute slot; "
+                     "this is a collection delay, not an incomplete hour."))
 
 
 # ---------------- Consumption history ----------------
@@ -188,6 +237,17 @@ def consumption(ctx):
 
 
 # ---------------- Plan vs actual ----------------
+
+@st.cache_data(ttl=300, max_entries=4, show_spinner=False)
+def cached_store(dsn):
+    from src.compare_live import store_status
+    from src.dashboard.operations import connection
+    try:
+        with connection(dsn) as conn:
+            return store_status(conn)
+    except Exception:
+        return None
+
 
 @st.cache_data(ttl=300, max_entries=16, show_spinner=False)
 def cached_plan(dsn, start, end):

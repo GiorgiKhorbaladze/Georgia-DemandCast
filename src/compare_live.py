@@ -101,6 +101,18 @@ def _records(conn, days):
     return conn.execute(LIVE, (days[0], end)).fetchall()
 
 
+STORE_STATUS = """
+SELECT max(key), max(received_utc) FROM demandcast.scoring_live
+WHERE kind='actual' AND received_utc <= CURRENT_TIMESTAMP
+"""
+
+
+def store_status(conn):
+    """(newest stored slot key in Tbilisi local time, newest receipt time in UTC); (None, None) if empty."""
+    row = conn.execute(STORE_STATUS).fetchone()
+    return (row[0], row[1]) if row else (None, None)
+
+
 def plan_vs_actual(conn, start, end, now=None):
     now = now or datetime.now(timezone.utc)
     days = days_between(start, end)[-MAX_DAYS:]
