@@ -168,3 +168,34 @@ class Display(unittest.TestCase):
         self.assertTrue(err.called)
         self.assertIn("05:48", err.call_args[0][0])
         self.assertFalse(cap.called)
+
+
+class Loop(unittest.TestCase):
+    def test_cycles_until_deadline_and_isolates_failures(self):
+        t = [0.0]
+        calls = []
+
+        def once(n):
+            calls.append(n)
+            t[0] += 5
+            if n == 1:
+                raise ConnectionError("db down")
+            return {"latest_slot": f"slot{n}", "appended": 1}
+
+        def sleep(s):
+            t[0] += s
+
+        reports = fastsync.loop(minutes=20, interval=300, workdir=".", once=once, sleep=sleep, clock=lambda: t[0])
+        self.assertEqual(calls, [0, 1, 2, 3])                     # 0, 5, 10, 15 min; next would pass 20
+        self.assertEqual(reports[1]["error"], "ConnectionError")  # no message (could hold details)
+        self.assertEqual(reports[2]["latest_slot"], "slot2")      # next cycle runs clean
+
+    def test_workflow_self_dispatch_and_guard(self):
+        wf = (Separation.ROOT / ".github/workflows/gse-loop.yml").read_text()
+        self.assertIn("actions/workflows/gse-loop.yml/dispatches", wf)
+        self.assertIn("status=in_progress", wf)
+        self.assertIn("actions: write", wf)
+        self.assertIn("timeout-minutes: 330", wf)
+        self.assertIn("--loop-minutes 295", wf)
+        for banned in ("live_model", "live_xgb", "PIPEWORX", "PEPEWORK", "src.operations"):
+            self.assertNotIn(banned, wf)

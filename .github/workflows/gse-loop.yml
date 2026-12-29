@@ -1,0 +1,49 @@
+name: GSE actuals (loop)
+# GitHub cron starts on this repository are sparse and late (2026-12-29: the 15-minute gse-fast
+# schedule did not start at all for ~4 h after merge). This job therefore keeps one runner
+# collecting: a cycle every 5 minutes for ~5 h (src/live/fastsync.py loop: GSE actual slots
+# only, incremental, idempotent append), then dispatches its own next run. GitHub allows a
+# workflow_dispatch made with GITHUB_TOKEN to start a run; no new secret is used.
+# Cancelling a run stops the chain (no self-dispatch after cancel). The hourly cron below only restarts the chain if it broke; it exits at once while a loop runs.
+# Public repository: standard runner minutes are free. GitHub can still cancel or delay runs,
+# so freshness stays monitored (overview stale/overdue), not guaranteed.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 * * * *'
+permissions:
+  contents: read
+  actions: write
+jobs:
+  loop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    env:
+      DEMANDCAST_PG_DSN: ${{ secrets.DEMANDCAST_PG_DSN }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Inactive without the database secret
+        if: env.DEMANDCAST_PG_DSN == ''
+        run: echo "::notice title=GSE loop inactive::DEMANDCAST_PG_DSN is not set; nothing to do."
+      - name: Exit if another loop is already running
+        id: guard
+        if: env.DEMANDCAST_PG_DSN != ''
+        run: |
+          n=$(gh api "repos/${{ github.repository }}/actions/workflows/gse-loop.yml/runs?status=in_progress" --jq '[.workflow_runs[] | select(.id != ${{ github.run_id }})] | length')
+          echo "others=$n" >> "$GITHUB_OUTPUT"
+          if [ "$n" != "0" ]; then echo "::notice title=GSE loop::another loop is running; exiting"; fi
+      - uses: actions/checkout@v4
+        if: env.DEMANDCAST_PG_DSN != '' && steps.guard.outputs.others == '0'
+      - uses: actions/setup-python@v5
+        if: env.DEMANDCAST_PG_DSN != '' && steps.guard.outputs.others == '0'
+        with:
+          python-version: '3.12'
+          cache: pip
+      - if: env.DEMANDCAST_PG_DSN != '' && steps.guard.outputs.others == '0'
+        run: pip install -r requirements.txt
+      - name: Collect every 5 minutes for about 5 hours
+        if: env.DEMANDCAST_PG_DSN != '' && steps.guard.outputs.others == '0'
+        run: python -m src.live.fastsync --loop-minutes 295 --interval 300 --workdir "$RUNNER_TEMP"
+      - name: Start the next loop
+        if: ${{ !cancelled() && env.DEMANDCAST_PG_DSN != '' && steps.guard.outputs.others == '0' && github.ref == 'refs/heads/main' }}
+        run: gh api -X POST "repos/${{ github.repository }}/actions/workflows/gse-loop.yml/dispatches" -f ref=main

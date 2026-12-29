@@ -111,12 +111,63 @@ def freshness(stored_slot, stored_received_utc, now_utc=None):
             "limit_minutes": SOURCE_LIMIT_MINUTES, "overdue_minutes": OVERDUE_MINUTES}
 
 
+def loop(minutes, interval, workdir, once=None, connect=None, sleep=time.sleep, clock=time.monotonic):
+    """Repeat checkpoint -> run -> append for `minutes`, one cycle every `interval` seconds.
+    Each cycle uses a fresh temporary SQLite store and its own PostgreSQL connection, so a failed
+    cycle (GSE or database unreachable) is reported and the next cycle starts clean.
+    `once` replaces a cycle (tests). Returns the list of cycle reports."""
+    import os
+    from pathlib import Path
+    if connect is None:
+        from src.pgstore import connect
+    from src.pgstore import sync_sqlite
+
+    def cycle(n):
+        db = str(Path(workdir) / f"cycle{n}.sqlite")
+        conn = connect()
+        try:
+            key, _ = checkpoint(conn)
+            report = run(key, db)
+            report["appended"] = sync_sqlite(conn, db) if report.get("latest_slot") else 0
+            return report
+        finally:
+            conn.close()
+            if os.path.exists(db):
+                os.remove(db)
+
+    once = once or cycle
+    end, reports, n = clock() + minutes * 60, [], 0
+    while True:
+        started = clock()
+        try:
+            report = once(n)
+        except Exception as exc:      # isolate one bad cycle; never log connection details
+            report = {"error": type(exc).__name__}
+        report["cycle"] = n
+        reports.append(report)
+        print(json.dumps({k: report.get(k) for k in ("cycle", "latest_slot", "appended", "requests", "error")}), flush=True)
+        n += 1
+        if clock() + interval > end:
+            return reports
+        sleep(max(0, interval - (clock() - started)))
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="Lightweight GSE actual-slot collector (Issue #54)")
-    p.add_argument("--sqlite", required=True)
+    p.add_argument("--sqlite")
+    p.add_argument("--loop-minutes", type=float, help="repeat for this long, appending each cycle")
+    p.add_argument("--interval", type=int, default=300, help="seconds between loop cycles")
+    p.add_argument("--workdir", default=".")
     p.add_argument("--report")
     p.add_argument("--checkpoint", help="override (tests/manual); default: read from PostgreSQL")
     a = p.parse_args(argv)
+    if a.loop_minutes:
+        reports = loop(a.loop_minutes, a.interval, a.workdir)
+        ok = sum(1 for r in reports if r.get("latest_slot"))
+        print(f"::notice title=GSE loop::{ok}/{len(reports)} cycles found the latest slot")
+        return 0 if ok else 1
+    if not a.sqlite:
+        p.error("--sqlite is required without --loop-minutes")
     key = a.checkpoint
     if key is None:
         from src.pgstore import connect
