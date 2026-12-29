@@ -120,3 +120,36 @@ Display hourly average power and live demand in MW and energy over complete hour
 | Prospective holdout | Recommended protocol (not owner-approved) | Shadow test over **30 eligible days**. Start only once the daily issue archive and GSE forecast vintages received in advance are stored reliably. Models and metrics are frozen beforehand; no tuning during the holdout; comparison only on common issue origins and targets. No start date is set. No superiority claim before results |
 | Repository/app visibility | Public | **Owner decision 2026-12-26.** No setting is changed. Private workbooks, their values and notes derived from them stay out of Git |
 | Commit ca9d953 (reverted note) | No history rewrite | Owner reviewed the diff: no workbook values. No force-push |
+
+## 7. ECMWF IFS forecast vintages via Open-Meteo (Issue #55, stage 1, research/shadow only)
+
+Collector: `src/weather/ecmwf.py`. Model `ecmwf_ifs025`; cities Tbilisi, Rustavi, Kutaisi, Batumi and Zugdidi; variables `temperature_2m`, `relative_humidity_2m`, `apparent_temperature`, `shortwave_radiation`, `wind_speed_10m` and `cloud_cover`. Every snapshot keeps three times apart:
+- `issued_utc`: run initialisation, from Open-Meteo model metadata, read before and after the request. A run change in between sets `issued_uncertain`.
+- `received_utc`: receipt time.
+- Valid times: the hourly grid, Asia/Tbilisi.
+
+Hours of the grid that fall before `issued_utc` are not forecasts. A model input may use only `valid > issued_utc` and only snapshots `received_utc <=` its cutoff.
+
+**Probe result (GitHub Actions, PR #56 run 52326208478, 2026-12-28; Tbilisi, one day per sample, 24 hourly values):**
+
+| Sample day | `previous_runs` (day-1 vintage) | `historical_forecast` |
+|---|---|---|
+| 2021-06-01 | no values (0/24, all six variables) | no values |
+| 2022-06-01 | no values | no values |
+| 2023-06-01 | no values | no values |
+| 2024-03-01 | 24/24 except `shortwave_radiation` 0/24 | same |
+| 2024-06-01, 2025-06-01 | 24/24 all six | 24/24 all six |
+| 2026-12-01 | 24/24 all six | request timed out (not counted as missing) |
+
+- **Observed only on the sample days in the table** (one day each, Tbilisi):
+  - No ECMWF IFS 0.25° values were returned for 2021-06-01, 2022-06-01 and 2023-06-01.
+  - All six variables were returned for 2024-06-01, 2025-06-01 and 2026-12-01 (`previous_runs`).
+  - This does not establish coverage of whole years, of other days or cities, or of a continuous period.
+  - A live 5-city × 6-variable snapshot (7 days, 0 null values) was collected and validated on the runner.
+- **Not verified:**
+  - Coverage of any day other than the samples, the first day of coverage, and whether coverage is continuous.
+  - Whether `previous_runs` day-1 values come from a run issued before the D-1 17:00 cutoff. The run time is not attached per value.
+  - The model metadata reports a native resolution of 10 800 s (3 h); whether the hourly values are interpolated is not verified.
+- **Consequence for later stages:** before any forecast-vintage backtest, the full span it uses must be checked day by day for gaps. On the samples, no vintages exist before 2024. Earlier years can only be studied with actual weather (archive), labelled separately.
+
+**Limits and terms: UNVERIFIED in this session.** The open-meteo.com terms pages are not reachable from here. Earlier project documentation records the free API as non-commercial use, CC BY 4.0 attribution and about 10 000 calls a day. Data from a shared IP was refused on 2026-12-28 with "Daily API request limit exceeded"; metadata was still served. Any official or commercial (GSE operational) use needs the owner's legal check and decision first. The collector and probe use 3 and 15 requests per run.
