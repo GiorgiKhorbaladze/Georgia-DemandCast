@@ -168,3 +168,71 @@ class Display(unittest.TestCase):
         self.assertTrue(err.called)
         self.assertIn("05:48", err.call_args[0][0])
         self.assertFalse(cap.called)
+
+
+class Loop(unittest.TestCase):
+    def test_cycles_until_deadline_and_isolates_failures(self):
+        t = [0.0]
+        calls = []
+
+        def once(n):
+            calls.append(n)
+            t[0] += 5
+            if n == 1:
+                raise ConnectionError("db down")
+            return {"latest_slot": f"slot{n}", "appended": 1}
+
+        def sleep(s):
+            t[0] += s
+
+        reports = fastsync.loop(minutes=20, interval=300, workdir=".", once=once, sleep=sleep, clock=lambda: t[0])
+        self.assertEqual(calls, [0, 1, 2, 3])                     # 0, 5, 10, 15 min; next would pass 20
+        self.assertEqual(reports[1]["error"], "ConnectionError")  # no message (could hold details)
+        self.assertEqual(reports[2]["latest_slot"], "slot2")      # next cycle runs clean
+
+    def test_workflow_self_dispatch_and_guard(self):
+        wf = (Separation.ROOT / ".github/workflows/gse-loop.yml").read_text()
+        self.assertIn("actions/workflows/gse-loop.yml/dispatches", wf)
+        self.assertIn("status=in_progress", wf)
+        self.assertIn("actions: write", wf)
+        self.assertIn("timeout-minutes: 330", wf)
+        self.assertIn("--loop-minutes 295", wf)
+        for banned in ("live_model", "live_xgb", "PIPEWORX", "PEPEWORK", "src.operations"):
+            self.assertNotIn(banned, wf)
+
+
+class LoopSerialization(unittest.TestCase):
+    """Overlap race (PR #61 review): near-simultaneous cron/dispatch starts must not run two
+    collectors. GitHub's workflow-level concurrency group is atomic; the API guard is not.
+    Plain-text checks: CI has no YAML parser installed."""
+    def text(self):
+        return (Separation.ROOT / ".github/workflows/gse-loop.yml").read_text()
+
+    def top_level(self, key):
+        """Lines of a top-level YAML block (`key:` at column 0 up to the next column-0 key)."""
+        lines, out, inside = self.text().splitlines(), [], False
+        for line in lines:
+            if line.startswith(f"{key}:"):
+                inside = True
+                continue
+            if inside and line and not line[0].isspace() and not line.startswith("#"):
+                break
+            if inside and line.strip() and not line.lstrip().startswith("#"):
+                out.append(line.strip())
+        return out
+
+    def test_workflow_level_group_never_cancels_active_run(self):
+        self.assertEqual(self.top_level("concurrency"), ["group: gse-loop", "cancel-in-progress: false"])
+        self.assertEqual(self.text().count("concurrency:"), 1)      # not (also) per job
+
+    def test_group_is_static_so_every_trigger_shares_it(self):
+        group = self.top_level("concurrency")[0]
+        self.assertNotIn("${{", group)                              # no run_id/ref/event in the key
+        on = self.top_level("on")
+        self.assertIn("workflow_dispatch:", on)
+        self.assertIn("schedule:", on)
+
+    def test_self_dispatch_skipped_when_cancelled(self):
+        t = self.text()
+        step = t[t.index("- name: Start the next loop"):]
+        self.assertIn("!cancelled()", step.splitlines()[1])
