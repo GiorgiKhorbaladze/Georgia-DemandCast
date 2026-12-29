@@ -80,6 +80,8 @@ def overview(ctx):
                   (T(ka, f"{year}: პიკი", f"{year}: peak"), fmt(row.peak), str(row.peak_date))]
     if items:
         cards(items)
+    if ctx.dsn:
+        store_freshness(ctx)
     today_chart(ctx)
     if ctx.frame is None:
         if not items:
@@ -188,6 +190,42 @@ def consumption(ctx):
 
 
 # ---------------- Plan vs actual ----------------
+
+@st.cache_data(ttl=120, max_entries=4, show_spinner=False)
+def cached_checkpoint(dsn):
+    from src.dashboard.operations import connection
+    from src.live.fastsync import checkpoint
+    try:
+        with connection(dsn) as conn:
+            return checkpoint(conn)
+    except Exception:
+        return None
+
+
+def store_freshness(ctx):
+    """Stored actual series vs the 15-minute acceptance limit (Issue #54). Separates a collection
+    delay (missed or late scheduled runs) from the normal completed-hour delay."""
+    from src.live import TBILISI
+    from src.live.fastsync import freshness
+    ka, cp = ctx.ka, cached_checkpoint(ctx.dsn)
+    if not cp:
+        return
+    f = freshness(*cp)
+    if f["state"] == "empty":
+        return
+    received = cp[1].astimezone(TBILISI).strftime("%H:%M") if cp[1] else "-"
+    text = (T(ka, "ბაზაში ბოლო 3-წუთიანი ჩანაწერი ", "Latest stored 3-minute slot ") + cp[0][-5:]
+            + T(ka, " · მიღებულია ", " · received ") + received
+            + T(ka, f" · ჩამორჩენა {f['source_lag_minutes']:.0f} წთ (ზღვარი {f['limit_minutes']})",
+                f" · lag {f['source_lag_minutes']:.0f} min (limit {f['limit_minutes']})"))
+    if f["state"] == "ok":
+        st.caption(text)
+    elif f["state"] == "stale":
+        st.warning(T(ka, "შეგროვება დაგვიანებულია: ", "Collection delayed: ") + text)
+    else:
+        st.error(T(ka, "შეგროვება შეჩერებულია (დაგეგმილი გაშვებები გამოტოვებულია); ფაქტის ხაზი მოძველებულია: ",
+                     "Collection overdue (scheduled runs missed); the Actual line is out of date: ") + text)
+
 
 @st.cache_data(ttl=300, max_entries=16, show_spinner=False)
 def cached_plan(dsn, start, end):
