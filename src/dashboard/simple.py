@@ -126,8 +126,39 @@ def today_chart(ctx):
     fig = go.Figure()
     for name, x, y, colour, dash in traces:
         fig.add_scatter(x=x, y=y, name=name, line=dict(color=colour, width=2.5 if dash is None else 2, dash=dash))
+    direct = direct_hours(ctx, frame, today)
+    if direct:
+        x = [pd.Timestamp(str(today)) + pd.Timedelta(hours=h - 1) for h in sorted(direct)]
+        fig.add_scatter(x=x, y=[direct[h] for h in sorted(direct)], mode="lines+markers",
+                        name=T(ka, "ფაქტი, პირდაპირ სსე-დან (არქივში ჯერ არ არის)", "Actual, direct from GSE (not yet archived)"),
+                        line=dict(color=WHITE, width=2, dash="dash"), marker=dict(size=6))
     fig.update_yaxes(title_text=unit_label(ka))
     chart(style(fig, T(ka, "დღეს და ხვალ", "Today and tomorrow"), 340), "sv_today")
+
+
+def direct_hours(ctx, frame, today):
+    """Recent complete hours missing from the store, read straight from GSE (display only).
+    Only where the app already reads GSE directly (public view with the approved direct feed)."""
+    if not (ctx.live or {}).get("direct"):
+        return {}
+    from src.live import TBILISI
+    stored = set()
+    if frame is not None and not frame.empty:
+        part = frame[(frame.date == str(today)) & frame.actual.notna()]
+        stored = set(int(h) for h in part.hour)
+    now = datetime.now(TBILISI).replace(tzinfo=None)
+    from src.live.direct_fill import missing_hours
+    hours = tuple(missing_hours(str(today), stored, now))
+    return cached_direct(str(today), hours) if hours else {}
+
+
+@st.cache_data(ttl=180, max_entries=8, show_spinner=False)
+def cached_direct(day, hours):
+    from src.live.direct_fill import fill
+    try:
+        return fill(day, list(hours))
+    except Exception:
+        return {}
 
 
 # ---------------- Consumption history ----------------
