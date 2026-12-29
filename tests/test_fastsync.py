@@ -203,23 +203,36 @@ class Loop(unittest.TestCase):
 
 class LoopSerialization(unittest.TestCase):
     """Overlap race (PR #61 review): near-simultaneous cron/dispatch starts must not run two
-    collectors. GitHub's workflow-level concurrency group is atomic; the API guard is not."""
-    def wf(self):
-        import yaml
-        return yaml.safe_load((Separation.ROOT / ".github/workflows/gse-loop.yml").read_text())
+    collectors. GitHub's workflow-level concurrency group is atomic; the API guard is not.
+    Plain-text checks: CI has no YAML parser installed."""
+    def text(self):
+        return (Separation.ROOT / ".github/workflows/gse-loop.yml").read_text()
+
+    def top_level(self, key):
+        """Lines of a top-level YAML block (`key:` at column 0 up to the next column-0 key)."""
+        lines, out, inside = self.text().splitlines(), [], False
+        for line in lines:
+            if line.startswith(f"{key}:"):
+                inside = True
+                continue
+            if inside and line and not line[0].isspace() and not line.startswith("#"):
+                break
+            if inside and line.strip() and not line.lstrip().startswith("#"):
+                out.append(line.strip())
+        return out
 
     def test_workflow_level_group_never_cancels_active_run(self):
-        wf = self.wf()
-        self.assertEqual(wf["concurrency"], {"group": "gse-loop", "cancel-in-progress": False})
-        self.assertNotIn("concurrency", wf["jobs"]["loop"])      # whole workflow, not just a job
+        self.assertEqual(self.top_level("concurrency"), ["group: gse-loop", "cancel-in-progress: false"])
+        self.assertEqual(self.text().count("concurrency:"), 1)      # not (also) per job
 
     def test_group_is_static_so_every_trigger_shares_it(self):
-        group = self.wf()["concurrency"]["group"]
-        self.assertNotIn("${{", group)                             # no run_id/ref/event in the key
-        triggers = self.wf()[True]                                 # YAML 'on'
-        self.assertIn("workflow_dispatch", triggers)
-        self.assertIn("schedule", triggers)
+        group = self.top_level("concurrency")[0]
+        self.assertNotIn("${{", group)                              # no run_id/ref/event in the key
+        on = self.top_level("on")
+        self.assertIn("workflow_dispatch:", on)
+        self.assertIn("schedule:", on)
 
     def test_self_dispatch_skipped_when_cancelled(self):
-        steps = {s.get("name"): s for s in self.wf()["jobs"]["loop"]["steps"]}
-        self.assertIn("!cancelled()", steps["Start the next loop"]["if"])
+        t = self.text()
+        step = t[t.index("- name: Start the next loop"):]
+        self.assertIn("!cancelled()", step.splitlines()[1])
