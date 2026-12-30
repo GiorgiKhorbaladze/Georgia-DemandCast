@@ -222,13 +222,17 @@ def consumption(ctx):
 
 # ---------------- Plan vs actual ----------------
 
+GAP_HOURS_LABEL = 24
+
+
 @st.cache_data(ttl=120, max_entries=4, show_spinner=False)
 def cached_checkpoint(dsn):
     from src.dashboard.operations import connection
-    from src.live.fastsync import checkpoint
+    from src.live.fastsync import checkpoint, holes
     try:
         with connection(dsn) as conn:
-            return checkpoint(conn)
+            key, received = checkpoint(conn)
+            return key, received, len(holes(conn, key))
     except Exception:
         return None
 
@@ -241,7 +245,7 @@ def store_freshness(ctx):
     ka, cp = ctx.ka, cached_checkpoint(ctx.dsn)
     if not cp:
         return
-    f = freshness(*cp)
+    f = freshness(cp[0], cp[1])
     if f["state"] == "empty":
         return
     received = cp[1].astimezone(TBILISI).strftime("%H:%M") if cp[1] else "-"
@@ -254,8 +258,12 @@ def store_freshness(ctx):
     elif f["state"] == "stale":
         st.warning(T(ka, "შეგროვება დაგვიანებულია: ", "Collection delayed: ") + text)
     else:
-        st.error(T(ka, "შეგროვება შეჩერებულია (დაგეგმილი გაშვებები გამოტოვებულია); ფაქტის ხაზი მოძველებულია: ",
-                     "Collection overdue (scheduled runs missed); the Actual line is out of date: ") + text)
+        st.error(T(ka, "არქივში ახალი ჩანაწერი 35 წუთზე მეტია არ შესულა; ფაქტის ხაზი მოძველებულია: ",
+                     "No new record reached the archive for over 35 minutes; the Actual line is out of date: ") + text)
+    gap = cp[2] if len(cp) > 2 else 0
+    if gap:
+        st.warning(T(ka, f"არქივში ბოლო {GAP_HOURS_LABEL} საათში აკლია {gap} 3-წუთიანი ჩანაწერი (აღდგენა მიმდინარეობს ავტომატურად, ციკლში მაქს. 40)",
+                     f"Archive is missing {gap} 3-minute records in the last {GAP_HOURS_LABEL} h (recovered automatically, up to 40 per cycle)"))
 
 
 @st.cache_data(ttl=300, max_entries=16, show_spinner=False)

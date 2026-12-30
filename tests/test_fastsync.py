@@ -34,7 +34,7 @@ class Window(unittest.TestCase):
         moments, capped = fastsync.window("2026-12-29T04:00", LATEST)
         self.assertTrue(capped)
         self.assertEqual(len(moments), fastsync.MAX_SLOTS)
-        self.assertEqual(slot_key(moments[-1]), "2026-12-29T12:36")     # newest kept
+        self.assertEqual(slot_key(moments[0]), "2026-12-29T03:48")      # oldest first (#63): contiguous advance
 
     def test_first_run_last_hour_only(self):
         moments, _ = fastsync.window(None, LATEST)
@@ -236,3 +236,15 @@ class LoopSerialization(unittest.TestCase):
         t = self.text()
         step = t[t.index("- name: Start the next loop"):]
         self.assertIn("!cancelled()", step.splitlines()[1])
+
+
+class Refill(unittest.TestCase):
+    def test_known_holes_fetched_with_window(self):
+        import tempfile, os
+        from tests.test_live import FakeHTTP
+        now = datetime(2026, 12, 29, 12, 40)
+        with tempfile.TemporaryDirectory() as d:
+            report = fastsync.run("2026-12-29T12:30", os.path.join(d, "s.sqlite"), http=FakeHTTP(now), now=now,
+                                  missing=["2026-12-29T10:03", "2026-12-29T10:06"])
+        self.assertEqual(report["holes_refetched"], 2)
+        self.assertEqual(report["window"]["first"], "2026-12-29T10:03")

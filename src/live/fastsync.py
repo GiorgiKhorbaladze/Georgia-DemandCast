@@ -6,7 +6,7 @@ training or issuance. Each run:
    (`demandcast.scoring_live`, readable by the ingest role);
 2. finds GSE's newest slot (`gse.latest_slot`: one existence probe per step back);
 3. fetches the slots from `checkpoint - OVERLAP_SLOTS` to the newest, capped at `MAX_SLOTS`
-   (newest first kept). A gap larger than the cap is reported as `recovery_needed`; the full
+   (oldest first, so the checkpoint advances contiguously). A gap larger than the cap is reported as `recovery_needed`; the full
    pg-sync path (workflow_dispatch `days`) remains the recovery tool;
 4. writes them to a temporary SQLite store with the existing `Store.put/log` lineage
    (source URL, payload hash, Last-Modified). The workflow then appends them to PostgreSQL with
@@ -40,10 +40,38 @@ WHERE kind='actual' AND received_utc <= CURRENT_TIMESTAMP
 """
 
 
+GAP_HOURS = 24               # look-back for missing slots behind the checkpoint
+MAX_HOLE_SLOTS = 40          # holes re-fetched per cycle (oldest first)
+
+KEYS_Q = """
+SELECT DISTINCT key FROM demandcast.scoring_live
+WHERE kind='actual' AND key >= %s AND key <= %s
+"""
+
+
 def checkpoint(conn):
-    """(newest stored GSE actual slot key, newest receipt UTC) or (None, None)."""
-    row = conn.execute(CHECKPOINT_Q).fetchone()
+    """(newest stored GSE actual slot key, newest receipt UTC) or (None, None).
+    Ends its read transaction: with autocommit off, a SELECT left open would turn the caller's
+    next `with conn.transaction()` into a savepoint that is rolled back on close (Issue #63)."""
+    try:
+        row = conn.execute(CHECKPOINT_Q).fetchone()
+    finally:
+        conn.rollback()
     return (row[0], row[1]) if row else (None, None)
+
+
+def holes(conn, checkpoint_key, hours=GAP_HOURS):
+    """Grid slot keys missing from the stored series in the `hours` before the checkpoint,
+    oldest first. Ends its read transaction (see checkpoint)."""
+    if checkpoint_key is None:
+        return []
+    last = datetime.fromisoformat(checkpoint_key)
+    first = last - timedelta(hours=hours) + timedelta(minutes=3)
+    try:
+        have = {r[0] for r in conn.execute(KEYS_Q, (slot_key(first), checkpoint_key)).fetchall()}
+    finally:
+        conn.rollback()
+    return [slot_key(m) for m in slots_between(first, last) if slot_key(m) not in have]
 
 
 def window(checkpoint_key, latest):
@@ -55,7 +83,9 @@ def window(checkpoint_key, latest):
     first = min(first, latest)
     moments = slots_between(first, latest)
     capped = len(moments) > MAX_SLOTS
-    return moments[-MAX_SLOTS:], capped
+    # Oldest first: the checkpoint then advances contiguously and a capped run leaves no hole
+    # behind it; the next cycle continues from there (Issue #63).
+    return moments[:MAX_SLOTS], capped
 
 
 class Counter:
@@ -68,7 +98,7 @@ class Counter:
         return self.http(*a, **kw)
 
 
-def run(checkpoint_key, db, http=request, now=None):
+def run(checkpoint_key, db, http=request, now=None, missing=()):
     started = time.monotonic()
     now = now or datetime.now(TBILISI).replace(tzinfo=None)
     http = Counter(http)
@@ -80,6 +110,8 @@ def run(checkpoint_key, db, http=request, now=None):
                       seconds=round(time.monotonic() - started, 2))
         return report
     moments, capped = window(checkpoint_key, latest)
+    refill = [datetime.fromisoformat(k) for k in list(missing)[:MAX_HOLE_SLOTS]]
+    moments = sorted(set(refill) | set(moments))
     store = Store(db)
     try:
         stats = {}
@@ -91,6 +123,7 @@ def run(checkpoint_key, db, http=request, now=None):
     report.update(latest_slot=slot_key(latest), lag_minutes=(now - latest).total_seconds() / 60,
                   window={"first": slot_key(moments[0]), "last": slot_key(moments[-1]), "slots": len(moments)},
                   stored=stats, failed=[k for k, _ in failed], recovery_needed=capped,
+                  holes_known=len(missing), holes_refetched=len(refill),
                   requests=http.calls, seconds=round(time.monotonic() - started, 2))
     return report
 
@@ -127,8 +160,10 @@ def loop(minutes, interval, workdir, once=None, connect=None, sleep=time.sleep, 
         conn = connect()
         try:
             key, _ = checkpoint(conn)
-            report = run(key, db)
+            report = run(key, db, missing=holes(conn, key))
             report["appended"] = sync_sqlite(conn, db) if report.get("latest_slot") else 0
+            conn.commit()
+            report["checkpoint_after"] = checkpoint(conn)[0]   # proves the append is visible
             return report
         finally:
             conn.close()
@@ -145,7 +180,7 @@ def loop(minutes, interval, workdir, once=None, connect=None, sleep=time.sleep, 
             report = {"error": type(exc).__name__}
         report["cycle"] = n
         reports.append(report)
-        print(json.dumps({k: report.get(k) for k in ("cycle", "latest_slot", "appended", "requests", "error")}), flush=True)
+        print(json.dumps({k: report.get(k) for k in ("cycle", "checkpoint", "latest_slot", "appended", "checkpoint_after", "holes_known", "requests", "error")}), flush=True)
         n += 1
         if clock() + interval > end:
             return reports
