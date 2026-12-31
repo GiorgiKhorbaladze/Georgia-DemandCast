@@ -310,3 +310,14 @@ class HoleRotationBound(unittest.TestCase):
         middle = range(int(cycles_per_run * 5 / 3) + window, int(2 * cycles_per_run * 5 / 3) + window)
         self.assertTrue(all(s in attempted for s in middle))
         self.assertEqual(-(-window // fastsync.MAX_HOLE_SLOTS), 12)
+
+
+class CycleOk(unittest.TestCase):
+    def test_rules(self):
+        ok = fastsync.cycle_ok
+        self.assertTrue(ok({"latest_slot": "2026-12-30T08:06", "checkpoint_after": "2026-12-30T08:06"}))
+        self.assertFalse(ok({"latest_slot": "2026-12-30T08:06", "checkpoint_after": "2026-12-30T08:03",
+                             "failed": ["2026-12-30T08:06"]}))
+        self.assertFalse(ok({"latest_slot": "2026-12-30T08:06", "checkpoint_after": None}))
+        self.assertFalse(ok({"latest_slot": None, "checkpoint_after": "2026-12-30T08:06"}))
+        self.assertFalse(ok({"latest_slot": "a", "checkpoint_after": "b", "error": "X"}))

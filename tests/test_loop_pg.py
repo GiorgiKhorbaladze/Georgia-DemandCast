@@ -170,3 +170,58 @@ class CollectorHeartbeat(LoopVisibility):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(DSN, "DEMANDCAST_TEST_PG_DSN not set")
+class CycleSuccessFromArchive(CollectorHeartbeat):
+    """ok is decided by the archive read back after commit, not by the fetch report."""
+    def last_ok(self):
+        conn = self.pg.connect(DSN)
+        try:
+            return conn.execute("SELECT ok FROM demandcast.collector_runs ORDER BY finished_utc DESC LIMIT 1").fetchone()[0]
+        finally:
+            conn.close()
+
+    def test_latest_slot_download_failure_is_not_success(self):
+        from src.live import fastsync
+        with tempfile.TemporaryDirectory() as folder:
+            # GSE shows 08:06 but its download failed; only 08:00 and 08:03 were stored. No error set.
+            fetch = lambda key, db, missing: {"latest_slot": "2026-12-30T08:06", "failed": ["2026-12-30T08:06"]}
+            sync = lambda conn, db: self.pg.sync_sqlite(conn, slot_db(folder, ["2026-12-30T08:00", "2026-12-30T08:03"]))
+            report = fastsync.cycle(0, folder, lambda: self.pg.connect(DSN), fetch=fetch, sync=sync)
+        self.assertEqual(report["checkpoint_after"], "2026-12-30T08:03")
+        self.assertFalse(report["ok"])
+        self.assertIs(self.last_ok(), False)
+        ok, last = self.heartbeat_pair()
+        self.assertIsNone(ok)
+        self.assertIsNotNone(last)
+
+    def test_caught_up_idempotent_cycle_is_success(self):
+        from datetime import datetime
+        with tempfile.TemporaryDirectory() as folder:
+            first = self.production_cycle(folder, datetime(2026, 12, 30, 8, 7))
+            again = self.production_cycle(folder, datetime(2026, 12, 30, 8, 7), n=1)   # nothing new
+        self.assertTrue(first["ok"])
+        # no new latest slot (older holes may still be refilled, so appended need not be 0)
+        self.assertEqual(again["latest_slot"], first["latest_slot"])
+        self.assertEqual(again["checkpoint"], first["checkpoint_after"])
+        self.assertEqual(again["checkpoint_after"], again["latest_slot"])
+        self.assertTrue(again["ok"])
+        self.assertIs(self.last_ok(), True)
+
+    def test_old_hole_failure_does_not_decide_success(self):
+        from src.live import fastsync
+        with tempfile.TemporaryDirectory() as folder:
+            fetch = lambda key, db, missing: {"latest_slot": "2026-12-30T08:03", "failed": ["2026-12-30T07:00"]}
+            sync = lambda conn, db: self.pg.sync_sqlite(conn, slot_db(folder, ["2026-12-30T08:00", "2026-12-30T08:03"]))
+            report = fastsync.cycle(0, folder, lambda: self.pg.connect(DSN), fetch=fetch, sync=sync)
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["failed"], ["2026-12-30T07:00"])                     # still visible
+
+    def heartbeat_pair(self):
+        from src.live import fastsync
+        conn = self.pg.connect(DSN)
+        try:
+            return fastsync.heartbeat(conn)
+        finally:
+            conn.close()

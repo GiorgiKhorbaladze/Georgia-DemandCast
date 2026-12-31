@@ -170,13 +170,22 @@ def freshness(stored_slot, stored_received_utc, now_utc=None):
             "limit_minutes": SOURCE_LIMIT_MINUTES, "overdue_minutes": OVERDUE_MINUTES}
 
 
+def cycle_ok(report):
+    """A cycle succeeds only if the archive, read back after commit, covers GSE's newest slot:
+    no error, a latest slot found, and checkpoint_after >= latest_slot (keys are fixed-width ISO
+    strings). A failed download of the newest slot leaves checkpoint_after behind -> not ok.
+    Failures of older holes do not decide success; they stay visible in `failed`."""
+    latest, after = report.get("latest_slot"), report.get("checkpoint_after")
+    return bool(latest) and not report.get("error") and after is not None and after >= latest
+
+
 def record_heartbeat(conn, report, collector=COLLECTOR, now=None):
     """Durably record one cycle's outcome. Returns True if stored, False if db/005 is not applied
     (or the role cannot write it); never raises, so collection is unaffected."""
     try:
         with conn.transaction():
             conn.execute(HEARTBEAT_INSERT, (collector, now or datetime.now(timezone.utc),
-                                            bool(report.get("latest_slot")) and not report.get("error"),
+                                            cycle_ok(report),
                                             report.get("latest_slot"), report.get("checkpoint_after"),
                                             report.get("appended"), report.get("error")))
         conn.commit()
@@ -224,6 +233,7 @@ def cycle(n, workdir, connect, fetch=None, sync=None):
         report["appended"] = sync(conn, db) if report.get("latest_slot") else 0
         conn.commit()
         report["checkpoint_after"] = checkpoint(conn)[0]   # proves the append is visible
+        report["ok"] = cycle_ok(report)
         report["heartbeat_stored"] = recorded = record_heartbeat(conn, report)
         return report
     except Exception as exc:
@@ -274,8 +284,8 @@ def main(argv=None):
     a = p.parse_args(argv)
     if a.loop_minutes:
         reports = loop(a.loop_minutes, a.interval, a.workdir)
-        ok = sum(1 for r in reports if r.get("latest_slot"))
-        print(f"::notice title=GSE loop::{ok}/{len(reports)} cycles found the latest slot")
+        ok = sum(1 for r in reports if r.get("ok"))
+        print(f"::notice title=GSE loop::{ok}/{len(reports)} cycles archived GSE's latest slot")
         return 0 if ok else 1
     if not a.sqlite:
         p.error("--sqlite is required without --loop-minutes")
