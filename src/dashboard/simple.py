@@ -116,19 +116,39 @@ def today_traces(frame, da_days, today, ka=True):
     return traces
 
 
-def current_hour(live_hours, frame, today):
-    """Today's newest live hour when it is still INCOMPLETE (fewer than 20 slots) and not a stored
-    complete hour: (hour start, mean of the slots present, slots present). Display only; never
-    stored, scored or treated as an hourly fact (ported from #58)."""
-    for h in reversed(live_hours or []):
-        if h.get("date") != str(today):
+CURRENT_HOUR_FRESH_MINUTES = 15   # newest live slot must be at most this old for a current-hour marker
+
+
+def current_hour(live_hours, frame, now, latest_slot):
+    """The live bucket of the hour in progress now (Asia/Tbilisi) when it is still INCOMPLETE and
+    the feed is fresh: (hour start, mean of the slots present, slots present). Display only; never
+    stored, scored or treated as an hourly fact (ported from #58).
+    `now` must be timezone-aware. Suppressed (None) when the feed's newest slot is absent or older
+    than CURRENT_HOUR_FRESH_MINUTES, when the bucket is not the current hour, when it is complete,
+    or when that hour is already stored as complete."""
+    from src.live import TBILISI
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
+    local = now.astimezone(TBILISI).replace(tzinfo=None)
+    if not latest_slot:
+        return None
+    age = (local - datetime.fromisoformat(str(latest_slot)[:16])).total_seconds() / 60
+    if not 0 <= age <= CURRENT_HOUR_FRESH_MINUTES:
+        return None
+    # "end" grouping: label h holds slots (h-1):03..h:00, so :00 itself closes the previous hour
+    start = local.replace(minute=0, second=0, microsecond=0)
+    if local.minute == 0 and local.second == 0:
+        start -= pd.Timedelta(hours=1)
+    day, label = start.date().isoformat(), start.hour + 1
+    for h in live_hours or []:
+        if h.get("date") != day or h.get("hour_label") != label:
             continue
         if h.get("complete"):
-            return None                      # the newest hour is complete: nothing provisional to mark
-        if frame is not None and not frame.empty and \
-                frame[(frame.date == str(today)) & (frame.hour == h["hour_label"])].actual.notna().any():
             return None
-        return pd.Timestamp(str(today)) + pd.Timedelta(hours=h["hour_label"] - 1), h["mean"], h["slots"]
+        if frame is not None and not frame.empty and \
+                frame[(frame.date == day) & (frame.hour == label)].actual.notna().any():
+            return None
+        return pd.Timestamp(start), h["mean"], h["slots"]
     return None
 
 
@@ -148,7 +168,9 @@ def today_chart(ctx):
         fig.add_scatter(x=x, y=[direct[h] for h in sorted(direct)], mode="lines+markers",
                         name=T(ka, "ფაქტი, პირდაპირ სსე-დან (არქივში ჯერ არ არის)", "Actual, direct from GSE (not yet archived)"),
                         line=dict(color=WHITE, width=2, dash="dash"), marker=dict(size=6))
-    cur = current_hour((ctx.live or {}).get("hours"), frame, today)
+    from src.live import TBILISI
+    live = ctx.live or {}
+    cur = current_hour(live.get("hours"), frame, datetime.now(TBILISI), live.get("latest_slot"))
     if cur:
         x, y, n = cur
         fig.add_scatter(x=[x], y=[y], mode="markers", marker=dict(color=WHITE, size=10, symbol="circle-open"),
