@@ -292,3 +292,21 @@ class HoleRotation(unittest.TestCase):
 
     def test_small_list_unchanged(self):
         self.assertEqual(fastsync.hole_batch(["a", "b"], 7), ["a", "b"])
+
+
+class HoleRotationBound(unittest.TestCase):
+    """Actual bound (gse-loop.yml: 295 min at 300 s = ~59 cycles per run; holes() <= 24 h = 480
+    slots; 40 per cycle). The cycle number restarts at 0 in every run, yet one run covers a full
+    stable hole list in ceil(480/40) = 12 cycles, so a restart does not starve. Modelled with the
+    24 h window moving 5/3 slots per cycle and three consecutive runs, every slot permanently
+    missing is retried. Only runs repeatedly cut short below ~12 cycles could leave slots untried."""
+    def test_worst_case_all_slots_missing_moving_window_restarts(self):
+        cycles_per_run, window, attempted, k = 59, 24 * 20, set(), 0
+        for _run in range(3):
+            for n in range(cycles_per_run):                    # n restarts each run
+                hi = int(k * 5 / 3) + window
+                attempted |= set(fastsync.hole_batch(list(range(hi - window, hi)), n))
+                k += 1
+        middle = range(int(cycles_per_run * 5 / 3) + window, int(2 * cycles_per_run * 5 / 3) + window)
+        self.assertTrue(all(s in attempted for s in middle))
+        self.assertEqual(-(-window // fastsync.MAX_HOLE_SLOTS), 12)
