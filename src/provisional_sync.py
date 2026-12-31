@@ -25,6 +25,7 @@ from src import reconcile as rc
 
 LOCK = 4_035_001          # advisory lock key for this job
 STALE_HOURS = 3
+STALE_EXIT = 3            # data state (stale/incomplete), distinct from 1 = uncaught error
 
 
 def window(now, lookback_days):
@@ -99,7 +100,7 @@ def main(argv=None):
             days = window(now, args.lookback_days)
             mon = monitor(fetch(conn, days), days, now)
     print(text(mon))
-    return 1 if any(m["stale"] for m in mon.values()) else 0
+    return STALE_EXIT if any(m["stale"] for m in mon.values()) else 0
 
 
 if __name__ == "__main__":

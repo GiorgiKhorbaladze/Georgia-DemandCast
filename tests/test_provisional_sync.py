@@ -84,6 +84,42 @@ class Sync(unittest.TestCase):
         with self.assertRaises(Exception):
             w.execute("SELECT 1 FROM demandcast.canonical_hourly")
 
+class FailureSignalling(unittest.TestCase):
+    """pg-sync.yml must not mask sync errors: exit 3 = stale data (warning), anything else fails."""
+    def wf(self):
+        from pathlib import Path
+        return (Path(__file__).resolve().parents[1] / ".github/workflows/pg-sync.yml").read_text()
+
+    def test_workflow_does_not_mask_errors(self):
+        text = self.wf()
+        step = text[text.index("- name: Provisional hours"):text.index("- name: Issue the live-data")]
+        self.assertNotIn("|| echo", step)
+        self.assertIn("vars.PROVISIONAL_SYNC_APPROVED == 'true'", step)        # gate unchanged
+        self.assertIn('if [ "$rc" -eq 3 ]', step)
+        self.assertIn('exit "$rc"', step)
+        tail = text[text.index("- name: Fail the job if the provisional sync failed"):]
+        self.assertIn("steps.provisional.outcome == 'failure'", tail)
+        self.assertIn("exit 1", tail)
+
+    def test_stale_exit_code_distinct_and_errors_raise(self):
+        from unittest import mock
+        from datetime import datetime, timezone
+        from src import provisional_sync as ps
+        self.assertEqual(ps.STALE_EXIT, 3)
+        conn = mock.MagicMock()
+        conn.__enter__.return_value = conn
+        conn.execute.return_value.fetchone.return_value = (datetime(2026, 12, 31, tzinfo=timezone.utc),)
+        stale = {c: {"stale": True, "complete": 0, "qualified": 0, "missing": [], "newest": None, "age_h": None}
+                 for c in ("end",)}
+        with mock.patch("src.pgstore.connect", return_value=conn), \
+                mock.patch.object(ps, "sync", return_value=({}, stale)):
+            self.assertEqual(ps.main(["sync"]), 3)
+        with mock.patch("src.pgstore.connect", return_value=conn), \
+                mock.patch.object(ps, "sync", side_effect=RuntimeError("db down")):
+            with self.assertRaises(RuntimeError):                          # -> exit 1, step fails
+                ps.main(["sync"])
+
+
 
 if __name__ == "__main__":
     unittest.main()
