@@ -32,7 +32,7 @@ jobs:
       - run: pip install -r requirements.txt -r requirements-live-model.txt
       - name: Run PostgreSQL tests, including optional PR integration modules
         run: |
-          python -m unittest tests.test_pgstore tests.test_pg_chain tests.test_ops_chain tests.test_public_live_pg -v
+          python -m unittest tests.test_pgstore tests.test_pg_chain tests.test_ops_chain -v
           for module in tests.test_reconcile tests.test_provisional_sync; do
             path="$(printf '%s' "$module" | tr '.' '/').py"
             if [ -f "$path" ]; then
@@ -41,3 +41,10 @@ jobs:
               echo "Skipping $module: module is not present on this branch"
             fi
           done
+      - name: Run the public live projection PostgreSQL test (db/006)
+        run: |
+          if [ -f tests/test_public_live_pg.py ]; then
+            python -m unittest tests.test_public_live_pg -v
+          else
+            echo "Skipping tests.test_public_live_pg: module is not present on this branch"
+          fi
