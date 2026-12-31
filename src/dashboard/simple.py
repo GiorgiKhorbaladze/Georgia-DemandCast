@@ -80,6 +80,8 @@ def overview(ctx):
                   (T(ka, f"{year}: პიკი", f"{year}: peak"), fmt(row.peak), str(row.peak_date))]
     if items:
         cards(items)
+    if ctx.dsn:
+        store_freshness(ctx)
     today_chart(ctx)
     if ctx.frame is None:
         if not items:
@@ -124,8 +126,39 @@ def today_chart(ctx):
     fig = go.Figure()
     for name, x, y, colour, dash in traces:
         fig.add_scatter(x=x, y=y, name=name, line=dict(color=colour, width=2.5 if dash is None else 2, dash=dash))
+    direct = direct_hours(ctx, frame, today)
+    if direct:
+        x = [pd.Timestamp(str(today)) + pd.Timedelta(hours=h - 1) for h in sorted(direct)]
+        fig.add_scatter(x=x, y=[direct[h] for h in sorted(direct)], mode="lines+markers",
+                        name=T(ka, "ფაქტი, პირდაპირ სსე-დან (არქივში ჯერ არ არის)", "Actual, direct from GSE (not yet archived)"),
+                        line=dict(color=WHITE, width=2, dash="dash"), marker=dict(size=6))
     fig.update_yaxes(title_text=unit_label(ka))
     chart(style(fig, T(ka, "დღეს და ხვალ", "Today and tomorrow"), 340), "sv_today")
+
+
+def direct_hours(ctx, frame, today):
+    """Recent complete hours missing from the store, read straight from GSE (display only).
+    Only where the app already reads GSE directly (public view with the approved direct feed)."""
+    if not (ctx.live or {}).get("direct"):
+        return {}
+    from src.live import TBILISI
+    stored = set()
+    if frame is not None and not frame.empty:
+        part = frame[(frame.date == str(today)) & frame.actual.notna()]
+        stored = set(int(h) for h in part.hour)
+    now = datetime.now(TBILISI).replace(tzinfo=None)
+    from src.live.direct_fill import missing_hours
+    hours = tuple(missing_hours(str(today), stored, now))
+    return cached_direct(str(today), hours) if hours else {}
+
+
+@st.cache_data(ttl=180, max_entries=8, show_spinner=False)
+def cached_direct(day, hours):
+    from src.live.direct_fill import fill
+    try:
+        return fill(day, list(hours))
+    except Exception:
+        return {}
 
 
 # ---------------- Consumption history ----------------
@@ -188,6 +221,42 @@ def consumption(ctx):
 
 
 # ---------------- Plan vs actual ----------------
+
+@st.cache_data(ttl=120, max_entries=4, show_spinner=False)
+def cached_checkpoint(dsn):
+    from src.dashboard.operations import connection
+    from src.live.fastsync import checkpoint
+    try:
+        with connection(dsn) as conn:
+            return checkpoint(conn)
+    except Exception:
+        return None
+
+
+def store_freshness(ctx):
+    """Stored actual series vs the 15-minute acceptance limit (Issue #54). Separates a collection
+    delay (missed or late scheduled runs) from the normal completed-hour delay."""
+    from src.live import TBILISI
+    from src.live.fastsync import freshness
+    ka, cp = ctx.ka, cached_checkpoint(ctx.dsn)
+    if not cp:
+        return
+    f = freshness(*cp)
+    if f["state"] == "empty":
+        return
+    received = cp[1].astimezone(TBILISI).strftime("%H:%M") if cp[1] else "-"
+    text = (T(ka, "ბაზაში ბოლო 3-წუთიანი ჩანაწერი ", "Latest stored 3-minute slot ") + cp[0][-5:]
+            + T(ka, " · მიღებულია ", " · received ") + received
+            + T(ka, f" · ჩამორჩენა {f['source_lag_minutes']:.0f} წთ (ზღვარი {f['limit_minutes']})",
+                f" · lag {f['source_lag_minutes']:.0f} min (limit {f['limit_minutes']})"))
+    if f["state"] == "ok":
+        st.caption(text)
+    elif f["state"] == "stale":
+        st.warning(T(ka, "შეგროვება დაგვიანებულია: ", "Collection delayed: ") + text)
+    else:
+        st.error(T(ka, "შეგროვება შეჩერებულია (დაგეგმილი გაშვებები გამოტოვებულია); ფაქტის ხაზი მოძველებულია: ",
+                     "Collection overdue (scheduled runs missed); the Actual line is out of date: ") + text)
+
 
 @st.cache_data(ttl=300, max_entries=16, show_spinner=False)
 def cached_plan(dsn, start, end):

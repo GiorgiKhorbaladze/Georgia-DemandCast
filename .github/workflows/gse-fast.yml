@@ -1,0 +1,40 @@
+name: GSE actuals (fast)
+# Issue #54: lightweight GSE-only actual-slot sync, split from the hourly pg-sync path.
+# No forecast files, Pipeworx, weather or model issuance. Incremental from the newest stored
+# slot (small overlap, capped window); appends with the existing idempotent sync-live.
+# Same secret as pg-sync; inactive without it. GitHub cron is best-effort: starts can be
+# delayed or skipped, so freshness is monitored (src/live/fastsync.freshness), not guaranteed.
+on:
+  schedule:
+    - cron: '5-59/15 * * * *'   # :05, :20, :35, :50, staggered off pg-sync (:17); schedule reset
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gse-fast
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      DEMANDCAST_PG_DSN: ${{ secrets.DEMANDCAST_PG_DSN }}
+    steps:
+      - name: Inactive without the database secret
+        if: env.DEMANDCAST_PG_DSN == ''
+        run: echo "::notice title=GSE fast sync inactive::DEMANDCAST_PG_DSN is not set; nothing to do."
+      - uses: actions/checkout@v4
+        if: env.DEMANDCAST_PG_DSN != ''
+      - uses: actions/setup-python@v5
+        if: env.DEMANDCAST_PG_DSN != ''
+        with:
+          python-version: '3.12'
+          cache: pip
+      - if: env.DEMANDCAST_PG_DSN != ''
+        run: pip install -r requirements.txt
+      - name: Fetch new GSE slots from the stored checkpoint
+        if: env.DEMANDCAST_PG_DSN != ''
+        run: python -m src.live.fastsync --sqlite "$RUNNER_TEMP/fast.sqlite" --report "$RUNNER_TEMP/fast.json" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Append to PostgreSQL (idempotent)
+        if: env.DEMANDCAST_PG_DSN != ''
+        run: python -m src.pgstore sync-live --sqlite "$RUNNER_TEMP/fast.sqlite" >> "$GITHUB_STEP_SUMMARY"
