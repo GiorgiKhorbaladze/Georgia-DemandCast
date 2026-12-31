@@ -122,7 +122,7 @@ class HorizonSafety(unittest.TestCase):
         self.d, self.t = synthetic(days=30)
 
     def test_lead_required(self):
-        with self.assertRaises(TypeError):
+        with self.assertRaises(ValueError):
             wf.build(self.d, self.t, P, "actual_archive")
         for bad in (0, -1, None, 1.5, True):
             with self.assertRaises(ValueError):
@@ -172,8 +172,10 @@ class Provenance(unittest.TestCase):
         self.cutoff = pd.Timestamp("2026-12-30T13:00Z")       # caller-supplied (e.g. D-1 17:00 Tbilisi)
         self.good = snapshot("2026-12-30T00:00", 120, "2026-12-30T00:00+00:00", "2026-12-30T08:00+00:00")
 
-    def issued(self, snaps, cutoff=None):
-        return wf.build(self.d, None, P, "issued_vintage", lead_hours=1, snapshots=snaps,
+    ORIGIN = pd.Timestamp("2026-12-30T16:00", tz="Asia/Tbilisi")   # hour 16-17 complete at 17:00 = cutoff
+
+    def issued(self, snaps, cutoff=None, origin=None):
+        return wf.build(self.d, None, P, "issued_vintage", snapshots=snaps, origin=origin or self.ORIGIN,
                         cutoff=self.cutoff if cutoff is None else cutoff)
 
     def test_actual_weather_cannot_feed_issued_forecast(self):
@@ -184,7 +186,7 @@ class Provenance(unittest.TestCase):
         with self.assertRaises(ValueError):                    # a label alone certifies nothing
             wf.require_issued(wf.tag(research.copy(), "issued_vintage"))
         with self.assertRaises(ValueError):
-            wf.build(d, t, P, "issued_vintage", lead_hours=1, snapshots=[self.good], cutoff=self.cutoff)
+            wf.build(d, t, P, "issued_vintage", origin=self.ORIGIN, snapshots=[self.good], cutoff=self.cutoff)
         with self.assertRaises(ValueError):
             wf.build(d, t, P, "observed", lead_hours=1)
         with self.assertRaises(ValueError):
@@ -198,7 +200,7 @@ class Provenance(unittest.TestCase):
 
     def test_cutoff_required_and_aware(self):
         with self.assertRaises(ValueError):
-            wf.build(self.d, None, P, "issued_vintage", lead_hours=1, snapshots=[self.good])
+            wf.build(self.d, None, P, "issued_vintage", origin=self.ORIGIN, snapshots=[self.good])
         with self.assertRaises(ValueError):
             self.issued([self.good], cutoff=pd.Timestamp("2026-12-30T13:00"))
 
@@ -224,11 +226,64 @@ class Provenance(unittest.TestCase):
     def test_only_valid_times_after_issue_and_latest_receipt(self):
         early = snapshot("2026-12-30T00:00", 120, "2026-12-30T00:00+00:00", "2026-12-30T06:00+00:00", temp=1.0)
         later = snapshot("2026-12-30T00:00", 120, "2026-12-30T20:30+00:00", "2026-12-30T21:00+00:00", temp=9.0)
-        f = self.issued([early, later], cutoff=pd.Timestamp("2026-12-31T00:00Z"))
+        f = self.issued([early, later], cutoff=pd.Timestamp("2026-12-31T00:00Z"),
+                        origin=pd.Timestamp("2026-12-30T23:00", tz="Asia/Tbilisi"))
         # later was issued 2026-12-31 00:30 Tbilisi: it counts only for valid times after that
         self.assertEqual(f.t_tbilisi.iloc[0], 1.0)
         self.assertEqual(f.t_tbilisi.iloc[1], 9.0)
         self.assertEqual(f.t_tbilisi.iloc[2], 9.0)
+
+
+class OneIssuePerBuild(unittest.TestCase):
+    """An issued_vintage build is one issue; several issues are stacked with row-level provenance."""
+    def setUp(self):
+        tz = "Asia/Tbilisi"
+        self.day1 = pd.date_range("2026-12-31", periods=24, freq="h", tz=tz)
+        self.day2 = pd.date_range("2027-01-01", periods=24, freq="h", tz=tz)
+        self.c1, self.c2 = pd.Timestamp("2026-12-30T13:00Z"), pd.Timestamp("2026-12-31T13:00Z")   # 17:00 D-1
+        self.o1, self.o2 = pd.Timestamp("2026-12-30T16:00", tz=tz), pd.Timestamp("2026-12-31T16:00", tz=tz)
+        self.s1 = snapshot("2026-12-30T00:00", 120, "2026-12-30T00:00+00:00", "2026-12-30T08:00+00:00", temp=1.0)
+        self.s2 = snapshot("2026-12-31T00:00", 120, "2026-12-31T00:00+00:00", "2026-12-31T08:00+00:00", temp=9.0)
+
+    def build(self, idx, origin, cutoff, snaps, **kw):
+        return wf.build(pd.Series(1500.0, index=idx), None, P, "issued_vintage", origin=origin,
+                        cutoff=cutoff, snapshots=snaps, **kw)
+
+    def test_origin_required_and_leads_must_match_it(self):
+        idx = self.day1
+        with self.assertRaises(ValueError):
+            wf.build(pd.Series(1500.0, index=idx), None, P, "issued_vintage", lead_hours=8,
+                     cutoff=self.c1, snapshots=[self.s1])                  # no origin: ambiguous
+        with self.assertRaises(ValueError):                                 # mixed per-row leads
+            self.build(idx, self.o1, self.c1, [self.s1], lead_hours=pd.Series(1, index=idx))
+        ok = self.build(idx, self.o1, self.c1, [self.s1], lead_hours=wf.leads_from_origin(idx, self.o1))
+        self.assertEqual(ok.lead_hours.iloc[0], 8)
+        with self.assertRaises(ValueError):                                 # origin hour not complete
+            self.build(idx, self.o1 + pd.Timedelta(hours=1), self.c1, [self.s1])
+
+    def test_later_snapshot_cannot_enter_an_earlier_origin_row(self):
+        with self.assertRaises(ValueError):                                 # s2 is late for issue 1
+            self.build(self.day1, self.o1, self.c1, [self.s1, self.s2])
+        a = self.build(self.day1, self.o1, self.c1, [self.s1])
+        b = self.build(self.day2, self.o2, self.c2, [self.s1, self.s2])
+        both = wf.stack_issues([a, b])
+        first = both[both.issue_cutoff_utc == self.c1]
+        self.assertTrue((first.t_tbilisi == 1.0).all())
+        self.assertTrue((first.weather_received_utc <= self.c1).all())
+        self.assertTrue((first.weather_sha256 == self.s1["payload_sha256"]).all())
+        self.assertTrue((both[both.issue_cutoff_utc == self.c2].t_tbilisi == 9.0).all())
+        forged = both.copy()                                                # splice s2 into an issue-1 row
+        forged.iloc[0, forged.columns.get_loc("weather_received_utc")] = pd.Timestamp("2026-12-31T08:00Z")
+        with self.assertRaises(ValueError):
+            wf.require_issued(forged)
+
+    def test_stack_requires_issued_frames_with_row_provenance(self):
+        d, t = synthetic(days=30)
+        with self.assertRaises(ValueError):
+            wf.stack_issues([wf.build(d, t, P, "actual_archive", lead_hours=1)])
+        a = self.build(self.day1, self.o1, self.c1, [self.s1])
+        with self.assertRaises(ValueError):
+            wf.require_issued(a.drop(columns=["issue_cutoff_utc"]))
 
 
 if __name__ == "__main__":

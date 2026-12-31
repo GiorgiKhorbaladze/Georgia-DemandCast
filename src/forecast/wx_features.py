@@ -56,7 +56,31 @@ def require_issued(frame):
     if frame.attrs.get("weather_source") != "issued_vintage" or "vintage" not in frame.attrs:
         raise ValueError("issued-forecast evaluation needs weather_source='issued_vintage'; "
                          "actual-weather features are explanatory research only")
+    need = ("issue_cutoff_utc", "issue_origin", "weather_received_utc", "weather_issued_utc", "lead_hours")
+    if any(c not in frame for c in need):
+        raise ValueError("issued frame lacks row-level provenance")
+    used = frame.weather_received_utc.notna()
+    if (frame.weather_received_utc[used] > frame.issue_cutoff_utc[used]).any():
+        raise ValueError("a row uses a weather snapshot received after its own issue cutoff")
+    valid = frame.index.tz_convert("UTC")
+    if (frame.weather_issued_utc[used] >= valid[used]).any():
+        raise ValueError("a row uses a snapshot value that is not a forecast for its valid time")
+    if (frame.issue_origin + pd.Timedelta(hours=1) > frame.issue_cutoff_utc).any():
+        raise ValueError("a row's origin hour is not complete at its cutoff")
     return frame
+
+
+def stack_issues(frames):
+    """Combine single-issue issued_vintage builds into one table (e.g. training over many past
+    issues). Each frame is checked first; rows keep their own issue cutoff and snapshot provenance,
+    so require_issued() on the result re-checks every row."""
+    frames = [require_issued(f) for f in frames]
+    if not frames:
+        raise ValueError("no issues to stack")
+    out = pd.concat(frames, axis=0)
+    out.attrs = {"weather_source": "issued_vintage", "vintage": [f.attrs["vintage"] for f in frames],
+                 "params": [f.attrs["params"] for f in frames]}
+    return require_issued(out)
 
 
 def _hourly(index):
@@ -301,38 +325,69 @@ def issued_temperatures(snapshots, cutoff, index):
         raise ValueError("issued_vintage needs at least one snapshot")
     checked = sorted(((verify_snapshot(s, cutoff), s) for s in snapshots), key=lambda x: x[0][1])
     temps = pd.DataFrame(np.nan, index=index, columns=list(CITIES))
-    for (issued, _), snap in checked:                          # later receipt overwrites earlier
+    nat = pd.Series(pd.NaT, index=index, dtype="datetime64[ns, UTC]")
+    rows = pd.DataFrame({"weather_issued_utc": nat, "weather_received_utc": nat.copy(),
+                         "weather_sha256": pd.Series(None, index=index, dtype=object)})
+    for (issued, received), snap in checked:                   # later receipt overwrites earlier
         valid = pd.DatetimeIndex(snap["data"][0]["hourly"]["time"]).tz_localize("Asia/Tbilisi")
         for city, row in zip(CITIES, snap["data"]):
             s = pd.Series(row["hourly"]["temperature_2m"], index=valid, dtype=float)
             s = s[(s.index > issued) & s.index.isin(index)].dropna()
             temps.loc[s.index, city] = s.values
+            rows.loc[s.index, ["weather_issued_utc", "weather_received_utc"]] = [issued, received]
+            rows.loc[s.index, "weather_sha256"] = snap["payload_sha256"]
     prov = {"cutoff_utc": cutoff.isoformat(),
             "snapshots": [{"issued_utc": i.isoformat(), "received_utc": r.isoformat(),
                            "payload_sha256": s["payload_sha256"]} for (i, r), s in checked]}
-    return temps, prov
+    rows["issue_cutoff_utc"] = cutoff
+    return temps, prov, rows
 
 
-def build(demand, temps, params, source, *, lead_hours, snapshots=None, cutoff=None):
+def build(demand, temps, params, source, *, lead_hours=None, origin=None, snapshots=None, cutoff=None):
     """Feature table for one fold (params from fit_weather_params on that fold).
 
     actual_archive: `temps` is the caller's archive table (explanatory only); snapshots/cutoff
     must be absent. issued_vintage: `temps` must be None; temperatures are built from verified
-    `snapshots` received at or before the caller's explicit `cutoff`."""
+    `snapshots` received at or before the caller's explicit `cutoff`.
+
+    issued_vintage is ONE issue: `origin` (start of the last demand hour known at that issue,
+    whose hour must end at or before `cutoff`) is required and the leads are derived from it;
+    a `lead_hours` that disagrees is refused. Several historical issues are built one call each
+    and combined with `stack_issues()`; every row carries its own issue cutoff and the receipt
+    time and sha256 of the snapshot that supplied its weather, and require_issued() checks
+    receipt <= that row's cutoff on every row."""
     _hourly(demand.index)
+    if source == "issued_vintage":
+        if origin is None or cutoff is None:
+            raise ValueError("issued_vintage is one issue: origin and cutoff are both required")
+        cut = pd.Timestamp(cutoff)
+        if cut.tzinfo is None:
+            raise ValueError("cutoff must be timezone-aware and supplied by the caller")
+        derived = leads_from_origin(demand.index, origin)
+        if lead_hours is not None and not _leads(demand.index, lead_hours).equals(_leads(demand.index, derived)):
+            raise ValueError("lead_hours disagree with the issue origin (one origin per issued build)")
+        if origin + pd.Timedelta(hours=1) > cut:
+            raise ValueError("origin hour must be complete at the cutoff")
+        lead_hours = derived
+    if lead_hours is None:
+        raise ValueError("lead_hours is required for actual_archive")
     lead = _leads(demand.index, lead_hours)
+    rows = None
     if source == "issued_vintage":
         if temps is not None:
             raise ValueError("issued_vintage builds temperatures from snapshots; pass temps=None")
         if cutoff is None:
             raise ValueError("issued_vintage needs an explicit cutoff")
-        temps, prov = issued_temperatures(snapshots, cutoff, demand.index)
+        temps, prov, rows = issued_temperatures(snapshots, cutoff, demand.index)
+        prov["origin"] = pd.Timestamp(origin).isoformat()
     elif source == "actual_archive":
         if snapshots is not None or cutoff is not None:
             raise ValueError("actual_archive is explanatory only: snapshots/cutoff do not apply")
         if temps is None or not temps.index.equals(demand.index):
             raise ValueError("demand and temperature indexes differ")
         prov = None
+        if origin is not None:
+            raise ValueError("origin applies to issued_vintage only")
     else:
         raise ValueError(f"weather_source must be one of {SOURCES}")
     t = temperature_features(temps, params)
@@ -340,6 +395,9 @@ def build(demand, temps, params, source, *, lead_hours, snapshots=None, cutoff=N
     frame = pd.concat([city_temperatures(temps), t, cal, interactions(t, cal),
                        horizon_safe(demand_features(demand), lead)], axis=1)
     frame["lead_hours"] = lead
+    if rows is not None:
+        frame = frame.join(rows)
+        frame["issue_origin"] = pd.Timestamp(origin)
     frame.attrs["params"] = params
     frame = tag(frame, source)
     if prov is not None:
