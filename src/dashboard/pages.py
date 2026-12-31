@@ -98,7 +98,7 @@ def _no_archive(ctx):
 
 
 def _positions(frame):
-    """Plot position: date + (hour label - 1) h. Not a clock timestamp: the convention is UNCONFIRMED."""
+    """Plot position: date + (hour label - 1) h = the hour's start, Asia/Tbilisi (owner-confirmed rule)."""
     return frame.source_date + pd.to_timedelta(frame.source_hour - 1, unit="h")
 
 
@@ -229,8 +229,8 @@ def actual(ctx):
                                    line=dict(color=TEAL, width=1.6)))
     fig.update_yaxes(title_text=unit_label(ka))
     chart(style(fig, T(ka, f"{start} - {end}", f"{start} - {end}"), 420), "act_main")
-    st.caption(T(ka, "ღერძის პოზიცია = თარიღი + (საათის ნიშნული - 1). ინტერვალის კონვენცია დასადასტურებელია.",
-                 "Axis position = date + (hour label - 1). The interval convention is UNCONFIRMED."))
+    st.caption(T(ka, "ღერძის პოზიცია = საათის დასაწყისი: თარიღი + (საათის ნიშნული - 1), თბილისის დრო (მფლობელის მიერ დადასტურებული წესი).",
+                 "Axis position = hour start: date + (hour label - 1), Tbilisi time (owner-confirmed rule)."))
     if len(part):
         cards([
             (T(ka, "საათები", "Hours"), f"{len(part):,}", ""),
@@ -299,9 +299,9 @@ def live_section(ctx):
     shown["channels"] = shown.channels.map(lambda c: ", ".join(f"{k}:{v}" for k, v in c.items()))
     st.dataframe(shown.iloc[::-1], hide_index=True)
     st.caption(T(ka, f"წყარო: სსე-ის 3-წუთიანი ექსპორტი (სარეზერვო: Pipeworx); მიღების დრო (UTC): {feed.get('latest_received_utc', '-')}. "
-                     "საათის კონვენცია (ბოლოს მთავრდება) და ისტორიულ არქივთან თანხვედრა დადასტურებული არ არის; გამოტოვებული სლოტები არ ივსება.",
+                     "3-წუთიანი ჩანაწერების საათებად დაჯგუფება („end“) ექსპერიმენტულია, ისტორიულ არქივთან თანხვედრა დადასტურებული არ არის; გამოტოვებული სლოტები არ ივსება.",
                  f"Source: GSE 3-minute export (failover: Pipeworx); received (UTC): {feed.get('latest_received_utc', '-')}. "
-                 "Hour convention ('end') and equivalence with the historical archive are UNCONFIRMED; missing slots are never filled."))
+                 "The 3-minute slot-to-hour grouping ('end') is experimental and equivalence with the historical archive is UNCONFIRMED; missing slots are never filled."))
 
 
 def gse_day_ahead_section(ctx):
@@ -863,7 +863,7 @@ METHODOLOGY_KA = """
 
 **ავარიული მოვლენები.** ავარიების თარიღები დადასტურებულია მფლობელის მიერ და ინახება დახურულ რეესტრში. მოვლენის დაწყებისა და დასრულების საათები მხოლოდ სავარაუდოა: ისინი განისაზღვრება ჩვეულებრივ დღეებთან შედარებით. საათის ნომერი მოვლენის ზუსტ დაწყების დროს არ ნიშნავს. ფაქტობრივი მონაცემები არასოდეს იშლება და არ იცვლება, ხოლო „მოსალოდნელი ნორმალური“ მრუდი მხოლოდ შეფასებაა.
 
-**ერთეულები.** სიმძლავრე მოცემულია მგვტ-ში, ენერგია - მგვტსთ-ში. რა შედის მოხმარებაში და რომელ საათს აღნიშნავს ნომრები 1-24 (საათის დასაწყისს თუ დასასრულს), ჯერ დოკუმენტურად დადასტურებული არ არის. ამიტომ საათის ნომრებს ზუსტ დროზე არ ვაკონვერტირებთ.
+**ერთეულები და საათები.** სიმძლავრე - მგვტ, სრული საათების ენერგია - მგვტსთ. საათის ნიშნული h ნიშნავს სსე-ის ინდექსს h-1, ანუ ერთსაათიან ინტერვალს, რომელიც (h-1):00-ზე იწყება თბილისის დროით (1 = 00:00-01:00). ორივე მფლობელის გადაწყვეტილებაა; მომწოდებლის დოკუმენტი ჯერ არ გვაქვს. სამიზნეა სსე-ის მიერ გამოქვეყნებული მოხმარება ზუსტად ისე, როგორც გამოქვეყნდა; რა კომპონენტებს მოიცავს და რას ნიშნავს სსე-ის ხარისხის კოდები, ჯერ დაუდასტურებელია.
 
 **ანალიტიკა.** ზრდის ტემპი ითვლება საათობრივი საშუალოთი, რომ ნაკიანმა წელმა შედეგი არ შეცვალოს. უქმე დღეების სია ეფუძნება შრომის კოდექსის მე-20 მუხლს და მთავრობის ერთჯერად გადაწყვეტილებებს და დადასტურებულია მფლობელის მიერ. უჩვეულო დღეები და საათები მხოლოდ ყურადღების მისაქცევად არის მონიშნული და ავტომატურად არ ითვლება შეცდომად.
 
@@ -881,7 +881,7 @@ METHODOLOGY_EN = """
 
 **System events.** Blackout dates are confirmed by the owner and kept in a private registry; hour bounds are CANDIDATES only (ratio to normal days). An hour label is not the event start time. Actual values are never removed or changed; the 'expected normal' series is an ESTIMATE.
 
-**Units.** Power is in MW and energy in MWh. The demand definition and the hour convention (labels 1-24) are UNCONFIRMED until documented in `docs/Source-Discovery.md`. Hour labels are therefore never turned into clock timestamps.
+**Units and hours.** Power in MW, energy over complete hours in MWh. Hour label h means GSE index h-1: the one-hour interval starting at (h-1):00 Tbilisi time (1 = 00:00-01:00). Both are owner decisions (`docs/Source-Discovery.md`, section 4b); no provider document is stored. The target is GSE's published consumption exactly as published; its composition and the meaning of GSE quality codes are UNCONFIRMED.
 
 **Analytics.** Growth rates use the mean per hour (leap-year neutral). The holiday list follows the Labour Code, Art. 20, and is confirmed by the owner (2026-12-19). Unusual days and hours are flagged for review only.
 
