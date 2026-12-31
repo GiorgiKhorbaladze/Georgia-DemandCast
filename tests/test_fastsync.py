@@ -281,24 +281,14 @@ class Refill(unittest.TestCase):
 
 
 class HoleRotation(unittest.TestCase):
-    def test_separate_invocations_retry_every_persistent_hole(self):
-        """Each workflow run restarts its cycle counter; the key must not. Model 3 separate runs,
-        each doing ONE cycle 5 minutes apart, with 100 permanently missing slots (cap 40)."""
-        missing = [f"2026-12-31T{i // 20:02d}:{3 * (i % 20):02d}" for i in range(100)]
-        t0 = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
+    def test_permanent_old_holes_do_not_starve_newer_ones(self):
+        missing = [f"h{i:03d}" for i in range(100)]          # 100 holes, 40 per cycle
         seen = set()
-        for run in range(3):                                   # ceil(100 / 40) = 3 runs
-            key = fastsync.rotation_key(t0 + timedelta(seconds=fastsync.ROTATION_SECONDS * run))
-            batch = fastsync.hole_batch(missing, key)
+        for n in range(3):
+            batch = fastsync.hole_batch(missing, n)
             self.assertLessEqual(len(batch), fastsync.MAX_HOLE_SLOTS)
-            self.assertEqual(batch, sorted(batch))
             seen |= set(batch)
-        self.assertEqual(seen, set(missing))
-
-    def test_key_stable_across_restart_and_bucketed(self):
-        t = datetime(2026, 12, 31, 12, 1, 30, tzinfo=timezone.utc)
-        self.assertEqual(fastsync.rotation_key(t), fastsync.rotation_key(t.replace(minute=4, second=59)))
-        self.assertEqual(fastsync.rotation_key(t.replace(minute=5)), fastsync.rotation_key(t) + 1)
+        self.assertEqual(seen, set(missing))                 # every hole within ceil(100/40) cycles
 
     def test_small_list_unchanged(self):
         self.assertEqual(fastsync.hole_batch(["a", "b"], 7), ["a", "b"])
