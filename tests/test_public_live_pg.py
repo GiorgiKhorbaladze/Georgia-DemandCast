@@ -88,5 +88,89 @@ class Db006NotApplied(PublicLiveGseOnly):
             self.rows("demandcast_app", "owner_live")
 
 
+# The public_live definition deployed from main before this PR (unfiltered): a fixture of the
+# starting state, so the migration is tested against it rather than against the new 001.
+PRE_006_PUBLIC_LIVE = """
+CREATE OR REPLACE VIEW demandcast.public_live AS
+  SELECT l.kind, l.key, l.channel, l.content, l.received_utc, l.source_last_modified_utc FROM demandcast.live_current l
+  JOIN demandcast.datasets d ON d.name = CASE l.kind WHEN 'actual' THEN 'live_gse' ELSE 'gse_day_ahead' END WHERE d.published
+"""
+
+
+@unittest.skipUnless(DSN, "DEMANDCAST_TEST_PG_DSN not set")
+class MigrationFromDeployedState(PublicLiveGseOnly):
+    """Existing database: 001-002 as deployed (unfiltered public_live), then db/006."""
+    files = ("001_schema.sql", "002_supabase.sql")
+
+    def setUp(self):
+        super().setUp()
+        conn = self.pg.connect(DSN)
+        conn.execute(PRE_006_PUBLIC_LIVE)
+        conn.commit()
+        conn.close()
+
+    def apply_006(self):
+        conn = self.pg.connect(DSN)
+        self.pg.apply_schema(conn, [self.pg.ROOT / "db/006_public_live_gse_only.sql"])
+        conn.close()
+
+    def test_anon_sees_only_gse(self):
+        # before 006: the relay-only slot is exposed to anon (the risk this PR closes)
+        self.assertIn((SLOT_RELAY_ONLY, "pipeworx"), self.rows("anon", "public_live"))
+        self.apply_006()
+        self.assertEqual(self.rows("anon", "public_live"), [(SLOT_BOTH, "gse")])
+
+    def test_owner_app_sees_relay(self):
+        self.apply_006()
+        self.assertEqual(self.rows("demandcast_app", "owner_live"),
+                         [(SLOT_BOTH, "gse"), (SLOT_RELAY_ONLY, "pipeworx")])
+
+    def test_public_app_hides_relay_even_where_gse_missing(self):
+        self.apply_006()
+        super().test_public_app_hides_relay_even_where_gse_missing()
+
+    def test_owner_gate_reads_owner_live(self):
+        self.apply_006()
+        super().test_owner_gate_reads_owner_live()
+
+    def test_without_003_to_005(self):
+        self.apply_006()                                         # 003-005 never applied: no dependency
+        conn = self.pg.connect(DSN)
+        try:
+            self.assertIsNone(conn.execute("SELECT to_regclass('demandcast.scoring_live')").fetchone()[0])
+        finally:
+            conn.close()
+
+
+class FallbackScope(unittest.TestCase):
+    """_rows falls back only when demandcast.owner_live itself is missing."""
+    def err(self, message):
+        e = Exception(message)
+        e.sqlstate = "42P01"
+        e.diag = mock.Mock(message_primary=message)
+        return e
+
+    def conn(self, first_error):
+        c = mock.MagicMock()
+        c.execute.side_effect = [first_error, mock.Mock(fetchall=lambda: ["public-row"])]
+        return c
+
+    def test_missing_owner_live_falls_back(self):
+        from src.live.dashboard_feed import _rows
+        c = self.conn(self.err('relation "demandcast.owner_live" does not exist'))
+        self.assertEqual(_rows(c, "owner", "SELECT * FROM {rel}"), ["public-row"])
+
+    def test_other_missing_relation_reraises(self):
+        from src.live.dashboard_feed import _rows
+        for msg in ('relation "demandcast.live_current" does not exist', 'relation "owner_live" does not exist'):
+            with self.assertRaises(Exception):
+                _rows(self.conn(self.err(msg)), "owner", "SELECT * FROM {rel}")
+
+    def test_public_view_never_falls_back(self):
+        from src.live.dashboard_feed import _rows
+        with self.assertRaises(Exception):
+            _rows(self.conn(self.err('relation "demandcast.owner_live" does not exist')), "public", "SELECT * FROM {rel}")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,9 +1,14 @@
 -- Pipeworx relay out of the public projection (Issue #1: relay rights are NOT covered by the
--- owner's confirmation, docs/Source-Discovery.md section 4a). Owner step, run after 001-005 in the
--- SQL editor as the project owner; no workflow applies it. Additive and idempotent.
--- Rollout: deploy the app code first (the owner gate falls back to public_live while owner_live
--- does not exist), then apply this file. Rollback: re-run the previous public_live definition and
--- DROP VIEW demandcast.owner_live.
+-- owner's confirmation, docs/Source-Discovery.md section 4a). Owner step in the SQL editor as the
+-- project owner; no workflow applies it. Additive and idempotent.
+-- Prerequisites: 001 (live_current, datasets, demandcast_reader) and 002 (demandcast_app, the
+-- Supabase anon/authenticated mapping). It does not depend on 003, 004 or 005, which may stay
+-- unapplied; applying them later does not touch these views.
+-- Rollout: the owner reviews and applies THIS FILE FIRST, before any merge or deployment of the
+-- app change. Until it is applied the database's public_live still includes relay rows, so the
+-- exposure is not closed by code alone. Between this migration and the new app code the old owner
+-- view loses its relay fallback rows (diagnostics only); the new code restores them via owner_live.
+-- Rollback: re-run the previous public_live definition and DROP VIEW demandcast.owner_live.
 SET search_path = demandcast, public;
 
 -- public: GSE's own records only, even for a slot that only the relay delivered

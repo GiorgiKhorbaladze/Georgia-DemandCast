@@ -170,10 +170,10 @@ Status: **NOT AUTHORIZED** for public reuse (section 4a scope). This is not a de
   - db/006 adds `owner_live`, the previous projection, readable only by `demandcast_app` and revoked from PUBLIC, `demandcast_reader`, `anon` and `authenticated`;
   - the owner gate reads `owner_live`, and the public gate reads `public_live` plus the channel filter;
   - the public UI no longer names the relay as a fallback; the owner view still does.
-- **Rollout (owner):**
-  1. Deploy the app code. Until owner_live exists, the owner gate falls back to `public_live`, which before the migration still holds the relay rows.
-  2. Apply db/006 in the SQL editor.
-  If db/006 is applied before the code, the old code's owner view loses relay rows (diagnostics only). The public view is unaffected either way.
+- **Rollout (owner; migration first):**
+  1. Review and apply db/006 in the SQL editor **before** any merge or deployment of the app change. Until then the database's `public_live` still returns relay rows to the reader/anon role, so the conditional exposure is **not closed**.
+  2. Then merge and deploy the app code.
+  Between steps 1 and 2 the old owner view loses its relay fallback rows (diagnostics only); the new code restores them through `owner_live`. If the hosting auto-deploys on merge, the owner applies db/006 before merging.
 - **Still the owner's decision:**
   - whether relay collection continues;
   - whether `demandcast_app`, which both gates use, should be split into separate public and owner logins;

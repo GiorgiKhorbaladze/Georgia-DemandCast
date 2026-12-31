@@ -37,7 +37,9 @@ def _rows(conn, view, sql):
     try:
         return conn.execute(sql.format(rel=VIEWS[view])).fetchall()
     except Exception as exc:
-        if view != "owner" or getattr(exc, "sqlstate", None) != "42P01":
+        # only the missing owner_live relation itself; any other undefined relation re-raises
+        primary = getattr(getattr(exc, "diag", None), "message_primary", "") or ""
+        if view != "owner" or getattr(exc, "sqlstate", None) != "42P01" or '"demandcast.owner_live"' not in primary:
             raise
         conn.rollback()
         return conn.execute(sql.format(rel=VIEWS["public"])).fetchall()
