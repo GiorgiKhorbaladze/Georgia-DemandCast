@@ -116,6 +116,22 @@ def today_traces(frame, da_days, today, ka=True):
     return traces
 
 
+def current_hour(live_hours, frame, today):
+    """Today's newest live hour when it is still INCOMPLETE (fewer than 20 slots) and not a stored
+    complete hour: (hour start, mean of the slots present, slots present). Display only; never
+    stored, scored or treated as an hourly fact (ported from #58)."""
+    for h in reversed(live_hours or []):
+        if h.get("date") != str(today):
+            continue
+        if h.get("complete"):
+            return None                      # the newest hour is complete: nothing provisional to mark
+        if frame is not None and not frame.empty and \
+                frame[(frame.date == str(today)) & (frame.hour == h["hour_label"])].actual.notna().any():
+            return None
+        return pd.Timestamp(str(today)) + pd.Timedelta(hours=h["hour_label"] - 1), h["mean"], h["slots"]
+    return None
+
+
 def today_chart(ctx):
     """Today's actual and today's and tomorrow's GSE plan, full width."""
     ka, today = ctx.ka, _today()
@@ -132,6 +148,12 @@ def today_chart(ctx):
         fig.add_scatter(x=x, y=[direct[h] for h in sorted(direct)], mode="lines+markers",
                         name=T(ka, "ფაქტი, პირდაპირ სსე-დან (არქივში ჯერ არ არის)", "Actual, direct from GSE (not yet archived)"),
                         line=dict(color=WHITE, width=2, dash="dash"), marker=dict(size=6))
+    cur = current_hour((ctx.live or {}).get("hours"), frame, today)
+    if cur:
+        x, y, n = cur
+        fig.add_scatter(x=[x], y=[y], mode="markers", marker=dict(color=WHITE, size=10, symbol="circle-open"),
+                        name=T(ka, f"მიმდინარე საათი, არასრული ({n}/20, შუალედური საშუალო)",
+                               f"Current hour, incomplete ({n}/20, interim mean)"))
     fig.update_yaxes(title_text=unit_label(ka))
     chart(style(fig, T(ka, "დღეს და ხვალ", "Today and tomorrow"), 340), "sv_today")
 
