@@ -321,3 +321,9 @@ class CycleOk(unittest.TestCase):
         self.assertFalse(ok({"latest_slot": "2026-12-30T08:06", "checkpoint_after": None}))
         self.assertFalse(ok({"latest_slot": None, "checkpoint_after": "2026-12-30T08:06"}))
         self.assertFalse(ok({"latest_slot": "a", "checkpoint_after": "b", "error": "X"}))
+        # refresh of an already-stored latest key failed: archive covers it, cycle still not ok
+        self.assertFalse(ok({"latest_slot": "2026-12-30T08:06", "checkpoint_after": "2026-12-30T08:06",
+                             "failed": ["2026-12-30T08:06"]}))
+        self.assertFalse(ok({"latest_slot": "2026-12-30T08:06", "checkpoint_after": "2026-12-30T08:06", "deferred": 3}))
+        self.assertTrue(ok({"latest_slot": "2026-12-30T08:06", "checkpoint_after": "2026-12-30T08:06",
+                            "failed": ["2026-12-30T07:00"], "deferred": 0}))

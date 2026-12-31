@@ -218,6 +218,18 @@ class CycleSuccessFromArchive(CollectorHeartbeat):
         self.assertTrue(report["ok"])
         self.assertEqual(report["failed"], ["2026-12-30T07:00"])                     # still visible
 
+    def test_failed_refresh_of_already_stored_latest_is_not_success(self):
+        from datetime import datetime
+        from src.live import fastsync
+        with tempfile.TemporaryDirectory() as folder:
+            first = self.production_cycle(folder, datetime(2026, 12, 30, 8, 7))     # stores 08:06
+            fetch = lambda key, db, missing: {"latest_slot": "2026-12-30T08:06", "failed": ["2026-12-30T08:06"]}
+            again = fastsync.cycle(1, folder, lambda: self.pg.connect(DSN), fetch=fetch, sync=lambda c, d: 0)
+        self.assertTrue(first["ok"])
+        self.assertEqual(again["checkpoint_after"], "2026-12-30T08:06")             # archive covers it
+        self.assertFalse(again["ok"])
+        self.assertIs(self.last_ok(), False)
+
     def heartbeat_pair(self):
         from src.live import fastsync
         conn = self.pg.connect(DSN)

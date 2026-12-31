@@ -148,7 +148,7 @@ def run(checkpoint_key, db, http=request, now=None, missing=()):
         store.close()
     report.update(latest_slot=slot_key(latest), lag_minutes=(now - latest).total_seconds() / 60,
                   window={"first": slot_key(moments[0]), "last": slot_key(moments[-1]), "slots": len(moments)},
-                  stored=stats, failed=[k for k, _ in failed], recovery_needed=capped,
+                  stored=stats, failed=[k for k, _ in failed], deferred=deferred, recovery_needed=capped,
                   holes_known=len(missing), holes_refetched=len(refill),
                   requests=http.calls, seconds=round(time.monotonic() - started, 2))
     return report
@@ -173,10 +173,14 @@ def freshness(stored_slot, stored_received_utc, now_utc=None):
 def cycle_ok(report):
     """A cycle succeeds only if the archive, read back after commit, covers GSE's newest slot:
     no error, a latest slot found, and checkpoint_after >= latest_slot (keys are fixed-width ISO
-    strings). A failed download of the newest slot leaves checkpoint_after behind -> not ok.
+    strings), AND this cycle's own fetch of that slot succeeded: latest_slot not in `failed`
+    and nothing deferred (the fetch goes oldest first, so a deferral skips the newest slot).
+    Without the second part, a failed refresh of a key an earlier cycle stored would pass and
+    mask a stale receipt or a missed revision. An idempotent fetch with no new content passes.
     Failures of older holes do not decide success; they stay visible in `failed`."""
     latest, after = report.get("latest_slot"), report.get("checkpoint_after")
-    return bool(latest) and not report.get("error") and after is not None and after >= latest
+    return (bool(latest) and not report.get("error") and after is not None and after >= latest
+            and latest not in (report.get("failed") or ()) and not report.get("deferred"))
 
 
 def record_heartbeat(conn, report, collector=COLLECTOR, now=None):
