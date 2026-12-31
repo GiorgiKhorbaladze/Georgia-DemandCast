@@ -267,7 +267,7 @@ def direct_summary(ctx):
 
 def live_section(ctx):
     """Live hourly means from the read-only store bridge. Research display: the 3-minute series
-    is not confirmed to match the historical demand definition, and the hour convention is UNCONFIRMED."""
+    is not confirmed to match the historical archive; its 3-minute slot-to-hour grouping is experimental."""
     ka = ctx.ka
     st.markdown("##### " + T(ka, "ოპერატიული მონაცემები (სსე, 3-წუთიანი → საათური)", "Live data (GSE, 3-minute → hourly)"))
     feed = ctx.live or {"state": "missing", "hours": []}

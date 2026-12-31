@@ -94,7 +94,7 @@ def canonical(finals, prov, approved=False):
 
 
 def overlap(finals, prov, qualified=None):
-    """Differences provisional - final on hours present in both (MW as stored; unit UNCONFIRMED).
+    """Differences provisional - final on hours present in both (MW as stored, owner-specified unit; perimeter UNCONFIRMED).
     qualified=True / False restricts to qualified / unqualified provisional hours; None = all."""
     keys = sorted(k for k in set(finals) & set(prov) if qualified is None or prov[k]["qualified"] is qualified)
     d = [prov[k]["value"] - float(finals[k]) for k in keys]

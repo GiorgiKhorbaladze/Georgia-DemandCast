@@ -1,7 +1,7 @@
 """Hourly series and leakage-free feature construction for the forecast tournament.
 
 Index: flat position i = day_index * 24 + (hour_label - 1); hour labels 1-24 are source
-labels (interval convention UNCONFIRMED), so no clock timestamps are built. An origin is a
+labels (label h = the hour starting (h-1):00 Asia/Tbilisi, owner rule); no clock timestamps are built. An origin is a
 cutoff position c: every value at position <= c is treated as known; nothing after c is
 read when building features for a target position j > c. The assumed delay between an hour
 and its availability (`latency`, hours) is applied by the caller when choosing c.

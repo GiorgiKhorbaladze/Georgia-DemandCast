@@ -21,8 +21,8 @@ LABELS = {
                 "No channel status yet. Run python -m src.live.collect probe"),
     "never": ("არასდროს", "never"),
     "minutes": ("წთ", "min"),
-    "note": ("დრო: თბილისი (UTC+4). ერთეული და ინტერვალის კონვენცია დაუდასტურებელია.",
-             "Times: Tbilisi (UTC+4). Unit and interval convention UNCONFIRMED."),
+    "note": ("დრო: თბილისი (UTC+4). ერთეული მგვტ (მფლობელის გადაწყვეტილება); 3-წუთიანი ჩანაწერების საათებად დაჯგუფება ექსპერიმენტულია.",
+             "Times: Tbilisi (UTC+4). Unit MW (owner decision); the 3-minute slot-to-hour grouping is experimental."),
 }
 
 

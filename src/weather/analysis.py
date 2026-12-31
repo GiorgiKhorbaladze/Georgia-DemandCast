@@ -164,7 +164,7 @@ def run(archive, out, first=2021, last=2025, cache=openmeteo.CACHE):
     previous = openmeteo.frame(regions[:1], start, end, "previous_runs", lead_days=1, cache=cache)
     archive_cov = openmeteo.coverage(weather)
     forecast_cov = openmeteo.coverage(previous)
-    report = {"status": "research; unit UNCONFIRMED; reanalysis temperatures (not forecast inputs); "
+    report = {"status": "research; MW as stored (owner-specified unit), series composition UNCONFIRMED; reanalysis temperatures (not forecast inputs); "
                         "no holidays applied; " + openmeteo.ATTRIBUTION,
               "train_years": train_years, "holdout_year": test_year, "weightings": results, "best_by_common_holdout_mae": best,
               "comparison": comparison,

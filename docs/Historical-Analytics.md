@@ -11,8 +11,9 @@ Run: `python -m src.analytics` (reads `data/processed/demand.csv`). Writes thirt
 
 | Item | Treatment |
 |---|---|
-| Unit | **UNCONFIRMED.** Values are summed and averaged as stored. "Sum" is the sum of hourly source values, not a confirmed energy total; charts say "unit UNCONFIRMED" |
-| Hour labels 1-24 | Source labels; interval convention **UNCONFIRMED**; no clock timestamps are built |
+| Unit | **Owner-specified** (docs/Source-Discovery.md section 4b): hourly values are MW, used as stored. "Sum" is the sum of a day's observed hourly values: MWh only for a day with all 24 hours, otherwise not an energy total. Charts say "MW (hourly value, as stored)" |
+| Hour labels 1-24 | Label h = GSE index h-1, the hour starting (h-1):00 Asia/Tbilisi (**owner rule**, no provider document). Kept as source labels; no clock timestamps are built |
+| Series composition, QUALITY codes | **UNCONFIRMED** |
 | Day types | Weekday = Mon-Fri, weekend = Sat-Sun, calendar only |
 | Public holidays | **Not applied by default.** `--holidays bundled` applies `src/calendar_ge.py`, frozen from python-holidays 0.110 (community-maintained) and marked **UNVERIFIED**: not checked against the Labour Code or the yearly decrees on matsne.gov.ge. Every table then says so in its first line |
 | Precision | No rounding in calculations; display only rounds |
@@ -49,8 +50,8 @@ Run: `python -m src.analytics` (reads `data/processed/demand.csv`). Writes thirt
   substitutions or holidays, and need checking against operational records.
 
 - The most frequent daily-peak hour label moves from the evening in winter to the afternoon
-  in July-August, consistent with the summer annual peaks above (labels only; interval
-  convention UNCONFIRMED). Peak timing becomes a forecast metric later, so this is the
+  in July-August, consistent with the summer annual peaks above (label h = the hour starting
+  (h-1):00 Asia/Tbilisi, owner rule). Peak timing becomes a forecast metric later, so this is the
   baseline to beat.
 - About 30 days in five years are flagged as unusual; they include 1 January and dates in
   the Orthodox Easter period. They are review candidates, not exclusions: a verified holiday

@@ -150,11 +150,11 @@ class Outputs(unittest.TestCase):
             out = Path(temp) / "analytics"
             analytics.build(path, out)
             annual = (out / "annual.csv").read_text()
-            self.assertTrue(annual.startswith("# UNIT UNCONFIRMED"))
+            self.assertTrue(annual.startswith("# MW hourly values as stored"))
             self.assertTrue((out / "duration_curves.csv").exists())
             report = (out / "report.html").read_text(encoding="utf-8")
             self.assertIn("PRIVATE, EXPERIMENTAL", report)
-            self.assertIn("UNIT UNCONFIRMED", report)
+            self.assertIn("series composition UNCONFIRMED", report)
 
     def test_default_output_is_ignored_by_git(self):
         import subprocess
