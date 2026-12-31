@@ -20,6 +20,10 @@ Weather provenance is carried in `frame.attrs["weather_source"]`:
 Fold boundary: city weights and the HDH/CDH thresholds are learned by `fit_weather_params()`
 from rows strictly before `fit_end` only (train for fitting, a later validation slice for
 choosing thresholds). Rows at or after `fit_end` are never read during fitting.
+An issued_vintage build also refuses params whose `fit_end` is missing, naive, or later than
+the end of its origin hour or its cutoff (`check_params_at_issue()`). The returned
+`tuning_mae_daily` is a threshold-selection score on the slice that chose the thresholds:
+optimistic, never an out-of-sample result.
 
 Demand lags and rolling statistics only look backward (the rolling window ends at t-1).
 `build()` requires the lead of every target row, in whole hours after the last demand hour
@@ -149,6 +153,10 @@ def fit_weather_params(demand, temps, fit_end, validation_days=60):
     The last `validation_days` before `fit_end` are the validation slice. Weights and degree
     regressions are fitted on the earlier (train) rows only, and the thresholds are chosen
     by validation MAE of daily mean demand. Returns a dict with `fit_end` recorded.
+
+    `tuning_mae_daily` is the MAE of the grid-selected pair on that same validation slice: a
+    THRESHOLD-SELECTION (tuning) score, optimistically biased because the slice chose the pair.
+    It is not an out-of-sample or test score and must not be reported as forecast accuracy.
     """
     fit_end = pd.Timestamp(fit_end)
     if fit_end.tzinfo is None and demand.index.tz is not None:
@@ -178,7 +186,8 @@ def fit_weather_params(demand, temps, fit_end, validation_days=60):
         raise ValueError("no threshold pair could be fitted")
     mae, hb, cb, w = best
     return {"heat_base": float(hb), "cool_base": float(cb), "weights": w, "fit_end": fit_end.isoformat(),
-            "validation_days": validation_days, "validation_mae_daily": mae}
+            "validation_days": validation_days, "tuning_mae_daily": mae,
+            "tuning_mae_note": "in-sample threshold-selection score, not out-of-sample accuracy"}
 
 
 def temperature_features(temps, params):
@@ -343,6 +352,24 @@ def issued_temperatures(snapshots, cutoff, index):
     return temps, prov, rows
 
 
+def check_params_at_issue(params, origin, cutoff):
+    """Parameters may only use demand known at the issue: fit_end (exclusive bound of the rows
+    fitted) must be timezone-aware and no later than the end of the origin hour, and not after
+    the cutoff. Raises otherwise."""
+    raw = params.get("fit_end") if isinstance(params, dict) else None
+    if raw is None:
+        raise ValueError("issued_vintage needs params from fit_weather_params with fit_end")
+    try:
+        fit_end = pd.Timestamp(raw)
+    except (TypeError, ValueError):
+        raise ValueError("params fit_end is not a timestamp")
+    if fit_end.tzinfo is None:
+        raise ValueError("params fit_end must be timezone-aware")
+    if fit_end > pd.Timestamp(origin) + pd.Timedelta(hours=1) or fit_end > pd.Timestamp(cutoff):
+        raise ValueError(f"params fitted on data after the issue (fit_end {fit_end.isoformat()})")
+    return fit_end
+
+
 def build(demand, temps, params, source, *, lead_hours=None, origin=None, snapshots=None, cutoff=None):
     """Feature table for one fold (params from fit_weather_params on that fold).
 
@@ -368,6 +395,7 @@ def build(demand, temps, params, source, *, lead_hours=None, origin=None, snapsh
             raise ValueError("lead_hours disagree with the issue origin (one origin per issued build)")
         if origin + pd.Timedelta(hours=1) > cut:
             raise ValueError("origin hour must be complete at the cutoff")
+        check_params_at_issue(params, origin, cut)
         lead_hours = derived
     if lead_hours is None:
         raise ValueError("lead_hours is required for actual_archive")

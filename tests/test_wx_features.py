@@ -114,7 +114,8 @@ def snapshot(start, hours, issued, received, temp=5.0, **over):
     return snap
 
 
-P = {"heat_base": 16.0, "cool_base": 23.0, "weights": {c: .2 for c in wf.CITIES}}
+P = {"heat_base": 16.0, "cool_base": 23.0, "weights": {c: .2 for c in wf.CITIES},
+     "fit_end": "2026-12-01T00:00:00+04:00"}               # before every synthetic issue below
 
 
 class HorizonSafety(unittest.TestCase):
@@ -284,6 +285,47 @@ class OneIssuePerBuild(unittest.TestCase):
         a = self.build(self.day1, self.o1, self.c1, [self.s1])
         with self.assertRaises(ValueError):
             wf.require_issued(a.drop(columns=["issue_cutoff_utc"]))
+
+
+class ParamsAtIssue(unittest.TestCase):
+    """issued_vintage refuses parameters fitted on demand after the issue origin."""
+    def setUp(self):
+        self.idx = pd.date_range("2026-12-31", periods=24, freq="h", tz="Asia/Tbilisi")
+        self.origin = pd.Timestamp("2026-12-30T16:00", tz="Asia/Tbilisi")
+        self.cutoff = pd.Timestamp("2026-12-30T13:00Z")
+        self.snap = snapshot("2026-12-30T00:00", 120, "2026-12-30T00:00+00:00", "2026-12-30T08:00+00:00")
+
+    def build(self, fit_end, drop=False):
+        p = dict(P)
+        if drop:
+            p.pop("fit_end")
+        else:
+            p["fit_end"] = fit_end
+        return wf.build(pd.Series(1500.0, index=self.idx), None, p, "issued_vintage",
+                        origin=self.origin, cutoff=self.cutoff, snapshots=[self.snap])
+
+    def test_prior_and_boundary_fit_end_pass(self):
+        self.build("2026-12-01T00:00:00+04:00")
+        self.build("2026-12-30T17:00:00+04:00")          # = end of the origin hour = cutoff
+
+    def test_post_origin_missing_or_naive_fit_end_refused(self):
+        for bad in ("2026-12-30T17:00:01+04:00", "2026-12-31T00:00:00+04:00", "2026-12-30T17:00", "not a time"):
+            with self.assertRaises(ValueError, msg=bad):
+                self.build(bad)
+        with self.assertRaises(ValueError):
+            self.build(None, drop=True)
+
+    def test_actual_archive_explanatory_without_fit_end(self):
+        d, t = synthetic(days=30)
+        p = {k: v for k, v in P.items() if k != "fit_end"}
+        self.assertEqual(wf.build(d, t, p, "actual_archive", lead_hours=1).attrs["weather_source"], "actual_archive")
+
+    def test_tuning_score_named_as_such(self):
+        d, t = synthetic()
+        p = wf.fit_weather_params(d, t, d.index[24 * 150])
+        self.assertIn("tuning_mae_daily", p)
+        self.assertNotIn("validation_mae_daily", p)
+        self.assertIn("not out-of-sample", p["tuning_mae_note"])
 
 
 if __name__ == "__main__":
