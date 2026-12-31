@@ -93,12 +93,14 @@ jobs:
           if [ "$rc" -ne 0 ]; then echo "::error::provisional sync failed with exit code $rc (see log)"; fi
           exit "$rc"
       - name: Issue the live-data experimental model (after the sync, on the freshest hours)
-        if: env.DEMANDCAST_PG_DSN != ''
+        # not after a genuine provisional-sync error (outcome failure); runs when that step is skipped (gate off) or warned stale (exit 3)
+        if: env.DEMANDCAST_PG_DSN != '' && steps.provisional.outcome != 'failure'
         env:
           BACKTEST_ONLY: ${{ inputs.backtest_only || 'false' }}
         run: if [ "$BACKTEST_ONLY" != "true" ]; then python -m src.live_model; fi
       - name: Issue the live XGBoost experimental model (Issue #34)
-        if: env.DEMANDCAST_PG_DSN != ''
+        # not after a genuine provisional-sync error (outcome failure); runs when that step is skipped (gate off) or warned stale (exit 3)
+        if: env.DEMANDCAST_PG_DSN != '' && steps.provisional.outcome != 'failure'
         env:
           BACKTEST_DAYS: ${{ inputs.backtest_days || '0' }}
           BACKTEST_ONLY: ${{ inputs.backtest_only || 'false' }}
@@ -108,7 +110,8 @@ jobs:
           if [ "$BACKTEST_ONLY" != "true" ]; then python -m src.live_xgb; fi
           if [ "$BACKTEST_DAYS" != "0" ]; then python -m src.live_xgb backtest "$BACKTEST_DAYS" >> "$GITHUB_STEP_SUMMARY"; fi
       - name: Issue the live nowcast experimental model
-        if: env.DEMANDCAST_PG_DSN != ''
+        # not after a genuine provisional-sync error (outcome failure); runs when that step is skipped (gate off) or warned stale (exit 3)
+        if: env.DEMANDCAST_PG_DSN != '' && steps.provisional.outcome != 'failure'
         env:
           NOWCAST_DAYS: ${{ inputs.nowcast_backtest_days || '0' }}
           BACKTEST_ONLY: ${{ inputs.backtest_only || 'false' }}

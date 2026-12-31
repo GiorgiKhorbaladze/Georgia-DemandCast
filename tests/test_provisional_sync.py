@@ -101,6 +101,43 @@ class FailureSignalling(unittest.TestCase):
         self.assertIn("steps.provisional.outcome == 'failure'", tail)
         self.assertIn("exit 1", tail)
 
+    def steps(self):
+        text = self.wf()
+        out = {}
+        for block in text.split("      - name: ")[1:]:
+            name, rest = block.split("\n", 1)
+            cond = next((l.split("if:", 1)[1].strip() for l in rest.splitlines() if l.strip().startswith("if:")), "")
+            out[name] = cond
+        return out
+
+    @staticmethod
+    def runs(cond, outcome, dsn=True):
+        """Evaluate the two conditions these steps use (env DSN, provisional outcome)."""
+        ok = True
+        if "env.DEMANDCAST_PG_DSN != ''" in cond:
+            ok = ok and dsn
+        if "steps.provisional.outcome != 'failure'" in cond:
+            ok = ok and outcome != "failure"
+        return ok
+
+    def test_model_steps_blocked_after_sync_failure_only(self):
+        models = {n: c for n, c in self.steps().items() if n.startswith("Issue the live")}
+        self.assertEqual(len(models), 3)
+        for name, cond in models.items():
+            self.assertIn("steps.provisional.outcome != 'failure'", cond, name)
+            self.assertFalse(self.runs(cond, "failure"), name)      # Python/DB error: no issue
+            self.assertTrue(self.runs(cond, "skipped"), name)       # owner gate off
+            self.assertTrue(self.runs(cond, "success"), name)       # ok, or exit 3 stale warning
+        fail = self.steps()["Fail the job if the provisional sync failed"]
+        self.assertEqual(fail, "always() && steps.provisional.outcome == 'failure'")
+
+    def test_models_do_not_read_provisional_rows(self):
+        """Why exit 3 (stale provisional hours) does not suppress the models: they never read them."""
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[1]
+        for mod in ("src/live_model.py", "src/live_xgb.py", "src/live_nowcast.py"):
+            self.assertNotIn("provisional", (root / mod).read_text(), mod)
+
     def test_stale_exit_code_distinct_and_errors_raise(self):
         from unittest import mock
         from datetime import datetime, timezone
