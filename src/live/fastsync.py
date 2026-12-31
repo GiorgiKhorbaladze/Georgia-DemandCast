@@ -34,10 +34,24 @@ LOOKBACK_STEPS = 10           # existence probes when locating GSE's newest slot
 SOURCE_LIMIT_MINUTES = 15     # acceptance: newest stored slot at most 15 min behind the clock
 OVERDUE_MINUTES = 2 * SCHEDULE_MINUTES + 5
 
+# The receipt time belongs to the newest slot key (its latest received version), not the newest
+# receipt of any key: a late-arriving older slot must not make the newest slot look fresh (#64 QA).
 CHECKPOINT_Q = """
-SELECT max(key), max(received_utc) FROM demandcast.scoring_live
+SELECT key, received_utc FROM demandcast.scoring_live
 WHERE kind='actual' AND received_utc <= CURRENT_TIMESTAMP
+ORDER BY key DESC, received_utc DESC LIMIT 1
 """
+
+# Collector heartbeat (db/005_collector_status.sql, an owner-applied step). Separate from slot
+# receipt: a cycle that succeeds but finds nothing new still records a success.
+HEARTBEAT_INSERT = """
+INSERT INTO demandcast.collector_runs (collector, finished_utc, ok, latest_slot, checkpoint_after, appended, error)
+VALUES (%s, %s, %s, %s, %s, %s, %s)
+"""
+HEARTBEAT_Q = """
+SELECT max(finished_utc) FILTER (WHERE ok), max(finished_utc) FROM demandcast.collector_runs WHERE collector = %s
+"""
+COLLECTOR = "gse-loop"
 
 
 GAP_HOURS = 24               # look-back for missing slots behind the checkpoint
@@ -144,33 +158,65 @@ def freshness(stored_slot, stored_received_utc, now_utc=None):
             "limit_minutes": SOURCE_LIMIT_MINUTES, "overdue_minutes": OVERDUE_MINUTES}
 
 
-def loop(minutes, interval, workdir, once=None, connect=None, sleep=time.sleep, clock=time.monotonic):
-    """Repeat checkpoint -> run -> append for `minutes`, one cycle every `interval` seconds.
-    Each cycle uses a fresh temporary SQLite store and its own PostgreSQL connection, so a failed
-    cycle (GSE or database unreachable) is reported and the next cycle starts clean.
-    `once` replaces a cycle (tests). Returns the list of cycle reports."""
+def record_heartbeat(conn, report, collector=COLLECTOR, now=None):
+    """Durably record one cycle's outcome. Returns True if stored, False if db/005 is not applied
+    (or the role cannot write it); never raises, so collection is unaffected."""
+    try:
+        with conn.transaction():
+            conn.execute(HEARTBEAT_INSERT, (collector, now or datetime.now(timezone.utc),
+                                            bool(report.get("latest_slot")) and not report.get("error"),
+                                            report.get("latest_slot"), report.get("checkpoint_after"),
+                                            report.get("appended"), report.get("error")))
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        return False
+
+
+def heartbeat(conn, collector=COLLECTOR):
+    """(last successful cycle UTC, last cycle UTC), or None if the status table is unavailable."""
+    try:
+        row = conn.execute(HEARTBEAT_Q, (collector,)).fetchone()
+        return (row[0], row[1])
+    except Exception:
+        return None
+    finally:
+        conn.rollback()
+
+
+def cycle(n, workdir, connect, fetch=None, sync=None):
+    """One production cycle: checkpoint -> fetch (window + known holes) -> append -> commit ->
+    read back checkpoint_after -> heartbeat. `fetch(key, db, missing)` and `sync(conn, db)` are
+    injectable for tests; defaults are run() and pgstore.sync_sqlite."""
     import os
     from pathlib import Path
+    if sync is None:
+        from src.pgstore import sync_sqlite as sync
+    fetch = fetch or (lambda key, db, missing: run(key, db, missing=missing))
+    db = str(Path(workdir) / f"cycle{n}.sqlite")
+    conn = connect()
+    try:
+        key, _ = checkpoint(conn)
+        report = fetch(key, db, holes(conn, key))
+        report["appended"] = sync(conn, db) if report.get("latest_slot") else 0
+        conn.commit()
+        report["checkpoint_after"] = checkpoint(conn)[0]   # proves the append is visible
+        report["heartbeat_stored"] = record_heartbeat(conn, report)
+        return report
+    finally:
+        conn.close()
+        if os.path.exists(db):
+            os.remove(db)
+
+
+def loop(minutes, interval, workdir, once=None, connect=None, sleep=time.sleep, clock=time.monotonic):
+    """Repeat cycle() for `minutes`, one every `interval` seconds. Each cycle uses a fresh
+    temporary SQLite store and its own PostgreSQL connection, so a failed cycle (GSE or database
+    unreachable) is reported and the next cycle starts clean. `once` replaces a cycle (tests)."""
     if connect is None:
         from src.pgstore import connect
-    from src.pgstore import sync_sqlite
-
-    def cycle(n):
-        db = str(Path(workdir) / f"cycle{n}.sqlite")
-        conn = connect()
-        try:
-            key, _ = checkpoint(conn)
-            report = run(key, db, missing=holes(conn, key))
-            report["appended"] = sync_sqlite(conn, db) if report.get("latest_slot") else 0
-            conn.commit()
-            report["checkpoint_after"] = checkpoint(conn)[0]   # proves the append is visible
-            return report
-        finally:
-            conn.close()
-            if os.path.exists(db):
-                os.remove(db)
-
-    once = once or cycle
+    once = once or (lambda n: cycle(n, workdir, connect))
     end, reports, n = clock() + minutes * 60, [], 0
     while True:
         started = clock()
@@ -180,7 +226,7 @@ def loop(minutes, interval, workdir, once=None, connect=None, sleep=time.sleep, 
             report = {"error": type(exc).__name__}
         report["cycle"] = n
         reports.append(report)
-        print(json.dumps({k: report.get(k) for k in ("cycle", "checkpoint", "latest_slot", "appended", "checkpoint_after", "holes_known", "requests", "error")}), flush=True)
+        print(json.dumps({k: report.get(k) for k in ("cycle", "checkpoint", "latest_slot", "appended", "checkpoint_after", "holes_known", "heartbeat_stored", "requests", "error")}), flush=True)
         n += 1
         if clock() + interval > end:
             return reports

@@ -167,7 +167,17 @@ class Display(unittest.TestCase):
             simple.store_freshness(ctx)
         self.assertTrue(err.called)
         self.assertIn("05:48", err.call_args[0][0])
-        self.assertFalse(cap.called)
+        # only the separate collector-heartbeat line is a caption, never the stale archive status
+        self.assertEqual([c[0][0] for c in cap.call_args_list],
+                         ["Collector last successful cycle: not recorded (db/005 not applied)"])
+
+    def test_heartbeat_shown_apart_from_slot_receipt(self):
+        import src.dashboard.simple as simple
+        ok = datetime(2026, 12, 30, 4, 50, tzinfo=timezone.utc)
+        last = datetime(2026, 12, 30, 4, 55, tzinfo=timezone.utc)
+        self.assertEqual(simple.collector_text(False, (ok, last)),
+                         "Collector last successful cycle 08:50 · last cycle 08:55")
+        self.assertIn("-", simple.collector_text(False, (None, last)))
 
 
 class Loop(unittest.TestCase):

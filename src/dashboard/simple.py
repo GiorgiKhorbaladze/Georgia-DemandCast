@@ -225,14 +225,26 @@ def consumption(ctx):
 GAP_HOURS_LABEL = 24
 
 
+def collector_text(ka, beat):
+    """Collector heartbeat line, kept apart from the stored-slot receipt time."""
+    from src.live import TBILISI
+    if beat is None:
+        return T(ka, "კოლექტორის ბოლო წარმატებული ციკლი: არ იწერება (db/005 არ არის გამოყენებული)",
+                 "Collector last successful cycle: not recorded (db/005 not applied)")
+    ok, last = beat
+    fmt = lambda t: t.astimezone(TBILISI).strftime("%H:%M") if t else "-"
+    return T(ka, f"კოლექტორის ბოლო წარმატებული ციკლი {fmt(ok)} · ბოლო ციკლი {fmt(last)}",
+             f"Collector last successful cycle {fmt(ok)} · last cycle {fmt(last)}")
+
+
 @st.cache_data(ttl=120, max_entries=4, show_spinner=False)
 def cached_checkpoint(dsn):
     from src.dashboard.operations import connection
-    from src.live.fastsync import checkpoint, holes
+    from src.live.fastsync import checkpoint, heartbeat, holes
     try:
         with connection(dsn) as conn:
             key, received = checkpoint(conn)
-            return key, received, len(holes(conn, key))
+            return key, received, len(holes(conn, key)), heartbeat(conn)
     except Exception:
         return None
 
@@ -260,6 +272,7 @@ def store_freshness(ctx):
     else:
         st.error(T(ka, "არქივში ახალი ჩანაწერი 35 წუთზე მეტია არ შესულა; ფაქტის ხაზი მოძველებულია: ",
                      "No new record reached the archive for over 35 minutes; the Actual line is out of date: ") + text)
+    st.caption(collector_text(ka, cp[3] if len(cp) > 3 else None))
     gap = cp[2] if len(cp) > 2 else 0
     if gap:
         st.warning(T(ka, f"არქივში ბოლო {GAP_HOURS_LABEL} საათში აკლია {gap} 3-წუთიანი ჩანაწერი (აღდგენა მიმდინარეობს ავტომატურად, ციკლში მაქს. 40)",

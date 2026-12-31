@@ -23,13 +23,16 @@ def slot_db(folder, keys):
 
 @unittest.skipUnless(DSN, "DEMANDCAST_TEST_PG_DSN not set")
 class LoopVisibility(unittest.TestCase):
+    with_status = False
+
     def setUp(self):
         from src import pgstore
         self.pg = pgstore
         admin = pgstore.connect(DSN)
         admin.execute("DROP SCHEMA IF EXISTS demandcast CASCADE")
         admin.commit()
-        pgstore.apply_schema(admin, [pgstore.ROOT / "db" / n for n in ("001_schema.sql", "002_supabase.sql", "003_ops.sql")])
+        pgstore.apply_schema(admin, [pgstore.ROOT / "db" / n for n in ("001_schema.sql", "002_supabase.sql", "003_ops.sql")]
+                             + ([pgstore.ROOT / "db/005_collector_status.sql"] if self.with_status else []))
         admin.close()
 
     def reader_checkpoint(self):
@@ -51,19 +54,41 @@ class LoopVisibility(unittest.TestCase):
             conn.close()
         self.assertIsNone(self.reader_checkpoint())                                    # but nothing persisted
 
-    def test_cycle_order_append_visible_to_dashboard_query(self):
+    def production_cycle(self, folder, now, n=0):
+        """fastsync.cycle with the real run(), Store and pgstore.sync_sqlite; only GSE is faked."""
+        from datetime import datetime
         from src.live import fastsync
+        from tests.test_live import FakeHTTP
+        http = FakeHTTP(now)
+        return fastsync.cycle(n, folder, lambda: self.pg.connect(DSN),
+                              fetch=lambda key, db, missing: fastsync.run(key, db, http=http, now=now, missing=missing))
+
+    def test_production_cycle_persists_and_checkpoint_after_matches(self):
+        from datetime import datetime
         with tempfile.TemporaryDirectory() as folder:
-            conn = self.pg.connect(DSN)
-            try:
-                self.assertEqual(fastsync.checkpoint(conn)[0], None)
-                self.assertEqual(fastsync.holes(conn, None), [])
-                path = slot_db(folder, ["2026-12-30T08:03", "2026-12-30T08:06"])
-                self.assertEqual(self.pg.sync_sqlite(conn, path), 2)
-                conn.commit()
-            finally:
-                conn.close()
-        self.assertEqual(self.reader_checkpoint(), "2026-12-30T08:06")
+            report = self.production_cycle(folder, datetime(2026, 12, 30, 8, 7))
+            self.assertGreater(report["appended"], 0)
+            self.assertEqual(report["latest_slot"], "2026-12-30T08:06")
+            self.assertEqual(report["checkpoint_after"], "2026-12-30T08:06")
+            self.assertEqual(self.reader_checkpoint(), report["checkpoint_after"])      # fresh connection
+            again = self.production_cycle(folder, datetime(2026, 12, 30, 8, 13), n=1)  # advances from there
+            self.assertEqual(again["checkpoint"], "2026-12-30T08:06")
+            self.assertEqual(self.reader_checkpoint(), "2026-12-30T08:12")
+            self.assertFalse(report["heartbeat_stored"])                               # db/005 not applied
+
+    def test_checkpoint_receipt_belongs_to_newest_key(self):
+        from src.live import fastsync
+        conn = self.pg.connect(DSN)
+        try:
+            for key, received in (("2026-12-30T08:06", "2026-12-30 04:07+00"), ("2026-12-30T07:00", "2026-12-30 04:20+00")):
+                conn.execute("INSERT INTO demandcast.live_records (channel, kind, key, content, content_sha256, received_utc) "
+                             "VALUES ('gse', 'actual', %s, '{}'::jsonb, md5(%s) || md5(%s), %s)", (key, key, key, received))
+            conn.commit()
+            key, received = fastsync.checkpoint(conn)
+        finally:
+            conn.close()
+        self.assertEqual(key, "2026-12-30T08:06")
+        self.assertEqual(received.isoformat(), "2026-12-30T04:07:00+00:00")   # not the late 07:00 arrival
 
     def test_holes_listed_oldest_first_and_cleared_by_refill(self):
         from src.live import fastsync
@@ -81,6 +106,36 @@ class LoopVisibility(unittest.TestCase):
                 self.assertNotIn("2026-12-30T07:51", fastsync.holes(conn, key, hours=1))
             finally:
                 conn.close()
+
+
+@unittest.skipUnless(DSN, "DEMANDCAST_TEST_PG_DSN not set")
+class CollectorHeartbeat(LoopVisibility):
+    with_status = True
+
+    def test_production_cycle_persists_and_checkpoint_after_matches(self):
+        from datetime import datetime
+        from src.live import fastsync
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertTrue(self.production_cycle(folder, datetime(2026, 12, 30, 8, 7))["heartbeat_stored"])
+        conn = self.pg.connect(DSN)
+        try:
+            conn.execute("SET ROLE demandcast_app")            # the dashboard role can read it
+            ok, last = fastsync.heartbeat(conn)
+        finally:
+            conn.close()
+        self.assertIsNotNone(ok)
+        self.assertEqual(ok, last)
+
+    def test_failed_cycle_recorded_not_as_success(self):
+        from src.live import fastsync
+        conn = self.pg.connect(DSN)
+        try:
+            self.assertTrue(fastsync.record_heartbeat(conn, {"error": "ConnectionError"}))
+            ok, last = fastsync.heartbeat(conn)
+        finally:
+            conn.close()
+        self.assertIsNone(ok)
+        self.assertIsNotNone(last)
 
 
 if __name__ == "__main__":
