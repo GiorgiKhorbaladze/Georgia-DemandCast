@@ -234,6 +234,7 @@ def cycle(n, workdir, connect, fetch=None, sync=None):
     try:
         key, _ = checkpoint(conn)
         report = fetch(key, db, hole_batch(holes(conn, key), n))
+        report["checkpoint"] = key                         # pre-cycle key (None: empty store), whatever fetch returns
         report["appended"] = sync(conn, db) if report.get("latest_slot") else 0
         conn.commit()
         report["checkpoint_after"] = checkpoint(conn)[0]   # proves the append is visible

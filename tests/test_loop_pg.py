@@ -230,6 +230,30 @@ class CycleSuccessFromArchive(CollectorHeartbeat):
         self.assertFalse(again["ok"])
         self.assertIs(self.last_ok(), False)
 
+    def test_report_checkpoint_is_pre_cycle_key(self):
+        import io, itertools, json
+        from contextlib import redirect_stdout
+        from src.live import fastsync
+        fetch = lambda key, db, missing: {"latest_slot": "2026-12-30T08:03"}      # no checkpoint field
+        keys = iter([["2026-12-30T08:00", "2026-12-30T08:03"], ["2026-12-30T08:06"]])
+        with tempfile.TemporaryDirectory() as folder:
+            sync = lambda conn, db: self.pg.sync_sqlite(conn, slot_db(folder, next(keys)))
+            first = fastsync.cycle(0, folder, lambda: self.pg.connect(DSN), fetch=fetch, sync=sync)
+            os.remove(os.path.join(folder, "cycle.sqlite"))
+            fetch2 = lambda key, db, missing: {"latest_slot": "2026-12-30T08:06"}
+            out = io.StringIO()
+            with redirect_stdout(out):
+                ticks = itertools.chain([0, 0], itertools.repeat(10_000))            # exactly one cycle
+                reports = fastsync.loop(1, 300, folder, once=lambda n: fastsync.cycle(n, folder, lambda: self.pg.connect(DSN),
+                                                                                       fetch=fetch2, sync=sync),
+                                        sleep=lambda s: None, clock=lambda: next(ticks))
+        self.assertIsNone(first["checkpoint"])                                    # empty store
+        self.assertEqual(first["checkpoint_after"], "2026-12-30T08:03")
+        self.assertEqual(reports[0]["checkpoint"], "2026-12-30T08:03")             # advancing cycle
+        logged = json.loads(out.getvalue().splitlines()[0])
+        self.assertEqual(logged["checkpoint"], "2026-12-30T08:03")
+        self.assertEqual(reports[0]["checkpoint_after"], "2026-12-30T08:06")
+
     def heartbeat_pair(self):
         from src.live import fastsync
         conn = self.pg.connect(DSN)
