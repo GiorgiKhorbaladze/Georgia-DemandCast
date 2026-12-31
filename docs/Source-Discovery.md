@@ -153,3 +153,28 @@ Hours of the grid that fall before `issued_utc` are not forecasts. A model input
 - **Consequence for later stages:** before any forecast-vintage backtest, the full span it uses must be checked day by day for gaps. On the samples, no vintages exist before 2024. Earlier years can only be studied with actual weather (archive), labelled separately.
 
 **Limits and terms: UNVERIFIED in this session.** The open-meteo.com terms pages are not reachable from here. Earlier project documentation records the free API as non-commercial use, CC BY 4.0 attribution and about 10 000 calls a day. Data from a shared IP was refused on 2026-12-28 with "Daily API request limit exceeded"; metadata was still served. Any official or commercial (GSE operational) use needs the owner's legal check and decision first. The collector and probe use 3 and 15 requests per run.
+
+
+## 8. Pipeworx relay and the public database projection (Issue #1; owner-rights blocker)
+Status: **NOT AUTHORIZED** for public reuse (section 4a scope). This is not a decision to keep or stop collecting it.
+- **Collection (unchanged):**
+  - `pg-sync.yml`, `ingest.yml` and `source-probe.yml` call the relay as a failover when GSE cannot be reached;
+  - records go to `demandcast.live_records` with `channel='pipeworx'`.
+- **Risk before db/006 (conditional):**
+  - `public_live` chose the newest version per slot without a channel filter, so a slot with no GSE record returned the relay row;
+  - `demandcast_reader` may read `public_live`, and db/002 grants that role to Supabase `anon` and `authenticated`;
+  - whether this is reachable from outside depends on the Supabase API exposing the `demandcast` schema. That setting is **not verified**, so this is a conditional API exposure, not a confirmed leak;
+  - the app itself already dropped relay rows for anonymous visitors (`PUBLIC_CHANNELS`).
+- **Fail-closed change:**
+  - `public_live` is GSE-only, in db/001 (canonical) and db/006 (migration for existing databases);
+  - db/006 adds `owner_live`, the previous projection, readable only by `demandcast_app` and revoked from PUBLIC, `demandcast_reader`, `anon` and `authenticated`;
+  - the owner gate reads `owner_live`, and the public gate reads `public_live` plus the channel filter;
+  - the public UI no longer names the relay as a fallback; the owner view still does.
+- **Rollout (owner):**
+  1. Deploy the app code. Until owner_live exists, the owner gate falls back to `public_live`, which before the migration still holds the relay rows.
+  2. Apply db/006 in the SQL editor.
+  If db/006 is applied before the code, the old code's owner view loses relay rows (diagnostics only). The public view is unaffected either way.
+- **Still the owner's decision:**
+  - whether relay collection continues;
+  - whether `demandcast_app`, which both gates use, should be split into separate public and owner logins;
+  - the Supabase exposed-schema setting.

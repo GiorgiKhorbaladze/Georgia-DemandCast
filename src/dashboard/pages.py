@@ -298,9 +298,10 @@ def live_section(ctx):
     shown = hours[["date", "hour_label", "mean", "slots", "complete", "channels"]].copy()
     shown["channels"] = shown.channels.map(lambda c: ", ".join(f"{k}:{v}" for k, v in c.items()))
     st.dataframe(shown.iloc[::-1], hide_index=True)
-    st.caption(T(ka, f"წყარო: სსე-ის 3-წუთიანი ექსპორტი (სარეზერვო: Pipeworx); მიღების დრო (UTC): {feed.get('latest_received_utc', '-')}. "
+    relay = "" if ctx.public else T(ka, " (მფლობელის ხედი: სარეზერვო Pipeworx)", " (owner view: Pipeworx failover)")
+    st.caption(T(ka, f"წყარო: სსე-ის 3-წუთიანი ექსპორტი{relay}; მიღების დრო (UTC): {feed.get('latest_received_utc', '-')}. "
                      "საათის კონვენცია (ბოლოს მთავრდება) და ისტორიულ არქივთან თანხვედრა დადასტურებული არ არის; გამოტოვებული სლოტები არ ივსება.",
-                 f"Source: GSE 3-minute export (failover: Pipeworx); received (UTC): {feed.get('latest_received_utc', '-')}. "
+                 f"Source: GSE 3-minute export{relay}; received (UTC): {feed.get('latest_received_utc', '-')}. "
                  "Hour convention ('end') and equivalence with the historical archive are UNCONFIRMED; missing slots are never filled."))
 
 
