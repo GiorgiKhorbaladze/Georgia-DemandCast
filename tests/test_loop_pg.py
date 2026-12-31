@@ -126,6 +126,36 @@ class CollectorHeartbeat(LoopVisibility):
         self.assertIsNotNone(ok)
         self.assertEqual(ok, last)
 
+    def test_cycle_failing_after_connect_is_recorded(self):
+        from src.live import fastsync
+        def boom(key, db, missing):
+            raise TimeoutError("gse")
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaises(TimeoutError):
+                fastsync.cycle(0, folder, lambda: self.pg.connect(DSN), fetch=boom)
+        conn = self.pg.connect(DSN)
+        try:
+            ok, last = fastsync.heartbeat(conn)
+            err = conn.execute("SELECT error FROM demandcast.collector_runs").fetchone()[0]
+        finally:
+            conn.close()
+        self.assertIsNone(ok)
+        self.assertIsNotNone(last)
+        self.assertEqual(err, "TimeoutError")
+
+    def test_permission_error_not_reported_as_missing_table(self):
+        from src.live import fastsync
+        conn = self.pg.connect(DSN)
+        try:
+            conn.execute("CREATE ROLE no_status NOLOGIN") if not conn.execute(
+                "SELECT 1 FROM pg_roles WHERE rolname='no_status'").fetchone() else None
+            conn.execute("GRANT USAGE ON SCHEMA demandcast TO no_status")
+            conn.commit()
+            conn.execute("SET ROLE no_status")
+            self.assertEqual(fastsync.heartbeat(conn), ("error", "InsufficientPrivilege"))
+        finally:
+            conn.close()
+
     def test_failed_cycle_recorded_not_as_success(self):
         from src.live import fastsync
         conn = self.pg.connect(DSN)

@@ -175,12 +175,16 @@ def record_heartbeat(conn, report, collector=COLLECTOR, now=None):
 
 
 def heartbeat(conn, collector=COLLECTOR):
-    """(last successful cycle UTC, last cycle UTC), or None if the status table is unavailable."""
+    """(last successful recorded cycle UTC, last recorded cycle UTC); None if db/005 is not
+    applied (undefined table); ("error", <exception type>) for any other failure, e.g. a missing
+    SELECT grant, so a permission problem is not reported as a missing migration."""
     try:
         row = conn.execute(HEARTBEAT_Q, (collector,)).fetchone()
         return (row[0], row[1])
-    except Exception:
-        return None
+    except Exception as exc:
+        if getattr(exc, "sqlstate", None) == "42P01":          # undefined_table
+            return None
+        return ("error", type(exc).__name__)
     finally:
         conn.rollback()
 
@@ -195,15 +199,29 @@ def cycle(n, workdir, connect, fetch=None, sync=None):
         from src.pgstore import sync_sqlite as sync
     fetch = fetch or (lambda key, db, missing: run(key, db, missing=missing))
     db = str(Path(workdir) / f"cycle{n}.sqlite")
-    conn = connect()
+    try:
+        conn = connect()
+    except Exception:
+        if os.path.exists(db):
+            os.remove(db)
+        raise                       # database unreachable: nothing can be recorded
+    recorded = False
     try:
         key, _ = checkpoint(conn)
         report = fetch(key, db, holes(conn, key))
         report["appended"] = sync(conn, db) if report.get("latest_slot") else 0
         conn.commit()
         report["checkpoint_after"] = checkpoint(conn)[0]   # proves the append is visible
-        report["heartbeat_stored"] = record_heartbeat(conn, report)
+        report["heartbeat_stored"] = recorded = record_heartbeat(conn, report)
         return report
+    except Exception as exc:
+        # A cycle that fails after connecting is still recorded as failed (fresh transaction).
+        try:
+            conn.rollback()
+            record_heartbeat(conn, {"error": type(exc).__name__})
+        except Exception:
+            pass
+        raise
     finally:
         conn.close()
         if os.path.exists(db):

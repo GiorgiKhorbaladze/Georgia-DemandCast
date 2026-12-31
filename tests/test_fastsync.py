@@ -176,8 +176,28 @@ class Display(unittest.TestCase):
         ok = datetime(2026, 12, 30, 4, 50, tzinfo=timezone.utc)
         last = datetime(2026, 12, 30, 4, 55, tzinfo=timezone.utc)
         self.assertEqual(simple.collector_text(False, (ok, last)),
-                         "Collector last successful cycle 08:50 · last cycle 08:55")
+                         "Collector last successful cycle 08:50 · last recorded cycle 08:55")
         self.assertIn("-", simple.collector_text(False, (None, last)))
+        self.assertEqual(simple.collector_text(False, ("error", "InsufficientPrivilege")),
+                         "Collector status could not be read (InsufficientPrivilege)")
+
+    def test_empty_store_still_shows_collector(self):
+        from unittest import mock
+        import src.dashboard.simple as simple
+        ok = datetime(2026, 12, 30, 4, 50, tzinfo=timezone.utc)
+        with mock.patch.object(simple, "cached_checkpoint", return_value=(None, None, 0, (ok, ok))), \
+             mock.patch.object(simple.st, "caption") as cap:
+            simple.store_freshness(mock.Mock(ka=False, dsn="x"))
+        self.assertIn("08:50", cap.call_args[0][0])
+
+    def test_heartbeat_error_kinds(self):
+        from unittest import mock
+        class E(Exception):
+            def __init__(self, state): self.sqlstate = state
+        for state, expected in (("42P01", None), ("42501", ("error", "E"))):
+            conn = mock.Mock()
+            conn.execute.side_effect = E(state)
+            self.assertEqual(fastsync.heartbeat(conn), expected)
 
 
 class Loop(unittest.TestCase):

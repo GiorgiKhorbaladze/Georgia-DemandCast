@@ -231,10 +231,14 @@ def collector_text(ka, beat):
     if beat is None:
         return T(ka, "კოლექტორის ბოლო წარმატებული ციკლი: არ იწერება (db/005 არ არის გამოყენებული)",
                  "Collector last successful cycle: not recorded (db/005 not applied)")
+    if beat[0] == "error":
+        return T(ka, f"კოლექტორის სტატუსი ვერ წავიკითხე ({beat[1]})",
+                 f"Collector status could not be read ({beat[1]})")
     ok, last = beat
     fmt = lambda t: t.astimezone(TBILISI).strftime("%H:%M") if t else "-"
-    return T(ka, f"კოლექტორის ბოლო წარმატებული ციკლი {fmt(ok)} · ბოლო ციკლი {fmt(last)}",
-             f"Collector last successful cycle {fmt(ok)} · last cycle {fmt(last)}")
+    # "recorded": a cycle that cannot reach the database cannot record itself
+    return T(ka, f"კოლექტორის ბოლო წარმატებული ციკლი {fmt(ok)} · ბოლო ჩაწერილი ციკლი {fmt(last)}",
+             f"Collector last successful cycle {fmt(ok)} · last recorded cycle {fmt(last)}")
 
 
 @st.cache_data(ttl=120, max_entries=4, show_spinner=False)
@@ -257,8 +261,10 @@ def store_freshness(ctx):
     ka, cp = ctx.ka, cached_checkpoint(ctx.dsn)
     if not cp:
         return
+    beat = collector_text(ka, cp[3] if len(cp) > 3 else None)
     f = freshness(cp[0], cp[1])
     if f["state"] == "empty":
+        st.caption(beat)               # an active collector is visible even before the first slot
         return
     received = cp[1].astimezone(TBILISI).strftime("%H:%M") if cp[1] else "-"
     text = (T(ka, "ბაზაში ბოლო 3-წუთიანი ჩანაწერი ", "Latest stored 3-minute slot ") + cp[0][-5:]
@@ -272,7 +278,7 @@ def store_freshness(ctx):
     else:
         st.error(T(ka, "არქივში ახალი ჩანაწერი 35 წუთზე მეტია არ შესულა; ფაქტის ხაზი მოძველებულია: ",
                      "No new record reached the archive for over 35 minutes; the Actual line is out of date: ") + text)
-    st.caption(collector_text(ka, cp[3] if len(cp) > 3 else None))
+    st.caption(beat)
     gap = cp[2] if len(cp) > 2 else 0
     if gap:
         st.warning(T(ka, f"არქივში ბოლო {GAP_HOURS_LABEL} საათში აკლია {gap} 3-წუთიანი ჩანაწერი (აღდგენა მიმდინარეობს ავტომატურად, ციკლში მაქს. 40)",
