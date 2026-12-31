@@ -1,0 +1,29 @@
+name: ecmwf-probe
+# Research only (Issue #55): a rate-safe coverage probe (15 requests) and one live ECMWF IFS
+# snapshot (3 requests) from the runner's own egress. Free on a public repo; no secrets;
+# nothing is committed or written to a database. The report is uploaded as an artifact.
+on:
+  pull_request:
+    paths: ["src/weather/ecmwf.py", "tools/ecmwf_probe.py", ".github/workflows/ecmwf-probe.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python tools/ecmwf_probe.py probe.json
+      - run: python -c "from src.weather import ecmwf; s = ecmwf.collect('snap'); raise SystemExit(0 if s else 1)"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ecmwf-probe
+          path: |
+            probe.json
+            snap/
+          retention-days: 30

@@ -312,3 +312,18 @@ hosted app only through PostgreSQL: `pg-sync.yml` (PR #16) appends the records, 
 `demandcast.public_live` with the read-only `[postgres] dsn_readonly` login (`dashboard_feed.load_postgres`).
 The view shows only datasets the owner published with a recorded approval; until then the Actual page
 shows the inactive state. Without `[postgres]` the app falls back to a local SQLite file (trusted machine only).
+
+## Fast GSE actual sync (Issue #54)
+
+`.github/workflows/gse-fast.yml` runs `src/live/fastsync.py` at :04, :19, :34 and :49 UTC, staggered off pg-sync's :17.
+- **What it does:** it fetches only GSE 3-minute actual slots, from the newest stored slot minus 4 slots (12 min) to GSE's newest slot.
+- **Window cap:** at most 40 slots (2 h). A larger gap is reported as `recovery_needed`. Run pg-sync manually with `days >= 1` to fill it; the full path is unchanged.
+- **Append:** writes go through the existing idempotent `src.pgstore sync-live`. Repeats are no-ops on (channel, kind, key, content_sha256), and lineage (URL, payload hash, Last-Modified) is kept.
+- **Excluded:** no forecast files, Pipeworx, weather, or model training or issuance.
+- **Normal run:** about 2 existence probes plus 8-10 slot files, a few seconds of fetching. This is measured on the fake GSE in `tests/test_fastsync.py`; runner setup dominates the job time.
+- **Freshness** (`fastsync.freshness`, shown on the overview):
+  - `ok`: the newest stored slot is at most 15 min behind the clock;
+  - `stale`: it is further behind;
+  - `overdue`: in addition, there has been no receipt for 35 min, i.e. scheduled runs were missed.
+
+**Limitation:** GitHub cron is best-effort. Scheduled starts can be delayed or dropped, so zero delay cannot be guaranteed without a separate scheduler or service. The routine lag is bounded by the 15-minute schedule only while GitHub honours it. Otherwise the app shows `stale` or `overdue` instead of presenting old facts as current.

@@ -1,7 +1,8 @@
 # Milestone 1 - Source discovery and governance
 
-Status: **partial**. Workbook structure and integrity are verified. Unit, demand definition
-and hour-interval convention are **UNCONFIRMED** and stay so until documentary evidence is
+Status: **partial**. Workbook structure and integrity are verified. Display units and the
+hour-label rule are owner-specified (section 4b); the official composition of the demand series
+and the meaning of GSE quality codes stay **UNCONFIRMED** until documentary evidence is
 recorded here. Questions that need the data provider, the public GSE site or the owner are
 open and listed with what would close them. External data that has not been verified is
 not used.
@@ -13,61 +14,30 @@ sizes: those stay in the owner's private environment (SECURITY.md; CLAUDE.md).
 
 | Item | Status | Evidence so far |
 |---|---|---|
-| Unit of hourly values | **UNCONFIRMED** | No unit appears anywhere in the workbooks. The daily column equals the hourly sum divided by 1000; this is internal arithmetic only and identifies no unit |
-| Demand definition (what is included) | **UNCONFIRMED** | No definition in the workbooks or the package |
-| Hour-interval convention (meaning of labels 1-24, time zone) | **UNCONFIRMED** | Labels 1-24 are kept as source labels. Every day has 24 values, so no clock change appears in the data; that alone does not establish the convention |
-| Publication rights | **UNCONFIRMED** | GSE site states "All rights reserved"; no terms of use or licence found (section 4) |
+| Unit of hourly values | **OWNER-SPECIFIED** (2026-12-13) | MW for hourly average power and live demand; MWh for energy over complete hours (section 4b). No provider document is stored here |
+| Demand definition (what is included) | Target **OWNER-CONFIRMED**; composition **UNCONFIRMED** | Target: GSE's published consumption series, exactly as published (section 4b). Which components it includes is not documented |
+| Hour-interval convention (meaning of labels 1-24, time zone) | **OWNER-CONFIRMED** (2026-12-26) | A label marks the start of a one-hour interval, Asia/Tbilisi; GSE index 0 = 00:00-01:00; hour label h = GSE index h-1 (section 4b). No provider document is stored here |
+| Publication rights (GSE public sources) | **OWNER-CONFIRMED / CLEARED** (2026-12-26) | Project owner confirmed that the relevant GSE demand data are publicly available and that GSE agrees to their use in this project. Scope: GSE public sources only (section 4a). Not covered: owner/private workbooks, Pipeworx relay, visibility changes. No written GSE document is stored in this repository |
 | Revision practice | **UNCONFIRMED** | Unknown; any change to a registered file is now detected (section 5) |
 | 2026 coverage | **NOT SUPPLIED** | No 2026 workbook; a new file is reported as `unregistered` until authorized |
 
-## 2. Verified: owner-supplied workbooks
+## 2. Owner-supplied workbooks
 
-Checked locally on the five workbooks in `data/raw/gse/`.
-
-| Item | Finding |
-|---|---|
-| Files | `2021.xlsx` to `2025.xlsx` |
-| Layout | 12 sheets `01`-`12`; row 2 holds headers `პერიოდი`, `0`, `1`-`24`, `Max`, `Min`; one row per calendar day; 30-day months end with one fully empty row; no summary rows |
-| Coverage | 1,826 days, 43,824 hourly values (8,760 per year; 8,784 in 2024), no duplicates, no gaps |
-| Daily column `0` | Equals the sum of the 24 hourly values / 1000 on every day (tolerance 1e-6) |
-| `Max` / `Min` columns | Equal the maximum and minimum of the 24 values on every day (0 mismatches); enforced by `src/ingest.py` |
-| Text in workbooks | Only `პერიოდი`, `Max`, `Min`: no unit, source name, definition or issue date |
-| File metadata | No author; all five last modified 2026-03-26 (13:10-13:15). These are prepared copies; that they are unaltered provider originals is not shown |
-| Reproducibility | `python src/ingest.py` rebuilds the packaged `data/processed/demand.csv` byte for byte with the validation in this PR |
-| Owner audit file | Annual row counts, minima, maxima and sums in `docs/private-audit.csv` match the processed data exactly |
-
-### Precision and the non-integer values
-
-Values are kept exactly as stored. `src/ingest.py` writes each value with Python's
-shortest round-trip representation, the dashboard loads it with round-trip precision and
-its CSV download copies the archive lines byte for byte. Nothing is rounded.
-
-Values to 2022 are integers. Non-integer values appear from November 2023:
-
-| Period | Non-integer hourly values |
-|---|---|
-| 2023-11 | 192 (8 whole days) |
-| 2024 | 311, mostly in whole-day blocks of 24 |
-| 2025-01 to 2025-05 | 118 |
-| 2025-06 to 2025-12 | 4,912 (almost every hour) |
-
-They are stored with up to 17 significant digits; some trailing digits are typical of
-binary floating-point results (for example a value ending in `...00001`). Whole-day
-blocks and long fractional parts are consistent with computed values (estimated,
-corrected or aggregated) and with a change of method around June 2025. This is an
-inference, not a finding. The values are not altered; the provider must explain them
-before these hours are treated as equivalent to earlier ones in training or evaluation.
+The owner's workbooks are checked locally against the private manifest and the validation in
+`src/ingest.py`. Their structure, statistics and check results are private owner material and
+are kept in the owner's private environment, not in this repository. Source values are kept
+exactly as stored; nothing is rounded, scaled or reinterpreted.
 
 ## 3. Open: needs the data provider or the owner
 
 | # | Question | What closes it |
 |---|---|---|
 | Q1 | Demand definition: inclusion of transmission and distribution losses, exports, generator own use, pumping, consumption in Abkhazia, large direct consumers | Written definition from the provider |
-| Q2 | Unit of the hourly values and of the daily column | Provider documentation |
-| Q3 | Hour convention and time zone of labels 1-24 | Provider documentation |
-| Q4 | Rights to publish the series, derived statistics and forecasts | Provider terms or written permission; owner decision |
+| Q2 | Unit | Owner-specified MW/MWh (section 4b); provider documentation would add written evidence |
+| Q3 | Hour convention and time zone of labels 1-24 | Owner-confirmed rule (section 4b); provider documentation would add written evidence |
+| Q4 | Rights to publish the series, derived statistics and forecasts | GSE public sources: owner-confirmed 2026-12-26 (section 4a). Private workbooks: still open |
 | Q5 | Revision practice and how revisions are announced | Provider practice |
-| Q6 | Origin of the non-integer values (section 2) | Provider explanation |
+| Q6 | Questions about the owner workbooks | Tracked in the owner's private environment |
 | Q7 | Authorized 2026 source | Owner authorization |
 | Q8 | Independent source for monthly and annual reconciliation (Backlog 2) | Owner selects a source after the check in docs/GSE-Source-Check.md |
 
@@ -86,8 +56,8 @@ from UNCONFIRMED.
 | Hourly values | same component | The website's hourly table averages the 20 three-minute files named HH:00 ... HH:57 for hour HH (hour-START grouping, missing tie-line slots counted as 0), rounds to 2 decimals and labels the downloaded sheet „მგვტ.სთ“ | That this is GSE's official hourly method. DemandCast keeps both groupings (docs/Live-Channels.md, item 6), never fills gaps and does not round |
 | Terms | site footer (`admin.gse.com.ge/api/{ka,en}/translations`, key `rights`) | „GSE. ყველა უფლება დაცულია“ / "GSE. All rights reserved." No terms-of-use or open-data page in the site menu (`api/ka/menu`); „კონტრაქტის პირობები“ (id 35) concerns procurement | Any permission to republish values. "All rights reserved" is not a licence |
 
-Consequences: unit, demand definition and hour convention stay UNCONFIRMED, for the owner's
-workbooks and officially. The public display of GSE values rests on the owner's decision
+Consequences: the public website evidence alone does not confirm unit, demand definition or
+hour convention; the owner decisions in section 4b, not this evidence, set the unit and hour rule. The public display of GSE values rests on the owner's decision
 (docs/Release-v1.md, "Publishing real data"; PR #25), not on a stated licence. Note that the
 website groups hours by START while DemandCast's experimental live models use hour END
 (src/compare_live.py); which matches the owner's archive is open (Q3). ESCO, Geostat and GNERC
@@ -105,8 +75,8 @@ are reachable now but were not reviewed in this pass (Q8 stays open).
   and SHA-256 in `data/manifest/raw_gse_manifest.csv`, which is ignored by Git.
   `--check` fails on a changed, missing or unregistered file and should run before
   `python src/ingest.py`.
-- Validation: `src/ingest.py` rejects Excel booleans and text, missing or extra rows,
-  changed headers, daily-total and `Max`/`Min` mismatches; the last good `demand.csv` is kept.
+- Validation: `src/ingest.py` rejects invalid cells, missing or extra rows, changed headers and
+  internal consistency mismatches; the last good `demand.csv` is kept.
 - CI uses synthetic workbooks only, and fails if a tracked file matches a private pattern.
 
 Parquet and DuckDB layers are deferred until Q1-Q3 are answered, as CLAUDE.md requires
@@ -114,3 +84,72 @@ schema verification first.
 
 ## Owner clarification, 2026-12-13
 Display hourly average power and live demand in MW and energy over complete hours in MWh. The owner supplied these units. Hour boundaries, source comparability, losses and geographic scope remain open. Do not splice 3-minute samples into the hourly archive.
+
+
+## 4a. Public-data rights and attribution (owner confirmation, 2026-12-26)
+
+**Decision record.** The project owner confirmed on 2026-12-26 that the relevant GSE demand data are publicly available and that GSE agrees to their use in Georgia DemandCast. The public-data rights gate is therefore **cleared for the GSE public sources listed below**. The evidence is the owner's statement; no GSE letter or licence text is held in this repository. If a written GSE confirmation exists, record its reference here.
+
+**Scope: cleared**
+- GSE 3-minute demand export (XML) read from the GSE website, and the derived hourly aggregates;
+- GSE published day-ahead forecast files (FORECAST xls), stored as published and received (versions kept, never edited).
+
+**Scope: not cleared by this record**
+- owner/private Excel workbooks (2021-2025 and 2026), and any value or layout derived from them;
+- the Pipeworx relay (stays excluded from public display);
+- any change to repository or app visibility, which remains a separate owner decision.
+
+**Still open, unaffected by this record:** the official composition of the demand series and the meaning of GSE quality codes. Unit, hour rule, target series and cutoff are recorded as owner decisions in section 4b.
+
+**Attribution (to show wherever GSE values are displayed or exported):** „წყარო: სს „საქართველოს სახელმწიფო ელექტროსისტემა“ (სსე), gse.com.ge“ / "Source: Georgian State Electrosystem (GSE), gse.com.ge". Exports keep the source file name, the received time (UTC) and the source modified time where available.
+
+**Provenance:** each stored GSE record keeps the channel, the received time (UTC), the source last-modified time and a content hash. Forecast versions are insert-only. DemandCast forecasts are issued immutably and scored prospectively only.
+
+## 4b. Owner decisions record (2026-12-26, corrected)
+
+| Item | Decision | Status |
+|---|---|---|
+| Target series | GSE's publicly published consumption series, **exactly as published** | **Owner-confirmed.** No component is added or removed, and no generation + import - export formula is built |
+| Series composition | Unknown | **Open.** Which components the published series includes (losses, own use, pumping, direct consumers, territorial scope) is still to be clarified with GSE |
+| Units | MW for power and live demand; MWh for energy over complete hours | **Owner-specified.** Applied in the UI in #46 |
+| Hour-label rule | A label marks the **start** of a one-hour interval, Asia/Tbilisi; GSE index 0 = 00:00-01:00; hour label h = GSE index h-1 | **Owner-confirmed** |
+| Day-ahead forecast cutoff | D-1 17:00 Asia/Tbilisi | **Owner-confirmed;** applied to the research study in #49 |
+| Quality-code rule | Unknown | **Open.** The provisional working rule (all 20 slots ACT) stays labelled provisional |
+| final_mappings | Unknown | **Open.** Stays empty; finals do not replace provisional values |
+| db/004 (provisional hours schema) | - | **Pending explicit authorization.** Not applied; `PROVISIONAL_SYNC_APPROVED` stays off |
+| Prospective holdout | Recommended protocol (not owner-approved) | Shadow test over **30 eligible days**. Start only once the daily issue archive and GSE forecast vintages received in advance are stored reliably. Models and metrics are frozen beforehand; no tuning during the holdout; comparison only on common issue origins and targets. No start date is set. No superiority claim before results |
+| Repository/app visibility | Public | **Owner decision 2026-12-26.** No setting is changed. Private workbooks, their values and notes derived from them stay out of Git |
+| Commit ca9d953 (reverted note) | No history rewrite | Owner reviewed the diff: no workbook values. No force-push |
+
+## 7. ECMWF IFS forecast vintages via Open-Meteo (Issue #55, stage 1, research/shadow only)
+
+Collector: `src/weather/ecmwf.py`. Model `ecmwf_ifs025`; cities Tbilisi, Rustavi, Kutaisi, Batumi and Zugdidi; variables `temperature_2m`, `relative_humidity_2m`, `apparent_temperature`, `shortwave_radiation`, `wind_speed_10m` and `cloud_cover`. Every snapshot keeps three times apart:
+- `issued_utc`: run initialisation, from Open-Meteo model metadata, read before and after the request. A run change in between sets `issued_uncertain`.
+- `received_utc`: receipt time.
+- Valid times: the hourly grid, Asia/Tbilisi.
+
+Hours of the grid that fall before `issued_utc` are not forecasts. A model input may use only `valid > issued_utc` and only snapshots `received_utc <=` its cutoff.
+
+**Probe result (GitHub Actions, PR #56 run 52326208478, 2026-12-28; Tbilisi, one day per sample, 24 hourly values):**
+
+| Sample day | `previous_runs` (day-1 vintage) | `historical_forecast` |
+|---|---|---|
+| 2021-06-01 | no values (0/24, all six variables) | no values |
+| 2022-06-01 | no values | no values |
+| 2023-06-01 | no values | no values |
+| 2024-03-01 | 24/24 except `shortwave_radiation` 0/24 | same |
+| 2024-06-01, 2025-06-01 | 24/24 all six | 24/24 all six |
+| 2026-12-01 | 24/24 all six | request timed out (not counted as missing) |
+
+- **Observed only on the sample days in the table** (one day each, Tbilisi):
+  - No ECMWF IFS 0.25° values were returned for 2021-06-01, 2022-06-01 and 2023-06-01.
+  - All six variables were returned for 2024-06-01, 2025-06-01 and 2026-12-01 (`previous_runs`).
+  - This does not establish coverage of whole years, of other days or cities, or of a continuous period.
+  - A live 5-city × 6-variable snapshot (7 days, 0 null values) was collected and validated on the runner.
+- **Not verified:**
+  - Coverage of any day other than the samples, the first day of coverage, and whether coverage is continuous.
+  - Whether `previous_runs` day-1 values come from a run issued before the D-1 17:00 cutoff. The run time is not attached per value.
+  - The model metadata reports a native resolution of 10 800 s (3 h); whether the hourly values are interpolated is not verified.
+- **Consequence for later stages:** before any forecast-vintage backtest, the full span it uses must be checked day by day for gaps. On the samples, no vintages exist before 2024. Earlier years can only be studied with actual weather (archive), labelled separately.
+
+**Limits and terms: UNVERIFIED in this session.** The open-meteo.com terms pages are not reachable from here. Earlier project documentation records the free API as non-commercial use, CC BY 4.0 attribution and about 10 000 calls a day. Data from a shared IP was refused on 2026-12-28 with "Daily API request limit exceeded"; metadata was still served. Any official or commercial (GSE operational) use needs the owner's legal check and decision first. The collector and probe use 3 and 15 requests per run.
