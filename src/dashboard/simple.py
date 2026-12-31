@@ -132,13 +132,22 @@ def current_hour(live_hours, frame, now, latest_slot):
     local = now.astimezone(TBILISI).replace(tzinfo=None)
     if not latest_slot:
         return None
-    age = (local - datetime.fromisoformat(str(latest_slot)[:16])).total_seconds() / 60
+    # latest_slot: a naive Asia/Tbilisi slot key "YYYY-MM-DDTHH:MM" (src.live.slot_key), as in hourly
+    latest = datetime.fromisoformat(str(latest_slot)[:16])
+    if latest.tzinfo is not None:
+        latest = latest.astimezone(TBILISI).replace(tzinfo=None)
+    age = (local - latest).total_seconds() / 60
     if not 0 <= age <= CURRENT_HOUR_FRESH_MINUTES:
         return None
-    # "end" grouping: label h holds slots (h-1):03..h:00, so :00 itself closes the previous hour
+    # The current hour is the clock hour containing `now`: [start, start + 1 h), label start.hour + 1.
+    # Live buckets use the experimental "end" slot grouping (src/live/hourly.expected_slots):
+    # label h holds the naive Tbilisi slot keys (h-1):03 .. h:00, so the :00 slot closes the
+    # PREVIOUS label. The marker therefore needs the newest slot to fall inside the current
+    # bucket (start < latest_slot <= now); at exactly :00 no such slot exists yet and the marker
+    # is suppressed rather than relabelling the previous, possibly incomplete, bucket.
     start = local.replace(minute=0, second=0, microsecond=0)
-    if local.minute == 0 and local.second == 0:
-        start -= pd.Timedelta(hours=1)
+    if not start < latest <= local:
+        return None
     day, label = start.date().isoformat(), start.hour + 1
     for h in live_hours or []:
         if h.get("date") != day or h.get("hour_label") != label:

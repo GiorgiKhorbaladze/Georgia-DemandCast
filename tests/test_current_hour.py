@@ -35,6 +35,26 @@ class CurrentHour(unittest.TestCase):
         frame = pd.DataFrame({"date": ["2026-12-31"], "hour": [10], "actual": [1800.0]})
         self.assertIsNone(current_hour([hour(10, 7)], frame, NOW, "2026-12-31T09:21"))
 
+    def test_exact_hour_boundary_suppressed(self):
+        # 09:00 sharp: slot 09:00 closes label 9 ('end' grouping); label 10 has no slot yet
+        at = datetime(2026, 12, 31, 9, 0, tzinfo=TBILISI)
+        self.assertIsNone(current_hour([hour(9, 12)], None, at, "2026-12-31T09:00"))
+        # first slot of the new hour arrives: label 10 is current
+        later = datetime(2026, 12, 31, 9, 3, 30, tzinfo=TBILISI)
+        self.assertEqual(current_hour([hour(9, 12), hour(10, 1)], None, later, "2026-12-31T09:03")[2], 1)
+
+    def test_newest_slot_from_previous_hour_suppressed(self):
+        # feed fresh (<= 15 min) but its newest slot still belongs to label 9
+        self.assertIsNone(current_hour([hour(9, 12), hour(10, 1)], None,
+                                       datetime(2026, 12, 31, 9, 10, tzinfo=TBILISI), "2026-12-31T09:00"))
+
+    def test_slot_keys_are_naive_tbilisi_like_hourly(self):
+        from src.live import slot_key
+        from src.live.hourly import expected_slots
+        self.assertEqual(expected_slots("2026-12-31", 10)[0], "2026-12-31T09:03")
+        self.assertEqual(expected_slots("2026-12-31", 10)[-1], "2026-12-31T10:00")
+        self.assertEqual(slot_key(datetime(2026, 12, 31, 9, 21)), "2026-12-31T09:21")
+
     def test_naive_now_rejected(self):
         with self.assertRaises(ValueError):
             current_hour([], None, datetime(2026, 12, 31, 9, 25), "2026-12-31T09:21")
