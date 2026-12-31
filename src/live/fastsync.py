@@ -88,6 +88,18 @@ def holes(conn, checkpoint_key, hours=GAP_HOURS):
     return [slot_key(m) for m in slots_between(first, last) if slot_key(m) not in have]
 
 
+def hole_batch(missing, n, size=MAX_HOLE_SLOTS):
+    """Up to `size` holes for cycle `n`, rotating through the list (oldest first within a batch).
+    Oldest-first alone would re-request the same `size` holes forever when that many slots are
+    never published (a GSE outage), starving newer recoverable holes; rotation reaches every
+    hole within ceil(len/size) cycles."""
+    if len(missing) <= size:
+        return list(missing)
+    start = (n * size) % len(missing)
+    picked = (list(missing) + list(missing))[start:start + size]
+    return sorted(picked)
+
+
 def window(checkpoint_key, latest):
     """Slot moments to fetch, and whether the gap exceeds the short-run cap."""
     if checkpoint_key is None:
@@ -208,7 +220,7 @@ def cycle(n, workdir, connect, fetch=None, sync=None):
     recorded = False
     try:
         key, _ = checkpoint(conn)
-        report = fetch(key, db, holes(conn, key))
+        report = fetch(key, db, hole_batch(holes(conn, key), n))
         report["appended"] = sync(conn, db) if report.get("latest_slot") else 0
         conn.commit()
         report["checkpoint_after"] = checkpoint(conn)[0]   # proves the append is visible

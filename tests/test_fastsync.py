@@ -278,3 +278,17 @@ class Refill(unittest.TestCase):
                                   missing=["2026-12-29T10:03", "2026-12-29T10:06"])
         self.assertEqual(report["holes_refetched"], 2)
         self.assertEqual(report["window"]["first"], "2026-12-29T10:03")
+
+
+class HoleRotation(unittest.TestCase):
+    def test_permanent_old_holes_do_not_starve_newer_ones(self):
+        missing = [f"h{i:03d}" for i in range(100)]          # 100 holes, 40 per cycle
+        seen = set()
+        for n in range(3):
+            batch = fastsync.hole_batch(missing, n)
+            self.assertLessEqual(len(batch), fastsync.MAX_HOLE_SLOTS)
+            seen |= set(batch)
+        self.assertEqual(seen, set(missing))                 # every hole within ceil(100/40) cycles
+
+    def test_small_list_unchanged(self):
+        self.assertEqual(fastsync.hole_batch(["a", "b"], 7), ["a", "b"])
