@@ -9,15 +9,24 @@ Weather provenance is carried in `frame.attrs["weather_source"]`:
 - "actual_archive": observed-like reanalysis. EXPLANATORY RESEARCH ONLY. It was not
   available at forecast time and must never build a day-ahead / issued-forecast result;
   `require_issued()` enforces this.
-- "issued_vintage": forecasts received before the cutoff (src/weather/ecmwf.py).
+- "issued_vintage": ECMWF IFS forecasts received before an explicit cutoff. The temperatures
+  are built here from the ECMWF snapshot dicts themselves (`issued_temperatures()`), never from
+  a caller's table plus a label: each snapshot must carry its issue/receipt metadata, match its
+  payload hash, be issued no later than received, not be `issued_uncertain`, and be received at
+  or before the cutoff; a late or unverifiable snapshot is refused. Only valid times after a
+  snapshot's issue time count as forecasts. The cutoff is always supplied by the caller: this
+  module does not choose one.
 
 Fold boundary: city weights and the HDH/CDH thresholds are learned by `fit_weather_params()`
 from rows strictly before `fit_end` only (train for fitting, a later validation slice for
 choosing thresholds). Rows at or after `fit_end` are never read during fitting.
 
 Demand lags and rolling statistics only look backward (the rolling window ends at t-1).
-Which lags a horizon may use is decided by `lags_for_horizon()`: a lag shorter than the
-horizon is not known at issue time.
+`build()` requires the lead of every target row, in whole hours after the last demand hour
+known at issue time (`lead_hours`: one int for a fixed horizon, or a Series per row, e.g. from
+`leads_from_origin()`). For a row with lead L, lag k is kept only if k >= L
+(`lags_for_horizon()`), and the rolling statistics (which end at t-1) only if L <= 1; all others
+are NaN. So no demand value from inside the forecast horizon enters a target row.
 """
 import numpy as np
 import pandas as pd
@@ -44,7 +53,7 @@ def tag(frame, source):
 
 def require_issued(frame):
     """Guard for day-ahead / issued-forecast evaluation: actual weather is refused."""
-    if frame.attrs.get("weather_source") != "issued_vintage":
+    if frame.attrs.get("weather_source") != "issued_vintage" or "vintage" not in frame.attrs:
         raise ValueError("issued-forecast evaluation needs weather_source='issued_vintage'; "
                          "actual-weather features are explanatory research only")
     return frame
@@ -207,13 +216,132 @@ def lags_for_horizon(horizon_hours, lags=DEMAND_LAGS):
     return tuple(k for k in lags if k >= horizon_hours)
 
 
-def build(demand, temps, params, source):
-    """Feature table for one fold (params from fit_weather_params on that fold)."""
+def leads_from_origin(index, origin):
+    """Per-row lead in whole hours after `origin`, the start of the last demand hour known at
+    issue time (tz-aware). Rows at or before the origin get lead <= 0 and are refused by build()."""
+    if origin.tzinfo is None:
+        raise ValueError("origin must be timezone-aware")
+    steps = (index - origin) / pd.Timedelta(hours=1)
+    if not np.allclose(steps, np.round(steps)):
+        raise ValueError("origin must be on the hourly grid")
+    return pd.Series(np.round(steps).astype(int), index=index)
+
+
+def _leads(index, lead_hours):
+    if isinstance(lead_hours, (int, np.integer)) and not isinstance(lead_hours, bool):
+        lead = pd.Series(int(lead_hours), index=index)
+    elif isinstance(lead_hours, pd.Series):
+        if not lead_hours.index.equals(index):
+            raise ValueError("lead_hours must be aligned to the demand index")
+        if lead_hours.isna().any() or not pd.api.types.is_integer_dtype(lead_hours):
+            raise ValueError("lead_hours must be whole hours for every row")
+        lead = lead_hours.astype(int)
+    else:
+        raise ValueError("lead_hours is required: an int or a Series aligned to the index")
+    if (lead < 1).any():
+        raise ValueError("every target row needs lead >= 1 (its value is not known at issue time)")
+    return lead
+
+
+def horizon_safe(features, lead):
+    """Mask demand features unknown at issue time for each row's lead (NaN, columns kept)."""
+    out = features.copy()
+    for k in DEMAND_LAGS:
+        out.loc[lead > k, f"lag{k}"] = np.nan                  # kept only if k >= lead
+    roll = [c for c in out if c.startswith("roll")]
+    out.loc[lead > 1, roll] = np.nan                           # window ends at t-1
+    return out
+
+
+def _utc(text, name):
+    try:
+        t = pd.Timestamp(text)
+    except (TypeError, ValueError):
+        raise ValueError(f"snapshot {name} is missing or not a timestamp")
+    if t.tzinfo is None:
+        raise ValueError(f"snapshot {name} must be timezone-aware")
+    return t.tz_convert("UTC")
+
+
+def verify_snapshot(snap, cutoff):
+    """(issued, received) of an ECMWF snapshot that is verifiably usable at `cutoff`; raises otherwise."""
+    import hashlib
+    import json
+    from src.weather import ecmwf
+    if not isinstance(snap, dict):
+        raise ValueError("snapshot must be the dict produced by src.weather.ecmwf.snapshot()")
+    for key in ("model", "issued_utc", "issued_uncertain", "received_utc", "payload_sha256", "data", "cities"):
+        if key not in snap:
+            raise ValueError(f"snapshot lacks {key}")
+    if snap["model"] != ecmwf.MODEL or list(snap["cities"]) != list(ecmwf.CITIES):
+        raise ValueError("snapshot is not an ECMWF IFS five-city snapshot")
+    if snap["issued_uncertain"] is not False:
+        raise ValueError("snapshot issue time is uncertain")
+    issued, received = _utc(snap["issued_utc"], "issued_utc"), _utc(snap["received_utc"], "received_utc")
+    if issued > received:
+        raise ValueError("snapshot issued after it was received")
+    if received > cutoff:
+        raise ValueError(f"late vintage: received {received.isoformat()} after cutoff {cutoff.isoformat()}")
+    raw = json.dumps(snap["data"], sort_keys=True, separators=(",", ":"), allow_nan=False)
+    if hashlib.sha256(raw.encode()).hexdigest() != snap["payload_sha256"]:
+        raise ValueError("snapshot payload does not match its sha256")
+    ecmwf.validate(snap["data"], len(snap["data"][0]["hourly"]["time"]))
+    return issued, received
+
+
+def issued_temperatures(snapshots, cutoff, index):
+    """City temperatures on `index` from verified snapshots received at or before `cutoff`:
+    for each valid time, the latest-received snapshot whose issue time precedes it; NaN where no
+    forecast exists. Returns (temps, provenance)."""
+    cutoff = pd.Timestamp(cutoff)
+    if cutoff.tzinfo is None:
+        raise ValueError("cutoff must be timezone-aware and supplied by the caller")
+    cutoff = cutoff.tz_convert("UTC")
+    if not snapshots:
+        raise ValueError("issued_vintage needs at least one snapshot")
+    checked = sorted(((verify_snapshot(s, cutoff), s) for s in snapshots), key=lambda x: x[0][1])
+    temps = pd.DataFrame(np.nan, index=index, columns=list(CITIES))
+    for (issued, _), snap in checked:                          # later receipt overwrites earlier
+        valid = pd.DatetimeIndex(snap["data"][0]["hourly"]["time"]).tz_localize("Asia/Tbilisi")
+        for city, row in zip(CITIES, snap["data"]):
+            s = pd.Series(row["hourly"]["temperature_2m"], index=valid, dtype=float)
+            s = s[(s.index > issued) & s.index.isin(index)].dropna()
+            temps.loc[s.index, city] = s.values
+    prov = {"cutoff_utc": cutoff.isoformat(),
+            "snapshots": [{"issued_utc": i.isoformat(), "received_utc": r.isoformat(),
+                           "payload_sha256": s["payload_sha256"]} for (i, r), s in checked]}
+    return temps, prov
+
+
+def build(demand, temps, params, source, *, lead_hours, snapshots=None, cutoff=None):
+    """Feature table for one fold (params from fit_weather_params on that fold).
+
+    actual_archive: `temps` is the caller's archive table (explanatory only); snapshots/cutoff
+    must be absent. issued_vintage: `temps` must be None; temperatures are built from verified
+    `snapshots` received at or before the caller's explicit `cutoff`."""
     _hourly(demand.index)
-    if not temps.index.equals(demand.index):
-        raise ValueError("demand and temperature indexes differ")
+    lead = _leads(demand.index, lead_hours)
+    if source == "issued_vintage":
+        if temps is not None:
+            raise ValueError("issued_vintage builds temperatures from snapshots; pass temps=None")
+        if cutoff is None:
+            raise ValueError("issued_vintage needs an explicit cutoff")
+        temps, prov = issued_temperatures(snapshots, cutoff, demand.index)
+    elif source == "actual_archive":
+        if snapshots is not None or cutoff is not None:
+            raise ValueError("actual_archive is explanatory only: snapshots/cutoff do not apply")
+        if temps is None or not temps.index.equals(demand.index):
+            raise ValueError("demand and temperature indexes differ")
+        prov = None
+    else:
+        raise ValueError(f"weather_source must be one of {SOURCES}")
     t = temperature_features(temps, params)
     cal = calendar_features(demand.index)
-    frame = pd.concat([city_temperatures(temps), t, cal, interactions(t, cal), demand_features(demand)], axis=1)
+    frame = pd.concat([city_temperatures(temps), t, cal, interactions(t, cal),
+                       horizon_safe(demand_features(demand), lead)], axis=1)
+    frame["lead_hours"] = lead
     frame.attrs["params"] = params
-    return tag(frame, source)
+    frame = tag(frame, source)
+    if prov is not None:
+        frame.attrs["vintage"] = prov
+    return frame
