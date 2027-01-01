@@ -64,6 +64,17 @@ class Validation(unittest.TestCase):
         with self.assertRaises(ValueError):
             ecmwf_store.row(err)
 
+    def test_vintage_digest_ignores_only_volatile_fields(self):
+        s = snapshot()
+        base = ecmwf_store.vintage_digest(s["data"])
+        timed = json.loads(json.dumps(s["data"]))
+        for loc in timed:
+            loc["generationtime_ms"] = 1.23
+        self.assertEqual(ecmwf_store.vintage_digest(timed), base)
+        changed = json.loads(json.dumps(s["data"]))
+        changed[2]["hourly"]["temperature_2m"][3] = 5.1
+        self.assertNotEqual(ecmwf_store.vintage_digest(changed), base)
+
     def test_cutoff_must_be_aware(self):
         with self.assertRaises(ValueError):
             ecmwf_store.vintages(None, datetime(2026, 12, 31, 13))
@@ -118,6 +129,24 @@ class Store(unittest.TestCase):
         finally:
             c.close()
         self.assertEqual(got[0]["received_utc"], "2026-12-31T13:40:00+00:00")
+
+    def test_repeated_fetch_with_new_generation_time_is_not_a_revision(self):
+        def timed(ms, temp=5.0, **kw):
+            s = snapshot(temp=temp, **kw)
+            for loc in s["data"]:
+                loc["generationtime_ms"] = ms
+            s["payload_sha256"] = hashlib.sha256(json.dumps(s["data"], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            return s
+        a, b = timed(0.41), timed(0.57, received="2026-12-31T19:40:00+00:00")
+        self.assertNotEqual(a["payload_sha256"], b["payload_sha256"])
+        c = self.conn("demandcast_ingest")
+        try:
+            self.assertTrue(ecmwf_store.store(c, a))
+            self.assertFalse(ecmwf_store.store(c, b))                                  # same forecast
+            self.assertTrue(ecmwf_store.store(c, timed(0.57, temp=6.0)))               # real revision
+        finally:
+            c.close()
+        self.assertEqual(self.count(), 2)
 
     def test_revision_is_a_new_row_and_cutoff_filters_by_receipt(self):
         c = self.conn("demandcast_ingest")
