@@ -34,6 +34,7 @@ jobs:
         run: |
           if [ -f tests/test_ecmwf_store.py ]; then
             python -m unittest tests.test_ecmwf_store -v
+            if [ -f tests/test_ecmwf_collect.py ]; then python -m unittest tests.test_ecmwf_collect -v; fi
           else
             echo "Skipping tests.test_ecmwf_store: module is not present on this branch"
           fi
