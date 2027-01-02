@@ -27,6 +27,24 @@ from src.live.store import Store
 RECENT_HOURS = 48
 
 
+# Fixed relation names (never user input). "owner" = db/006 owner_live, app login only.
+VIEWS = {"public": "demandcast.public_live", "owner": "demandcast.owner_live"}
+
+
+def _rows(conn, view, sql):
+    """Run `sql` (with {rel}) on the chosen view. If owner_live is not applied yet (undefined
+    table), fall back to public_live, which before db/006 still holds the same projection."""
+    try:
+        return conn.execute(sql.format(rel=VIEWS[view])).fetchall()
+    except Exception as exc:
+        # only the missing owner_live relation itself; any other undefined relation re-raises
+        primary = getattr(getattr(exc, "diag", None), "message_primary", "") or ""
+        if view != "owner" or getattr(exc, "sqlstate", None) != "42P01" or '"demandcast.owner_live"' not in primary:
+            raise
+        conn.rollback()
+        return conn.execute(sql.format(rel=VIEWS["public"])).fetchall()
+
+
 PUBLIC_CHANNELS = ("gse",)  # anonymous visitors: GSE's own public server only, never the Pipeworx relay
 
 
@@ -53,7 +71,7 @@ def load(path, now_utc=None, convention="end", channels=None):
     return summarize(only(selected, channels), now_utc, convention)
 
 
-def load_postgres(dsn, now_utc=None, convention="end", connect=None, channels=None):
+def load_postgres(dsn, now_utc=None, convention="end", connect=None, channels=None, view="public"):
     """Live actuals from PostgreSQL (public_live, kind 'actual'). `connect` is for tests."""
     if not dsn:
         return {"state": "missing", "hours": []}
@@ -63,8 +81,8 @@ def load_postgres(dsn, now_utc=None, convention="end", connect=None, channels=No
             connect = psycopg.connect
         conn = connect(dsn)
         try:
-            rows = conn.execute("SELECT key, channel, content, received_utc FROM demandcast.public_live "
-                                "WHERE kind = 'actual' ORDER BY key").fetchall()
+            rows = _rows(conn, view, "SELECT key, channel, content, received_utc FROM {rel} "
+                                     "WHERE kind = 'actual' ORDER BY key")
         finally:
             conn.close()
     except Exception as exc:  # never echo the DSN: it carries the password
@@ -125,7 +143,7 @@ def load_day_ahead(path, now_utc=None, channels=None):
     return _day_ahead_summary(only(selected, channels), now_utc)
 
 
-def load_day_ahead_postgres(dsn, now_utc=None, connect=None, channels=None):
+def load_day_ahead_postgres(dsn, now_utc=None, connect=None, channels=None, view="public"):
     """GSE day-ahead from PostgreSQL public_live (kind 'forecast'), read-only login; the view already
     holds the GSE-first, latest-received version per target day. Revision numbers are not kept there."""
     if not dsn:
@@ -136,8 +154,8 @@ def load_day_ahead_postgres(dsn, now_utc=None, connect=None, channels=None):
             connect = psycopg.connect
         conn = connect(dsn)
         try:
-            rows = conn.execute("SELECT key, channel, content, received_utc, source_last_modified_utc "
-                                "FROM demandcast.public_live WHERE kind = 'forecast' ORDER BY key").fetchall()
+            rows = _rows(conn, view, "SELECT key, channel, content, received_utc, source_last_modified_utc "
+                                     "FROM {rel} WHERE kind = 'forecast' ORDER BY key")
         finally:
             conn.close()
     except Exception as exc:  # never echo the DSN

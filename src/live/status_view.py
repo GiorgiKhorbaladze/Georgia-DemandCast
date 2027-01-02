@@ -90,6 +90,7 @@ def rows(status, ka, now_utc=None):
         budget = info.get("budget") or {}
         state = effective_state(info, lag, age)
         out.append({
+            "name": name,
             "channel": text(name, ka),
             "status": text(state, ka),
             "state": state,
@@ -101,7 +102,8 @@ def rows(status, ka, now_utc=None):
     return out
 
 
-def render(st, path, ka):
+def render(st, path, ka, public=False):
+    """public=True: GSE channel only; the Pipeworx relay (rights not cleared) is owner-view only."""
     status = load_status(path)
     with st.sidebar.expander(text("title", ka), expanded=False):
         if status is None:
@@ -111,6 +113,8 @@ def render(st, path, ka):
         if age is None or age > STALE_STATUS_MINUTES:
             st.warning(text("stale_note", ka).format(age="?" if age is None else f"{age:,.0f}"))
         for row in rows(status, ka):
+            if public and row["name"] != "gse":
+                continue
             icon = {"ok": "🟢", "degraded": "🟡", "stale": "🟠"}.get(row["state"], "⚪" if row["state"] == "not used" else "🔴")
             st.markdown(f"**{icon} {row['channel']}** · {row['status']}")
             st.caption(f"{text('last_success', ka)}: {row['last_success']}  \n"

@@ -222,10 +222,13 @@ CREATE OR REPLACE VIEW public_observations AS
   SELECT o.dataset, o.source_date, o.hour_label, o.value, o.workbook_sha256 FROM observations_current o
   JOIN datasets d ON d.name = o.dataset WHERE d.published;
 
--- live channels are published as datasets too: 'live_gse' (actuals) and 'gse_day_ahead' (forecasts)
+-- live channels are published as datasets too: 'live_gse' (actuals) and 'gse_day_ahead' (forecasts).
+-- GSE records only: the Pipeworx relay is not cleared for publication (db/006 adds owner_live,
+-- the owner-only projection that keeps the relay as failover).
 CREATE OR REPLACE VIEW public_live AS
   SELECT l.kind, l.key, l.channel, l.content, l.received_utc, l.source_last_modified_utc FROM live_current l
-  JOIN datasets d ON d.name = CASE l.kind WHEN 'actual' THEN 'live_gse' ELSE 'gse_day_ahead' END WHERE d.published;
+  JOIN datasets d ON d.name = CASE l.kind WHEN 'actual' THEN 'live_gse' ELSE 'gse_day_ahead' END
+  WHERE d.published AND l.channel = 'gse';
 
 -- ---------- grants ----------
 REVOKE ALL ON ALL TABLES IN SCHEMA demandcast FROM PUBLIC;

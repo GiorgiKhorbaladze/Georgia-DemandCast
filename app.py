@@ -46,7 +46,7 @@ if live_ok:
     # The hosted app has no collector status file (collection runs in GitHub Actions): anonymous
     # visitors would only see an operator hint, so the panel is shown to them only when one exists.
     if gate != "public" or Path(_status).exists():
-        status_view.render(st, _status, ka)
+        status_view.render(st, _status, ka, public=gate == "public")
 upload_panel(ka, gate)
 archive = get_archive(ka, gate)
 if archive is not None:
@@ -58,13 +58,14 @@ live_db = environ.get("DEMANDCAST_LIVE_DB", Path(__file__).parent / "data/live/l
 # Hosted app: PostgreSQL public_live through the read-only login; a local SQLite store otherwise.
 _pg = datasource._section(_secrets(), "postgres").get("dsn_readonly")
 if live_ok:
-    _ch = dashboard_feed.PUBLIC_CHANNELS if gate == "public" else None  # Pipeworx relay: owner view only
-    live = dashboard_feed.load_postgres(_pg, channels=_ch) if _pg else dashboard_feed.load(live_db, channels=_ch)
+    # Pipeworx relay: owner view only. Public: GSE-only view plus the channel filter (fail-closed).
+    _ch, _view = (dashboard_feed.PUBLIC_CHANNELS, "public") if gate == "public" else (None, "owner")
+    live = dashboard_feed.load_postgres(_pg, channels=_ch, view=_view) if _pg else dashboard_feed.load(live_db, channels=_ch)
 else:
     live = {"state": "not_approved", "hours": []}
 if da_ok:
-    _ch = dashboard_feed.PUBLIC_CHANNELS if gate == "public" else None
-    day_ahead = (dashboard_feed.load_day_ahead_postgres(_pg, channels=_ch) if _pg
+    _ch, _view = (dashboard_feed.PUBLIC_CHANNELS, "public") if gate == "public" else (None, "owner")
+    day_ahead = (dashboard_feed.load_day_ahead_postgres(_pg, channels=_ch, view=_view) if _pg
                  else dashboard_feed.load_day_ahead(live_db, channels=_ch))
 else:
     day_ahead = {"state": "not_approved", "days": []}
