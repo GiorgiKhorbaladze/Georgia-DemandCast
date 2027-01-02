@@ -36,6 +36,7 @@ database; run the check.
 | 005 `collector_status` | #64 heartbeat (merged) | yes | adds `collector_runs` | `DROP TABLE demandcast.collector_runs;` (the collector then skips the heartbeat) |
 | 007 `ecmwf_vintages` | collector #77, candidate #75 | yes | adds an append-only table, RLS, grants | only while empty: `DROP TABLE demandcast.ecmwf_vintages CASCADE;` |
 | **008 `da_decision_1700`** | **Day-Ahead issuance now** | yes | replaces `issue_forecast(jsonb)`: guard D-1 12:00 becomes D-1 17:00 (inclusive); also recreates `storage_report` (definition identical to db/001) and re-asserts the grants on `issue_forecast` (REVOKE from PUBLIC, EXECUTE to `demandcast_ingest`) | re-run only the `issue_forecast` definition and its grants from `db/001_schema.sql` (not the whole file) |
+| 010 `rls_owner_tables` | defense in depth (optional) | yes | enables RLS on `final_mappings` (no policy: owner only, as its grants) and `collector_runs` (SELECT for ingest/app, INSERT for ingest, as the 005 grants); no grant or data change; needs 004 and 005 | `DROP POLICY IF EXISTS collector_runs_read ON demandcast.collector_runs; DROP POLICY IF EXISTS collector_runs_insert ON demandcast.collector_runs; ALTER TABLE demandcast.collector_runs DISABLE ROW LEVEL SECURITY; ALTER TABLE demandcast.final_mappings DISABLE ROW LEVEL SECURITY;` in one transaction |
 | 009 (in #76, not on main) | provenance | yes | adds a table, functions, a view | not yet on main |
 
 There is no `006` on `main` (it belongs to #67).

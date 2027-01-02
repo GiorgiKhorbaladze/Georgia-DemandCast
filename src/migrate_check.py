@@ -35,6 +35,11 @@ MIGRATIONS = [
     ("005", "db/005_collector_status.sql", True, "SELECT to_regclass('demandcast.collector_runs') IS NOT NULL"),
     ("007", "db/007_ecmwf_vintages.sql", False, "SELECT to_regclass('demandcast.ecmwf_vintages') IS NOT NULL"),
     ("008", "db/008_da_decision_1700.sql", True, None),        # functional check: see guard_state()
+    ("010", "db/010_rls_owner_tables.sql", False,
+     "SELECT coalesce((SELECT bool_and(relrowsecurity) FROM pg_class WHERE oid IN "
+     "(to_regclass('demandcast.final_mappings'), to_regclass('demandcast.collector_runs'))), false) "
+     "AND (SELECT count(*) = 2 FROM pg_class WHERE oid IN "
+     "(to_regclass('demandcast.final_mappings'), to_regclass('demandcast.collector_runs')))"),
 ]
 ISSUE_FN_BODY = "SELECT prosrc FROM pg_proc WHERE oid = to_regprocedure('demandcast.issue_forecast(jsonb)')"
 
