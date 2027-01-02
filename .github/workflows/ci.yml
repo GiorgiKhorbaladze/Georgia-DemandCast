@@ -39,7 +39,7 @@ jobs:
           fi
       - name: Run PostgreSQL tests, including optional PR integration modules
         run: |
-          python -m unittest tests.test_pgstore tests.test_pg_chain tests.test_ops_chain tests.test_loop_pg -v
+          python -m unittest tests.test_pgstore tests.test_pg_chain tests.test_ops_chain tests.test_loop_pg tests.test_migrate_check -v
           for module in tests.test_reconcile tests.test_provisional_sync; do
             path="$(printf '%s' "$module" | tr '.' '/').py"
             if [ -f "$path" ]; then
