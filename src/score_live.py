@@ -18,18 +18,31 @@ COLUMNS = ["model", "model_version", "date", "hour", "actual", "demandcast", "gs
            "input_cutoff", "weather_vintage", "demandcast_error", "gse_error",
            "demandcast_ae", "gse_ae"]
 
-# The registry enforces complete day-ahead batches. Select the first run before
-# matching against GSE, so a reissue cannot benefit from a later GSE release.
-ISSUED = """
-SELECT DISTINCT ON (model, model_version, target)
-       model, model_version, target, issued_at, run_id, value, input_cutoff, weather_vintage
-FROM demandcast.issued
-WHERE horizon='day_ahead' AND timing='forecast'
-  AND split_part(target,'/',1) = ((issued_at AT TIME ZONE 'Asia/Tbilisi')::date + 1)::text
-  AND (issued_at AT TIME ZONE 'Asia/Tbilisi')::time <= time '17:00'
-  AND split_part(target,'/',1) <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tbilisi')::date::text
-ORDER BY model, model_version, target, issued_at, run_id
+# Day-Ahead versions. Every batch issued by D-1 17:00:00 is kept unchanged (append-only); per
+# (model, target hour) the versions are ordered by issue time and given a role:
+#   fallback    - the first version of the day (the early safety net),
+#   preliminary - any later version except the last,
+#   final       - the last version issued at or before D-1 17:00:00 (scored by default).
+# A single version is 'final' (and was also the fallback). GSE's forecast is matched as published by
+# each version's own issue time (never later than D-1 17:00), so a later version can use a later GSE
+# release only within the same decision window.
+VERSIONS = """
+WITH v AS (
+  SELECT model, model_version, target, issued_at, run_id, value, input_cutoff, weather_vintage,
+         row_number() OVER (PARTITION BY model, target ORDER BY issued_at, run_id) AS n,
+         count(*) OVER (PARTITION BY model, target) AS total
+  FROM demandcast.issued
+  WHERE horizon='day_ahead' AND timing='forecast'
+    AND split_part(target,'/',1) = ((issued_at AT TIME ZONE 'Asia/Tbilisi')::date + 1)::text
+    AND (issued_at AT TIME ZONE 'Asia/Tbilisi')::time <= time '17:00'
+    AND split_part(target,'/',1) <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tbilisi')::date::text)
+SELECT model, model_version, target, issued_at, run_id, value, input_cutoff, weather_vintage,
+       CASE WHEN n = total THEN 'final' WHEN n = 1 THEN 'fallback' ELSE 'preliminary' END AS role, n, total
+FROM v
 """
+ROLES = ("final", "fallback", "preliminary")
+ISSUED = ("SELECT model, model_version, target, issued_at, run_id, value, input_cutoff, weather_vintage "
+          "FROM (" + VERSIONS + ") r WHERE role = %s ORDER BY model, target, issued_at, run_id")
 
 # Only transfer total consumption. Keep all forecast vintages, not a current
 # view; ambiguous equal receipt timestamps fail closed in _latest().
@@ -87,9 +100,12 @@ def _match(issues, records, now):
     return pd.DataFrame(output, columns=COLUMNS).sort_values(["date", "hour", "model"], ignore_index=True)
 
 
-def score(conn):
-    """One matched model-hour per row, or an empty frame with stable columns."""
-    issues = conn.execute(ISSUED).fetchall()
+def score(conn, role="final"):
+    """One matched model-hour per row, or an empty frame with stable columns. `role` selects the
+    Day-Ahead version scored: final (default), fallback or preliminary."""
+    if role not in ROLES:
+        raise ValueError(f"role must be one of {ROLES}")
+    issues = conn.execute(ISSUED, (role,)).fetchall()
     if not issues:
         return pd.DataFrame(columns=COLUMNS)
     days = [row[2].split("/")[0] for row in issues]

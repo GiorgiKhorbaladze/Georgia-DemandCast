@@ -85,9 +85,15 @@ def run(conn, model=MODEL, predict=values, prefix="live-v1", days_back=9):
             boundary = local.replace(minute=0, second=0, microsecond=0)
             if horizon == "day_ahead":
                 boundary = boundary.replace(hour=0)
-            done = conn.execute("SELECT 1 FROM forecast_batches WHERE horizon=%s AND model=%s AND "
-                                "(input_cutoff=%s OR issued_at >= %s)",
-                                (horizon, model, cut, boundary.replace(tzinfo=TBILISI))).fetchone()
+            if horizon == "day_ahead":
+                # a new Day-Ahead version whenever the input cutoff has advanced: an early batch never
+                # blocks a better-informed one before D-1 17:00; every version is kept (append-only)
+                done = conn.execute("SELECT 1 FROM forecast_batches WHERE horizon=%s AND model=%s AND input_cutoff=%s",
+                                    (horizon, model, cut)).fetchone()
+            else:
+                done = conn.execute("SELECT 1 FROM forecast_batches WHERE horizon=%s AND model=%s AND "
+                                    "(input_cutoff=%s OR issued_at >= %s)",
+                                    (horizon, model, cut, boundary.replace(tzinfo=TBILISI))).fetchone()
             if done:
                 continue
             # a predictor flagged `uses_records` also gets the raw 3-minute records and the DB clock
