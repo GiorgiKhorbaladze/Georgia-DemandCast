@@ -117,4 +117,7 @@ def score(conn, role="final", gse_at="decision"):
     days = [row[2].split("/")[0] for row in issues]
     end = (datetime.fromisoformat(max(days)) + timedelta(days=1)).strftime("%Y-%m-%dT00:00")
     records = conn.execute(LIVE, (min(days), end)).fetchall()
-    return _match(issues, records, datetime.now(timezone.utc), gse_at)
+    # "now" is the database's transaction time, the same clock as the CURRENT_TIMESTAMP filters of
+    # VERSIONS and LIVE (a host clock ahead of the server could otherwise score an unfinished hour)
+    now = conn.execute("SELECT CURRENT_TIMESTAMP").fetchone()[0]
+    return _match(issues, records, now.astimezone(timezone.utc), gse_at)
