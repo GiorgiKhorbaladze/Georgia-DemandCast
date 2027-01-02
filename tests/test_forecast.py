@@ -476,3 +476,43 @@ class WeatherConfigs(unittest.TestCase):
         cut, tgt = T.plan(self.series, "day_ahead", str(self.series.dates[450].date()), str(self.series.dates[450].date()))
         f = D.features(self.series, cut, tgt, w)
         np.testing.assert_allclose(f.temp_lag12.to_numpy(), self.temps["tbilisi"][tgt - 12])
+
+
+class QALeakage(unittest.TestCase):
+    def test_weights_ignore_d_minus_1_and_the_period(self):
+        series = D.from_frame(synthetic_frame(500))
+        rng = np.random.default_rng(1)
+        temps = np.column_stack([12 + 10 * np.sin(np.arange(series.n) / 1400 + i) + rng.normal(0, 1, series.n)
+                                 for i in range(5)])
+        T.MIN_WEIGHT_DAYS, keep = 100, T.MIN_WEIGHT_DAYS
+        try:
+            w1 = T.fit_city_weights(series, temps, 400)
+            v = series.values.copy()
+            v[399 * 24 + 16: 400 * 24] += 500.0                                  # D-1 hours 17-24
+            changed = D.Series(series.dates, v)
+            t2 = temps.copy()
+            t2[399 * 24:] += 20
+            np.testing.assert_allclose(T.fit_city_weights(changed, t2, 400), w1)
+            with self.assertRaises(ValueError):
+                T.MIN_WEIGHT_DAYS = 1000
+                T.fit_city_weights(series, temps, 400)
+        finally:
+            T.MIN_WEIGHT_DAYS = keep
+
+    def test_both_temperature_endpoints_required(self):
+        from unittest.mock import patch
+        series = D.from_frame(synthetic_frame(3))
+        clock = pd.date_range(str(series.dates[0].date()), periods=3 * 24 + 1, freq="h")
+        temp = pd.Series(np.arange(len(clock), dtype=float), index=clock)
+        temp.iloc[5] = np.nan                                                    # one missing endpoint
+        temp.iloc[30:40] = np.nan                                                # a full gap
+        frame = pd.DataFrame({"time": clock, "temperature_2m": temp.to_numpy()})
+        with patch("src.weather.openmeteo.frame", lambda *a, **k: frame):
+            v = T.weather_vintage(series)
+        self.assertTrue(np.isnan(v[4]) and np.isnan(v[5]))                       # both hours touching it
+        self.assertEqual(v[3], 3.5)
+        self.assertTrue(np.isnan(v[30:40]).all())
+
+    def test_run_default_latency_is_one(self):
+        import inspect
+        self.assertEqual(inspect.signature(T.run).parameters["latency"].default, 1)

@@ -28,7 +28,9 @@ class _RNN(Model):
     needs_fit = True
     cell = "LSTM"
 
-    def _samples(self, series, cutoffs, targets):
+    def _samples(self, series, cutoffs, targets, labels=True):
+        """Inputs (window up to the cutoff, calendar of the target day) and, only when labels=True
+        (training), the target actuals. Inference (labels=False) never reads a target value."""
         cuts = np.unique(cutoffs)
         xs, cal, ys, masks, keep = [], [], [], [], []
         for c in cuts:
@@ -42,9 +44,10 @@ class _RNN(Model):
             off = t - c - 1
             ok = (off >= 0) & (off < HORIZON)
             y, m = np.zeros(HORIZON), np.zeros(HORIZON)
-            vals = series.values[t[ok]].astype(float) / scale if ys is not None else None
-            y[off[ok]] = np.nan_to_num(vals)
-            m[off[ok]] = ~np.isnan(vals)
+            if labels:
+                vals = series.values[t[ok]].astype(float) / scale
+                y[off[ok]] = np.nan_to_num(vals)
+                m[off[ok]] = ~np.isnan(vals)
             xs.append(w / scale)
             cal.append(_calendar(series, int(t.min()) // 24))
             ys.append(y), masks.append(m), keep.append((c, scale))
@@ -87,7 +90,7 @@ class _RNN(Model):
     def predict(self, series, cutoffs, targets, weather=None):
         import torch
         out = np.full(len(targets), np.nan)
-        x, c, _, _, keep = self._samples(series, cutoffs, targets)
+        x, c, _, _, keep = self._samples(series, cutoffs, targets, labels=False)
         if not keep:
             return out
         with torch.no_grad():

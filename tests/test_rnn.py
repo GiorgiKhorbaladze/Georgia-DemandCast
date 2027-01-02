@@ -38,3 +38,21 @@ class Fit(unittest.TestCase):
             fc = T.run_model(s, "day_ahead", name, cut, tgt, latency=1)
             self.assertFalse(np.isnan(fc).any(), name)
             self.assertLess(T.metrics(actual, fc)["mae"], naive * 2, name)
+
+
+class Inference(unittest.TestCase):
+    def test_predict_never_reads_target_values(self):
+        import numpy as np
+        from src.forecast import data as D, rnn
+        from tests.test_forecast import synthetic_frame
+        s = D.from_frame(synthetic_frame(30))
+        cut = np.array([20 * 24 - 1] * 24)
+        tgt = np.arange(20 * 24, 21 * 24)
+        m = rnn.LSTM()
+        x1, c1, y1, k1, _ = m._samples(s, cut, tgt, labels=False)
+        v = s.values.astype(float).copy()
+        v[tgt] = np.nan                                                          # future unknown
+        s = D.Series(s.dates, v)
+        x2, c2, y2, k2, _ = m._samples(s, cut, tgt, labels=False)
+        np.testing.assert_array_equal(x1, x2)
+        self.assertFalse(y2.any() or k2.any())

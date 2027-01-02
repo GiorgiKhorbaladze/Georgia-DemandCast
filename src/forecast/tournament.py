@@ -277,7 +277,9 @@ def run_monthly(series, period, names=("seasonal_naive", "ets", "sarima", "proph
 
 def weather_vintage(series, lead_days=2, region="tbilisi"):
     """Temperature per position from Open-Meteo previous_runs (forecast `lead_days` days before),
-    averaged over the two clock hours around each hour label. NaN where not available."""
+    averaged over the two clock hours around each hour label. BOTH endpoints are required: if either
+    is missing (including a failed-chunk boundary) the value is NaN, never the other endpoint alone.
+    Open-Meteo previous_runs run times are approximate: NOT proven pre-cutoff vintages."""
     from src.weather import openmeteo
     start, end = series.dates[0].date(), series.dates[-1].date()
     table = openmeteo.frame([region], start, end, "previous_runs", lead_days=lead_days)
@@ -287,11 +289,14 @@ def weather_vintage(series, lead_days=2, region="tbilisi"):
     clock = pd.DatetimeIndex(np.repeat(series.dates, 24)) + pd.to_timedelta(np.tile(np.arange(24), len(series.dates)), "h")
     before = hourly.reindex(clock).to_numpy()
     after = hourly.reindex(clock + pd.Timedelta(hours=1)).to_numpy()
-    return np.nanmean(np.vstack([before, after]), axis=0)
+    return (before + after) / 2.0                  # NaN if either endpoint is NaN
 
 
 CITIES = ("tbilisi", "rustavi", "kutaisi", "batumi", "zugdidi")
 WEATHER_CONFIGS = ("tbilisi", "rustavi", "mean5", "separate5", "terms5", "weighted5")
+
+
+MIN_WEIGHT_DAYS = 365
 
 
 def fit_city_weights(series, temps, before_day):
@@ -299,10 +304,16 @@ def fit_city_weights(series, temps, before_day):
     scored day): minimise the squared error of a daily-mean-load regression on weekday dummies,
     trend and HDD/CDD (16.5 / 19 degC, as in the features) of the weighted temperature."""
     from scipy.optimize import minimize
+    # Frozen on complete days strictly before D-1 of the first scored day D: no actual of D-1
+    # (whose hours after the 17:00 / latency cutoff are not known at the first decision) is used.
+    before_day = before_day - 1
     days = np.arange(before_day)
-    load = series.values[: before_day * 24].reshape(-1, 24).mean(axis=1)
+    load = series.values[: before_day * 24].reshape(-1, 24).mean(axis=1)      # NaN if any hour missing
     t = temps[: before_day * 24].reshape(before_day, 24, -1).mean(axis=1)
-    ok = ~np.isnan(t).any(axis=1)
+    ok = ~np.isnan(t).any(axis=1) & ~np.isnan(load)
+    if ok.sum() < MIN_WEIGHT_DAYS:
+        raise ValueError(f"weighted5: only {int(ok.sum())} complete load+weather days before the period "
+                         f"(need {MIN_WEIGHT_DAYS}); not fitted")
     wd = np.eye(7)[series.dates[:before_day].day_of_week.to_numpy()]
     base = np.c_[wd, days / 365.0][ok]
     y, t = load[ok], t[ok]
@@ -351,7 +362,7 @@ def ensembles(forecasts, validation_mae=None):
     return out
 
 
-def run(archive, period, horizons=None, latency=0, out=None, use_weather=True, only=None,
+def run(archive, period, horizons=None, latency=1, out=None, use_weather=True, only=None,
         weather_cfg="tbilisi", lags=()):
     series = from_archive(archive)
     first, last = PERIODS[period]
