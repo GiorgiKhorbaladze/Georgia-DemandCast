@@ -206,6 +206,74 @@ class SARIMA(_Daily):
         return fit.forecast(steps)
 
 
+class SARIMAXTemp(_Daily):
+    """SARIMA on daily means with the daily mean forecast temperature as exogenous input, plus
+    heating/cooling terms max(0, 18 - T) and max(0, T - 22) (fixed bases, not tuned). The history
+    and the target days both use the weather vintage array (forecasts issued before each cutoff);
+    a target day without a complete vintage is left unforecast (NaN), never filled."""
+    name = "sarimax"
+    history_days = 365
+
+    @staticmethod
+    def _exog(t):
+        t = np.asarray(t, float)
+        return np.c_[t, np.maximum(0, 18 - t), np.maximum(0, t - 22)]
+
+    def predict(self, series, cutoffs, targets, weather=None):
+        from statsmodels.tsa.statespace.sarimax import SARIMAX as SM
+        out = np.full(len(targets), np.nan)
+        if weather is None:
+            return out
+        daily_t = np.asarray(weather, float).reshape(-1, 24)
+        daily_t = np.where(np.isnan(daily_t).any(axis=1), np.nan, daily_t.mean(axis=1))
+        frame = pd.DataFrame({"c": cutoffs, "t": targets, "i": np.arange(len(targets))})
+        for cutoff, group in frame.groupby("c"):
+            daily = known_daily_means(series, cutoff).iloc[-self.history_days:]
+            last_day = (cutoff + 1) // 24 - 1
+            hist_idx = np.arange(last_day - len(daily) + 1, last_day + 1)
+            target_days = group.t.to_numpy() // 24
+            steps = int(target_days.max() - last_day)
+            fut_idx = np.arange(last_day + 1, last_day + steps + 1)
+            th, tf = daily_t[hist_idx], daily_t[fut_idx] if fut_idx.max() < len(daily_t) else np.array([np.nan])
+            if np.isnan(tf).any() or np.isnan(th).mean() > 0.1:
+                continue
+            # days without a vintage: the demand observation is treated as missing (the Kalman filter
+            # skips it), so the placeholder exogenous value there never enters the fit; the time axis
+            # stays aligned. Nothing is imputed into the forecast inputs.
+            endog = daily.to_numpy().copy()
+            endog[np.isnan(th)] = np.nan
+            xh, xf = self._exog(np.nan_to_num(th, nan=0.0)), self._exog(tf)
+            cols = xh[~np.isnan(th)].std(axis=0) > 1e-9          # e.g. the cooling term is all zero in winter
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    fit = SM(endog, exog=xh[:, cols] if cols.any() else None, order=(1, 0, 1),
+                             seasonal_order=(1, 0, 1, 7), trend="c").fit(disp=False)
+                    means = fit.forecast(steps, exog=xf[:, cols] if cols.any() else None)
+            except (np.linalg.LinAlgError, ValueError):
+                self.failed_origins = getattr(self, "failed_origins", 0) + 1   # left NaN; shows as coverage < 1
+                continue
+            for day in np.unique(target_days):
+                rows = group[target_days == day]
+                shape = profile(series, cutoff, day)
+                out[rows.i.to_numpy()] = means[day - last_day - 1] * shape[rows.t.to_numpy() % 24]
+        return out
+
+
+class ElasticNet(Ridge):
+    """Same design as Ridge; L1+L2 penalty with fixed alpha=0.5, l1_ratio=0.5 on standardised
+    numeric inputs (set in advance, not tuned on scored data)."""
+    name = "elasticnet"
+
+    def _fit(self, x, y, w=None):
+        from sklearn.linear_model import ElasticNet as SkEN
+        dummies, numeric = self._design(x)
+        self.columns_ = list(dummies.columns)
+        self.mean_, self.std_ = numeric.mean(), numeric.std().replace(0, 1)
+        design = np.hstack([dummies.to_numpy(), ((numeric - self.mean_) / self.std_).to_numpy()])
+        self.model_ = SkEN(alpha=0.5, l1_ratio=0.5, max_iter=5000).fit(design, y, sample_weight=w)
+
+
 class Prophet(_Daily):
     name = "prophet"
 
@@ -219,4 +287,5 @@ class Prophet(_Daily):
         return model.predict(future).yhat.to_numpy()
 
 
-HOURLY = {m.name: m for m in (DailyNaive, WeeklyNaive, NaiveBlend, Ridge, LightGBM, XGBoost, CatBoost, ETS, SARIMA, Prophet)}
+HOURLY = {m.name: m for m in (DailyNaive, WeeklyNaive, NaiveBlend, Ridge, ElasticNet, LightGBM, XGBoost, CatBoost,
+                              ETS, SARIMA, SARIMAXTemp, Prophet)}

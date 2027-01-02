@@ -46,3 +46,24 @@ class Combine(unittest.TestCase):
         r = C.run(frame(days=70), members=("good", "biased"))
         self.assertLess(r["hours_scored"], 70 * 24)
         self.assertGreater(r["hours_scored"], 0)
+
+
+class Segmented(unittest.TestCase):
+    def test_by_hour_learns_hour_specific_members(self):
+        f = frame(days=200)
+        night = (f.target % 24) < 12
+        f.loc[night, "good"] = f.actual[night] + 80                 # 'good' is bad at night only
+        f.loc[night, "noisy"] = f.actual[night] + np.random.default_rng(3).normal(0, 5, night.sum())
+        r = C.run(f, members=("good", "noisy"))
+        self.assertLess(r["methods"]["by_hour"]["mae"], r["methods"]["simplex"]["mae"])
+
+    def test_by_season_runs_with_dates_and_is_out_of_sample(self):
+        import pandas as pd
+        f = frame(days=400)
+        dates = pd.date_range("2023-01-01", periods=400, freq="D")
+        r = C.run(f, members=("good", "biased", "noisy"), dates=dates)
+        self.assertIn("by_season", r["methods"])
+        g = f.copy()
+        last_month_start = (g.target // 24 // 30).max() * 30 * 24     # position-based month of the last scored hours
+        g.loc[g.target >= last_month_start, "actual"] = 1e9
+        self.assertEqual(C.run(g, members=("good", "biased", "noisy"), dates=dates)["weights"][-1], r["weights"][-1])

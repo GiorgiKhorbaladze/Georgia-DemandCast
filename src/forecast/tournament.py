@@ -62,7 +62,8 @@ HORIZONS = {
                          models=("daily_naive", "weekly_naive", "naive_blend", "ridge", "lightgbm", "xgboost", "catboost")),
     "day_ahead": Horizon("day_ahead", refit_days=30,
                          models=("daily_naive", "weekly_naive", "naive_blend", "ridge", "lightgbm", "xgboost", "catboost",
-                                 "ridge_weather", "lightgbm_weather", "ets", "sarima", "prophet")),
+                                 "ridge_weather", "lightgbm_weather", "elasticnet", "elasticnet_weather",
+                                 "ets", "sarima", "sarimax_weather", "prophet", "lstm", "gru")),
     "d7": Horizon("d7", refit_days=91, models=("daily_naive", "weekly_naive", "naive_blend", "ridge", "lightgbm",
                                                "xgboost", "catboost", "ets", "sarima", "prophet")),
     "d30": Horizon("d30", eval_stride=7, train_stride=7, refit_days=91,
@@ -100,9 +101,14 @@ def plan(series, horizon, first_target_day, last_target_day, latency=0, stride=1
 
 
 def make_model(name):
+    if name in ("lstm", "gru"):
+        from src.forecast import rnn                 # optional torch; ImportError = "not run"
+        return {"lstm": rnn.LSTM, "gru": rnn.GRU}[name]()
     weather = name.endswith("_weather")
     cls = M.HOURLY[name.removesuffix("_weather")]
-    return cls(weather=True) if weather else cls() if not issubclass(cls, M._Direct) else cls(weather=False)
+    if not issubclass(cls, M._Direct):
+        return cls()                     # daily models: SARIMAXTemp reads the weather array itself
+    return cls(weather=weather)
 
 
 def run_model(series, horizon, name, cutoffs, targets, latency=0, weather=None, treatment="A", flags=None):
@@ -381,7 +387,9 @@ def main(argv=None):
     parser.add_argument("--archive", type=Path, default=ROOT / "data/processed/demand.csv")
     parser.add_argument("--period", choices=list(PERIODS), default="validation")
     parser.add_argument("--horizons", nargs="*", choices=list(HORIZONS))
-    parser.add_argument("--latency", type=int, default=0)
+    parser.add_argument("--latency", type=int, default=1,
+                        help="hours before an actual hour is usable (owner decision 2027-01-02: 1 = main "
+                             "protocol; 0 = optimistic, 2 = conservative scenario)")
     parser.add_argument("--no-weather", action="store_true")
     parser.add_argument("--da-cutoff-label", type=int, default=17, choices=range(1, 25),
                         help="D-1 hour label of the Day-Ahead cutoff (17: owner decision D-1 17:00; 12: earlier design)")

@@ -44,6 +44,16 @@ upper bound. **`--latency 1` is the honest Day-Ahead protocol** (label 16 comple
 is a stress case. Operational scoring does not use this assumption: live issuance uses only actuals
 whose `received_utc` is at or before the issue time (`live_model.run`).
 
+### Protocol (owner decision 2027-01-02)
+- **Main Day-Ahead protocol:** `--latency 1` (now the default). `--latency 0` is the optimistic scenario and `--latency 2` the conservative one.
+- **Operational forecasts:** use the actual receipt times (`received_utc`).
+- **Main ensemble:** the equal-weight combination. Weighted, per-hour and per-season combinations are research variants.
+- **New challengers, all with parameters fixed in advance:**
+  - ElasticNet (alpha 0.5, l1_ratio 0.5);
+  - SARIMAX on daily means, with the vintage temperature and heating/cooling terms 18/22 °C as exogenous inputs. A day without a vintage stays unforecast. A numerically failed origin stays unforecast and shows in the coverage;
+  - LSTM and GRU (`src/forecast/rnn.py`, optional torch): 168-hour input, 48 outputs, hidden size 64, 40 epochs, seeded.
+- **Reporting:** `src/forecast/evaluate.py` gives segment metrics (winter, summer, workday, weekend or holiday, daily peak hour, daily minimum hour), daily energy and peak errors, and an equal-weight mean-rank table, all on the common sample of hours.
+
 ### Combinations (`src/forecast/combine.py`)
 Equal, inverse-MAE, simplex-constrained and stacking combinations are evaluated by rolling origin
 (month m fitted only on earlier target days, at least 60 days). The stacking penalty had a scaling

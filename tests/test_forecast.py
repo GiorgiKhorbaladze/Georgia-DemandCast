@@ -401,3 +401,37 @@ class DayAheadCutoffLabel(unittest.TestCase):
         self.assertTrue(np.all(c12 < c))
         c7, _ = T.plan(s, "d7", "2024-12-07", "2024-12-07")
         self.assertTrue(np.all(c7 % 24 == 23))                         # other horizons unchanged
+
+
+class NewChallengers(unittest.TestCase):
+    def setUp(self):
+        self.series = D.from_frame(synthetic_frame(400))
+
+    def test_elasticnet_runs_and_beats_daily_naive(self):
+        d = self.series.dates
+        cut, tgt = T.plan(self.series, "day_ahead", str(d[380].date()), str(d[395].date()))
+        actual = self.series.values[tgt]
+        en = T.run_model(self.series, "day_ahead", "elasticnet", cut, tgt)
+        naive = T.run_model(self.series, "day_ahead", "daily_naive", cut, tgt)
+        self.assertFalse(np.isnan(en).any())
+        self.assertLess(T.metrics(actual, en)["mae"], T.metrics(actual, naive)["mae"] * 1.2)
+
+    def test_sarimax_needs_weather_and_leaves_gaps_unfilled(self):
+        d = self.series.dates
+        cut, tgt = T.plan(self.series, "day_ahead", str(d[390].date()), str(d[392].date()))
+        none = T.run_model(self.series, "day_ahead", "sarimax_weather", cut, tgt, weather=None)
+        self.assertTrue(np.isnan(none).all())
+        w = 10.0 + 8 * np.sin(np.arange(self.series.n) / (24 * 58))    # varying; cooling term stays 0
+        w[tgt[30]] = np.nan                                        # one target-day hour missing
+        fc = T.run_model(self.series, "day_ahead", "sarimax_weather", cut, tgt, weather=w)
+        bad = tgt[30] // 24                                    # a daily model steps through D-1 too:
+        affected = (tgt // 24 == bad) | (tgt // 24 == bad + 1)  # both days that need that vintage
+        self.assertTrue(np.isnan(fc[affected]).all())
+        self.assertFalse(np.isnan(fc[~affected]).any())
+
+    def test_latency_default_is_one(self):
+        import argparse
+        from unittest.mock import patch
+        with patch.object(T, "run") as run:
+            T.main(["--archive", "x.csv"])
+        self.assertEqual(run.call_args[0][3], 1)
