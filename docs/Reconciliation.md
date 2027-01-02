@@ -1,7 +1,11 @@
 # Provisional GSE hours and the owner's final workbooks (Issue #35)
 
 Status: experimental. Nothing here is scheduled or applied to the production database by a
-workflow. Units, demand definition and hour convention stay UNCONFIRMED (docs/Source-Discovery.md).
+workflow. Owner decisions (docs/Source-Discovery.md, section 4b): the target is GSE's published
+consumption series exactly as published; units MW for power and MWh for energy over complete
+hours; hour label h = GSE index h-1, interval start, Asia/Tbilisi (index 0 = 00:00-01:00);
+day-ahead cutoff D-1 17:00 Asia/Tbilisi. Still open: the series composition and the
+quality-code rule. No `final_mappings` row is written while db/004 awaits authorization.
 
 ## Sources kept apart
 - **Provisional**: means of the 20 grid slots of a complete hour from GSE's 3-minute files
@@ -21,6 +25,8 @@ workflow. Units, demand definition and hour convention stay UNCONFIRMED (docs/So
 - Quality: every slot's GSE QUALITY code is kept (`quality` = counts per code, part of the
   digest, so a code-only revision is a new row). `qualified` = all 20 slots ACT: a provisional
   rule, because GSE does not document its codes; other hours are stored and flagged.
+- Hour labels (`src/hour_mapping.py`): label h = GSE index h-1, interval start, Asia/Tbilisi
+  (1 = 00:00-01:00, 24 = 23:00-24:00); owner-confirmed rule.
 - `final_mappings`: empty by default. One row per grouping the owner approved, with the match
   rule, approver and date.
 - `reconcile_candidates`: final and provisional side by side for both groupings, no decision.
@@ -38,12 +44,12 @@ workflow. Units, demand definition and hour convention stay UNCONFIRMED (docs/So
    days, mean difference, MAE, RMSE, maximum and "exactly equal" counts, first on QUALIFIED
    provisional hours only (the primary alignment evidence), then separately on unqualified
    ones. "Qualified" (all 20 slots ACT) is a provisional rule. Near-exact equality on qualified
-   hours is evidence for Q3; a systematic difference is evidence of a different perimeter
+   hours checks the owner hour rule (Q3); a systematic difference is evidence of a different perimeter
    (Q1); small samples are evidence of neither. Aggregates only: never paste into a public log.
 4. Quarantine or threshold rules are not applied automatically: they need the owner's decision.
 
 ## Not done (owner decisions)
 - Applying db/004 to Supabase and scheduling `reconcile.store` after each sync.
-- Choosing the convention and perimeter rule (a `final_mappings` row) and the quality rule.
+- Choosing the 3-minute grouping and perimeter rule (a `final_mappings` row) and the quality rule.
 - Scheduled incremental collection into `provisional_hourly`, missing-hour monitoring and the
   remaining Issue #35 criteria: this PR does not complete the issue.
