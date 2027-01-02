@@ -435,3 +435,44 @@ class NewChallengers(unittest.TestCase):
         with patch.object(T, "run") as run:
             T.main(["--archive", "x.csv"])
         self.assertEqual(run.call_args[0][3], 1)
+
+
+class WeatherConfigs(unittest.TestCase):
+    def setUp(self):
+        self.series = D.from_frame(synthetic_frame(500))
+        n = self.series.n
+        rng = np.random.default_rng(0)
+        self.temps = {c: 12 + 10 * np.sin(np.arange(n) / (24 * 58) + i) + rng.normal(0, 1, n)
+                      for i, c in enumerate(T.CITIES)}
+
+    def config(self, name, lags=()):
+        from unittest.mock import patch
+        with patch.object(T, "weather_vintage", lambda s, lead, region="tbilisi": self.temps[region]):
+            return T.weather_config(self.series, name, 400, lags)
+
+    def test_each_config_builds_features(self):
+        cut, tgt = T.plan(self.series, "day_ahead", str(self.series.dates[450].date()), str(self.series.dates[452].date()))
+        cols = {}
+        for name in T.WEATHER_CONFIGS:
+            w, weights = self.config(name, lags=(6, 24))
+            f = D.features(self.series, cut, tgt, w)
+            cols[name] = [c for c in f.columns if c.startswith(("temp", "hdd", "cdd"))]
+            self.assertFalse(f[cols[name]].isna().any().any(), name)
+        self.assertEqual(cols["tbilisi"], ["temp", "hdd", "cdd", "temp_lag6", "temp_lag24"])
+        self.assertEqual(len(cols["separate5"]), 15 + 2)
+        self.assertEqual(cols["terms5"], ["temp", "hdd", "cdd", "temp_lag6", "temp_lag24"])
+
+    def test_weighted_uses_only_days_before_the_scored_period(self):
+        _, w1 = self.config("weighted5")
+        for c in T.CITIES:                                     # change everything from day 400 on
+            self.temps[c] = self.temps[c].copy()
+            self.temps[c][400 * 24:] += 30
+        _, w2 = self.config("weighted5")
+        self.assertEqual(w1, w2)
+        self.assertAlmostEqual(sum(w1.values()), 1.0, places=2)
+
+    def test_lag_is_the_vintage_value_lag_hours_before_the_target(self):
+        w, _ = self.config("tbilisi", lags=(12,))
+        cut, tgt = T.plan(self.series, "day_ahead", str(self.series.dates[450].date()), str(self.series.dates[450].date()))
+        f = D.features(self.series, cut, tgt, w)
+        np.testing.assert_allclose(f.temp_lag12.to_numpy(), self.temps["tbilisi"][tgt - 12])
