@@ -116,6 +116,51 @@ def today_traces(frame, da_days, today, ka=True):
     return traces
 
 
+CURRENT_HOUR_FRESH_MINUTES = 15   # newest live slot must be at most this old for a current-hour marker
+
+
+def current_hour(live_hours, frame, now, latest_slot):
+    """The live bucket of the hour in progress now (Asia/Tbilisi) when it is still INCOMPLETE and
+    the feed is fresh: (hour start, mean of the slots present, slots present). Display only; never
+    stored, scored or treated as an hourly fact (ported from #58).
+    `now` must be timezone-aware. Suppressed (None) when the feed's newest slot is absent or older
+    than CURRENT_HOUR_FRESH_MINUTES, when the bucket is not the current hour, when it is complete,
+    or when that hour is already stored as complete."""
+    from src.live import TBILISI
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
+    local = now.astimezone(TBILISI).replace(tzinfo=None)
+    if not latest_slot:
+        return None
+    # latest_slot: a naive Asia/Tbilisi slot key "YYYY-MM-DDTHH:MM" (src.live.slot_key), as in hourly
+    latest = datetime.fromisoformat(str(latest_slot)[:16])
+    if latest.tzinfo is not None:
+        latest = latest.astimezone(TBILISI).replace(tzinfo=None)
+    age = (local - latest).total_seconds() / 60
+    if not 0 <= age <= CURRENT_HOUR_FRESH_MINUTES:
+        return None
+    # The current hour is the clock hour containing `now`: [start, start + 1 h), label start.hour + 1.
+    # Live buckets use the experimental "end" slot grouping (src/live/hourly.expected_slots):
+    # label h holds the naive Tbilisi slot keys (h-1):03 .. h:00, so the :00 slot closes the
+    # PREVIOUS label. The marker therefore needs the newest slot to fall inside the current
+    # bucket (start < latest_slot <= now); at exactly :00 no such slot exists yet and the marker
+    # is suppressed rather than relabelling the previous, possibly incomplete, bucket.
+    start = local.replace(minute=0, second=0, microsecond=0)
+    if not start < latest <= local:
+        return None
+    day, label = start.date().isoformat(), start.hour + 1
+    for h in live_hours or []:
+        if h.get("date") != day or h.get("hour_label") != label:
+            continue
+        if h.get("complete"):
+            return None
+        if frame is not None and not frame.empty and \
+                frame[(frame.date == day) & (frame.hour == label)].actual.notna().any():
+            return None
+        return pd.Timestamp(start), h["mean"], h["slots"]
+    return None
+
+
 def today_chart(ctx):
     """Today's actual and today's and tomorrow's GSE plan, full width."""
     ka, today = ctx.ka, _today()
@@ -132,6 +177,14 @@ def today_chart(ctx):
         fig.add_scatter(x=x, y=[direct[h] for h in sorted(direct)], mode="lines+markers",
                         name=T(ka, "ფაქტი, პირდაპირ სსე-დან (არქივში ჯერ არ არის)", "Actual, direct from GSE (not yet archived)"),
                         line=dict(color=WHITE, width=2, dash="dash"), marker=dict(size=6))
+    from src.live import TBILISI
+    live = ctx.live or {}
+    cur = current_hour(live.get("hours"), frame, datetime.now(TBILISI), live.get("latest_slot"))
+    if cur:
+        x, y, n = cur
+        fig.add_scatter(x=[x], y=[y], mode="markers", marker=dict(color=WHITE, size=10, symbol="circle-open"),
+                        name=T(ka, f"მიმდინარე საათი, არასრული ({n}/20, შუალედური საშუალო)",
+                               f"Current hour, incomplete ({n}/20, interim mean)"))
     fig.update_yaxes(title_text=unit_label(ka))
     chart(style(fig, T(ka, "დღეს და ხვალ", "Today and tomorrow"), 340), "sv_today")
 
