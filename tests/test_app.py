@@ -56,7 +56,7 @@ class Dashboard(unittest.TestCase):
         app = self.run_app(english=True)
         text = " ".join(m.value for m in app.sidebar.markdown) + " ".join(c.value for c in app.sidebar.caption)
         for expected in ("A · GSE (official, primary)", "B · Pipeworx (reserve, third party)", "2026-12-05 14:00",
-                         "2026-12-05 13:57", "Actual data lag", "47/50", "UNCONFIRMED"):
+                         "2026-12-05 13:57", "Actual data lag", "47/50", "slot-to-hour grouping is experimental"):
             self.assertIn(expected, text)
 
     def test_channel_panel_is_hidden_before_the_viewer_gate(self):

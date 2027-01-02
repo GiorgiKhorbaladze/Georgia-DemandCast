@@ -1,10 +1,12 @@
 """Historical demand analytics on the validated hourly archive (experimental).
 
 Methodological status, repeated in every output:
-- UNIT UNCONFIRMED: values are summed and averaged exactly as stored; no unit is
-  assigned. "Sum" is the sum of hourly source values, not a confirmed energy total.
-- HOUR LABELS 1-24 are source labels; the interval convention is UNCONFIRMED, so
-  no clock timestamps are built.
+- UNITS (owner decision, docs/Source-Discovery.md section 4b): hourly values are MW, used
+  exactly as stored. "Sum" is the sum of the observed hourly values of a day: it equals MWh
+  only for a day with all 24 hours present and is otherwise not an energy total.
+- HOUR LABELS 1-24: label h = GSE index h-1, the hour starting at (h-1):00 Asia/Tbilisi
+  (owner rule). Labels are still kept as source labels here; no clock timestamps are built.
+- Series composition and GSE QUALITY code meanings are UNCONFIRMED.
 - DAY TYPES: weekday = Monday-Friday, weekend = Saturday-Sunday, from the calendar
   only. Public holidays are applied only with --holidays bundled, which uses the
   owner-confirmed list in src/calendar_ge.py; every output names it.
@@ -28,8 +30,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SEASONS = {12: "DJF", 1: "DJF", 2: "DJF", 3: "MAM", 4: "MAM", 5: "MAM",
            6: "JJA", 7: "JJA", 8: "JJA", 9: "SON", 10: "SON", 11: "SON"}
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-STATUS = ("UNIT UNCONFIRMED; hour labels 1-24 are source labels (interval convention "
-          "UNCONFIRMED); weekend = Sat-Sun; public holidays not applied")
+STATUS = ("MW hourly values as stored (owner-specified unit); daily sum = MWh only for complete days; "
+          "hour label h = hour starting (h-1):00 Asia/Tbilisi (owner rule); series composition UNCONFIRMED; "
+          "weekend = Sat-Sun; public holidays not applied")
 
 
 def prepare(frame, holidays=()):
@@ -175,7 +178,7 @@ def daily(data):
 
 def peak_timing(days, column="peak_hour_label"):
     """How often the daily peak (or minimum) falls on each hour label, by month.
-    Ties take the first hour label in the day. Interval convention UNCONFIRMED."""
+    Ties take the first hour label in the day. Label h = the hour starting (h-1):00 (owner rule)."""
     return days.pivot_table(index="month", columns=column, values="sum", aggfunc="size", fill_value=0)
 
 

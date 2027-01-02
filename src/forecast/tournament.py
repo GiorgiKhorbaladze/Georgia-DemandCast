@@ -9,12 +9,12 @@ weather inputs come from Open-Meteo `previous_runs` vintages (approximate run ti
 Periods are defined by TARGET time: validation = targets in 2024, test = targets in 2025.
 Hyperparameters are fixed in code before any run; nothing is tuned on either period.
 
-Horizons (hour labels are source labels; interval convention UNCONFIRMED):
+Horizons (hour labels are source labels; label h = the hour starting (h-1):00 Asia/Tbilisi, owner rule):
 - rolling24: cutoff every hour, targets the next 24 hours;
 - day_ahead: cutoff at hour label 12 of D-1 (minus latency), targets the 24 hours of D;
 - d7: cutoff at the end of D-1, targets D .. D+6 hourly;
 - d30: cutoff at the end of D-1 every 7th day, targets the next 30 days hourly;
-- m12: monthly sums of source values (unit UNCONFIRMED), cutoff at a month end, months 1-12 ahead.
+- m12: monthly sums of hourly MW values (MWh only for complete months), cutoff at a month end, months 1-12 ahead.
 Metrics: MAE, RMSE, WAPE, bias (forecast - actual), and per target day the daily peak
 magnitude error and the peak timing error (hours between the hour labels of the maxima).
 """
@@ -43,7 +43,8 @@ TREATMENTS = ("A", "B", "C", "D")
 DOWN_WEIGHT = 0.1
 MIN_HISTORY = 5 * 168  # positions before the first usable cutoff
 STATUS = ("HISTORICAL BACKTEST (simulated cutoffs; actuals assumed available after `latency` hours); "
-          "unit UNCONFIRMED; hour labels are source labels (interval convention UNCONFIRMED)")
+          "MW hourly values as stored (owner-specified); hour label h = hour starting (h-1):00 Asia/Tbilisi "
+          "(owner rule); series composition UNCONFIRMED")
 
 
 @dataclass

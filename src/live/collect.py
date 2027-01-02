@@ -273,7 +273,7 @@ def write_status(path, channels):
             info["last_success_utc"] = old.get("last_success_utc", "")
             info.setdefault("latest_actual_slot", old.get("latest_actual_slot", ""))
     status = {"updated_utc": utcnow(), "priority": ["gse", "pipeworx"], "channels": channels,
-              "notes": "Slot times are Tbilisi local (UTC+4). Unit and interval convention UNCONFIRMED."}
+              "notes": "Slot times are Tbilisi local (UTC+4). Values in MW as published (owner-specified unit); the 3-minute slot-to-hour grouping is experimental."}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(status, indent=2, ensure_ascii=False))
     return status

@@ -7,7 +7,7 @@ from plotly.subplots import make_subplots
 NAVY, PANEL, TEAL, TEXT = "#0B1728", "#14263B", "#42C9CA", "#E8EEF5"
 COLORS = ["#42C9CA", "#F2A65A", "#8FB8FF", "#E46F8A", "#B9E07A", "#C9A2FF", "#F5D76E"]
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-UNIT = "value (unit UNCONFIRMED)"
+UNIT = "MW (hourly value, as stored)"
 
 
 def _style(fig, title, height=420):
