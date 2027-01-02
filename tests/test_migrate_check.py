@@ -54,6 +54,66 @@ class Database(unittest.TestCase):
         self.assertEqual(r["missing_required"], ["001", "002", "003", "004", "005", "008"])
         self.assertTrue(all(str(v).startswith("unavailable") for v in r["health"].values()))
 
+    def test_008_is_verified_by_body_not_by_a_text_marker(self):
+        self.apply("001", "002", "003", "004", "005")
+        r = self.status()
+        self.assertEqual(next(m for m in r["migrations"] if m["id"] == "008")["guard"], "1200")
+        # false positive of the old substring check: the old 12:00 logic with the new message text
+        c = self.pg.connect(DSN, autocommit=True)
+        body = migrate_check.file_body("db/001_schema.sql").replace(
+            "issued_after_decision_time (D-1 12:00 Tbilisi, EXPERIMENTAL)", "issued_after_decision_time (D-1 17:00 Tbilisi)")
+        self.assertIn("D-1 17:00 Tbilisi", body)
+        c.execute("CREATE OR REPLACE FUNCTION demandcast.issue_forecast(batch jsonb) RETURNS uuid LANGUAGE plpgsql "
+                  "SECURITY DEFINER SET search_path = pg_catalog, demandcast, pg_temp AS $body$" + body + "$body$")
+        c.close()
+        r = self.status()
+        m8 = next(m for m in r["migrations"] if m["id"] == "008")
+        self.assertEqual((m8["guard"], m8["applied"]), ("altered", False))
+        self.assertIn("ALTERED", migrate_check.render(r))
+        self.apply("008")
+        m8 = next(m for m in self.status()["migrations"] if m["id"] == "008")
+        self.assertEqual((m8["guard"], m8["applied"]), ("1700", True))
+
+    def test_other_overload_is_ignored(self):
+        self.apply("001", "002", "003", "004", "005")
+        c = self.pg.connect(DSN, autocommit=True)
+        c.execute("CREATE FUNCTION demandcast.issue_forecast(x text) RETURNS text LANGUAGE sql AS $$ SELECT 'D-1 17:00 Tbilisi' $$")
+        c.close()
+        self.assertEqual(next(m for m in self.status()["migrations"] if m["id"] == "008")["guard"], "1200")
+
+    def test_health_failure_stays_read_only_and_is_not_a_pass(self):
+        self.apply("001", "002", "003", "004", "005", "008")
+        c = self.pg.connect(DSN, autocommit=True)
+        c.execute("DROP ROLE IF EXISTS mc_probe")
+        c.execute("CREATE ROLE mc_probe")
+        c.execute("GRANT USAGE ON SCHEMA demandcast TO mc_probe")    # catalog readable, tables not
+        c.close()
+        c = self.pg.connect(DSN)
+        c.execute("SET ROLE mc_probe")
+        c.commit()
+        try:
+            r = migrate_check.check(c)
+        finally:
+            c.close()
+        self.assertTrue(r["schema_ok"])
+        self.assertFalse(r["health_ok"])
+        self.assertEqual(len(r["health_unavailable"]), 3)
+        self.assertTrue(r["read_only"])                             # still read-only after the failures
+        self.assertIn("UNAVAILABLE", migrate_check.render(r))
+        c = self.pg.connect(DSN, autocommit=True)
+        c.execute("DROP OWNED BY mc_probe")
+        c.execute("DROP ROLE mc_probe")
+        c.close()
+
+    def test_exit_codes(self):
+        from unittest import mock
+        base = {"migrations": [], "health": {}, "health_unavailable": [], "missing_required": [],
+                "schema_ok": True, "health_ok": True}
+        for state, code in (({}, 0), ({"schema_ok": False}, 2), ({"health_ok": False}, 3)):
+            with mock.patch.object(migrate_check, "check", return_value=dict(base, **state)), \
+                    mock.patch("psycopg.connect"):
+                self.assertEqual(migrate_check.main(["--dsn", "x"]), code)
+
     def test_check_writes_nothing(self):
         self.apply("001", "002", "003", "004", "005", "008")
         c = self.pg.connect(DSN)
