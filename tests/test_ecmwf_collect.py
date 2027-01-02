@@ -137,6 +137,7 @@ class Isolation(unittest.TestCase):
     def test_only_the_gated_workflow_runs_the_collector(self):
         users = [p for p in list((ROOT / "src").rglob("*.py")) + list((ROOT / ".github/workflows").glob("*.yml"))
                  if "ecmwf_collect" in p.read_text().replace("test_ecmwf_collect", "")
+                 .replace("[ -f src/weather/ecmwf_collect.py ]", "")   # ci.yml: existence check, runs nothing
                  and p.name != "ecmwf_collect.py"]
         self.assertEqual([p.name for p in users], ["ecmwf-collect.yml"])
         for p in (ROOT / "src").rglob("*.py"):                  # no model or app reads the vintage table
@@ -151,6 +152,21 @@ class Isolation(unittest.TestCase):
             self.assertTrue(reads_vintages(bad), bad)
 
 
+def ci_step_script(name_part):
+    """The `run: |` block of the ci.yml step whose name contains name_part (no YAML dependency)."""
+    lines = (ROOT / ".github/workflows/ci.yml").read_text().splitlines()
+    i = next(k for k, l in enumerate(lines) if l.strip().startswith("- name:") and name_part in l)
+    j = next(k for k in range(i + 1, len(lines)) if lines[k].strip() == "run: |")
+    indent = len(lines[j]) - len(lines[j].lstrip())
+    body = []
+    for l in lines[j + 1:]:
+        if l.strip() and len(l) - len(l.lstrip()) <= indent:
+            break
+        body.append(l)
+    width = min(len(l) - len(l.lstrip()) for l in body if l.strip())
+    return "\n".join(l[width:] for l in body) + "\n"
+
+
 CATALOG_ONLY = ("to_regclass('demandcast.ecmwf_vintages')", "db/007_ecmwf_vintages.sql")
 
 
@@ -163,6 +179,35 @@ def reads_vintages(text):
 
 
 class Workflow(unittest.TestCase):
+    def run_ci_step(self, files):
+        """Execute the real PostgreSQL-job step text with a `python` stub that records its argv, in a
+        scratch tree holding only `files`; returns (exit code, recorded unittest invocations)."""
+        import subprocess, tempfile
+        step = ci_step_script("ECMWF")
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            for f in files:
+                (d / f).parent.mkdir(parents=True, exist_ok=True)
+                (d / f).write_text("")
+            (d / "bin").mkdir()
+            (d / "bin/python").write_text('#!/bin/sh\necho "$@" >> "$LOG"\n')
+            (d / "bin/python").chmod(0o755)
+            env = {"PATH": f"{d}/bin:/usr/bin:/bin", "LOG": str(d / "log")}
+            rc = subprocess.run(["bash", "-e", "-c", step], cwd=d, env=env, capture_output=True).returncode
+            log = (d / "log").read_text().splitlines() if (d / "log").exists() else []
+        return rc, log
+
+    def test_ci_invokes_the_collector_database_tests_exactly_once(self):
+        both = ["tests/test_ecmwf_store.py", "tests/test_ecmwf_collect.py", "src/weather/ecmwf_collect.py"]
+        rc, log = self.run_ci_step(both)
+        self.assertEqual(rc, 0)
+        self.assertEqual(sum("tests.test_ecmwf_collect" in line.split() for line in log), 1, log)
+        self.assertEqual(sum("tests.test_ecmwf_store" in line.split() for line in log), 1, log)
+        rc, log = self.run_ci_step(both[:1] + both[2:])              # collector without its tests: fail
+        self.assertNotEqual(rc, 0)
+        rc, log = self.run_ci_step([])                                # branch without the collector: skip cleanly
+        self.assertEqual((rc, log), (0, []))
+
     def test_gated_scheduled_and_dispatchable(self):
         text = (ROOT / ".github/workflows/ecmwf-collect.yml").read_text()
         self.assertIn("if: vars.ECMWF_COLLECT_APPROVED == 'true'", text)
