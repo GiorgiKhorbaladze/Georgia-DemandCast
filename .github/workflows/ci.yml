@@ -24,7 +24,12 @@ jobs:
         options: --health-cmd pg_isready --health-interval 5s --health-retries 10
     env:
       DEMANDCAST_TEST_PG_DSN: postgresql://postgres:ci-only-synthetic@localhost:5432/postgres
+      DEMANDCAST_REQUIRE_FAKETIME: "1"
     steps:
+      - name: libfaketime and PostgreSQL server binaries for the fixed-clock guard test
+        run: |
+          sudo apt-get install -y -q faketime || (sudo apt-get update -q && sudo apt-get install -y -q faketime)
+          ls /usr/lib/postgresql/*/bin/pg_ctl || sudo apt-get install -y -q postgresql
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -43,7 +48,7 @@ jobs:
           fi
       - name: Run PostgreSQL tests, including optional PR integration modules
         run: |
-          python -m unittest tests.test_pgstore tests.test_pg_chain tests.test_ops_chain tests.test_loop_pg tests.test_migrate_check -v
+          python -m unittest tests.test_pgstore tests.test_pg_chain tests.test_ops_chain tests.test_loop_pg tests.test_migrate_check tests.test_da_versions_pg tests.test_da_versions_issue_pg tests.test_da_real_guard_pg -v
           for module in tests.test_reconcile tests.test_provisional_sync; do
             path="$(printf '%s' "$module" | tr '.' '/').py"
             if [ -f "$path" ]; then

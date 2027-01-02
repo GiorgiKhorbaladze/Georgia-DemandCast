@@ -92,8 +92,8 @@ Yes as a **comparison benchmark**, not as ground truth, and only under condition
 
 | Condition | Why |
 |---|---|
-| Archive each file at first sight with download time, `Last-Modified`, ETag and SHA-256, and keep later versions | Files are overwritten; scoring must use the version available at our own issue time |
-| Score on the same issue-time basis as our models (e.g. information available by 12:00 Tbilisi on D-1) | GSE issues around 16:00-18:30 Tbilisi on D-1 and on Fridays for three days; a later issue is an information advantage |
+| Archive each file at first sight with download time, `Last-Modified`, ETag and SHA-256, and keep later versions | Files are overwritten; scoring uses the GSE version received by D-1 17:00 (default, owner-approved 2027-01-02) or, optionally, by our own issue time |
+| Score on the same decision basis as our models: our final version issued by D-1 17:00:00 Tbilisi against GSE's latest version received by that same instant (owner-approved 2027-01-02; a 12:00 variant is kept only as a labelled legacy comparison) | GSE issues around 16:00-18:30 Tbilisi on D-1 and on Fridays for three days; a later issue is an information advantage |
 | Score against one agreed actual series | The owner hourly series and the 3-minute balance figure are not yet shown to be the same quantity or unit |
 | Keep QUALITY flags of the 3-minute actuals; report hours with no `ACT` input separately | The consumption figure was never `ACT` on the day checked |
 | Treat 2026-04-23 onward as the only overlap; there is none with the 2021-2025 owner series | No historical backtest of the GSE forecast is possible now |

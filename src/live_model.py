@@ -66,6 +66,16 @@ def values(hours, grid, now_local):
     return out, recent[0]
 
 
+DA_DONE = ("SELECT 1 FROM forecast_batches b JOIN forecast_values v ON v.run_id = b.run_id AND v.position = 0 "
+           "WHERE b.horizon = 'day_ahead' AND b.model = %s AND b.input_cutoff = %s AND split_part(v.target, '/', 1) = %s")
+
+
+def data_cutoff(newest):
+    """Cutoff label of the newest complete input hour (local naive hour START -> 'YYYY-MM-DD/label')."""
+    day, label = key(newest)
+    return f"{day}/{label}"
+
+
 def run(conn, model=MODEL, predict=values, prefix="live-v1", days_back=9):
     """Issue one batch per horizon when due; returns the run ids. All-or-nothing per horizon.
     `predict(hours, grid, now_local)` returns (values, newest hour start) or (None, None)."""
@@ -85,17 +95,28 @@ def run(conn, model=MODEL, predict=values, prefix="live-v1", days_back=9):
             boundary = local.replace(minute=0, second=0, microsecond=0)
             if horizon == "day_ahead":
                 boundary = boundary.replace(hour=0)
-            done = conn.execute("SELECT 1 FROM forecast_batches WHERE horizon=%s AND model=%s AND "
-                                "(input_cutoff=%s OR issued_at >= %s)",
-                                (horizon, model, cut, boundary.replace(tzinfo=TBILISI))).fetchone()
-            if done:
-                continue
+            if horizon != "day_ahead":
+                done = conn.execute("SELECT 1 FROM forecast_batches WHERE horizon=%s AND model=%s AND "
+                                    "(input_cutoff=%s OR issued_at >= %s)",
+                                    (horizon, model, cut, boundary.replace(tzinfo=TBILISI))).fetchone()
+                if done:
+                    continue
             # a predictor flagged `uses_records` also gets the raw 3-minute records and the DB clock
             vals, newest = (predict(hours, grid, local, records=records, now=now)
                             if getattr(predict, "uses_records", False) else predict(hours, grid, local))
             if vals is None:
                 print(f"::notice::{model} {horizon}: skipped, live hours incomplete")
                 continue
+            if horizon == "day_ahead":
+                # Fixed Day-Ahead grid, but the input cutoff is the newest complete hour that ACTUALLY
+                # arrived (the predictor's newest input), never the wall-clock hour: delayed actuals
+                # cannot be stored as a later cutoff, and once they arrive a new version is issued.
+                # Dedupe after that check, per model, data cutoff and target day; all versions kept.
+                cut = data_cutoff(newest)
+                target_day = grid[0][0].split("/")[0]
+                done = conn.execute(DA_DONE, (model, cut, target_day)).fetchone()
+                if done:
+                    continue
             version = f"{prefix}/{newest:%Y-%m-%dT%H:00}"
             batch = [{"target": t, "timing": k, "value": v} for (t, k), v in zip(grid, vals, strict=True)]
             run_id = issue_one(conn, model, version, horizon, cut, batch)
