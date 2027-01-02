@@ -36,6 +36,7 @@ database; run the check.
 | 005 `collector_status` | #64 heartbeat (merged) | yes | adds `collector_runs` | `DROP TABLE demandcast.collector_runs;` (the collector then skips the heartbeat) |
 | 007 `ecmwf_vintages` | collector #77, candidate #75 | yes | adds an append-only table, RLS, grants | only while empty: `DROP TABLE demandcast.ecmwf_vintages CASCADE;` |
 | **008 `da_decision_1700`** | **Day-Ahead issuance now** | yes | replaces `issue_forecast(jsonb)`: guard D-1 12:00 becomes D-1 17:00 (inclusive); also recreates `storage_report` (definition identical to db/001) and re-asserts the grants on `issue_forecast` (REVOKE from PUBLIC, EXECUTE to `demandcast_ingest`) | re-run only the `issue_forecast` definition and its grants from `db/001_schema.sql` (not the whole file) |
+| 010 `rls_owner_tables` | defense in depth (optional) | yes | RLS on `final_mappings` (no policy: owner only, as its grants) and `collector_runs` (SELECT ingest/app, INSERT ingest, as the 005 grants); fails closed before any change on an unexpected policy, FORCE RLS or grant drift, and verifies the exact end state | see "010: apply and rollback" below; never a blanket disable |
 | 009 (in #76, not on main) | provenance | yes | adds a table, functions, a view | not yet on main |
 
 There is no `006` on `main` (it belongs to #67).
@@ -108,6 +109,29 @@ Timing after 008: the live sync is scheduled hourly (`17 * * * *`), but GitHub r
 between 2027-01-01 08:15 and 2027-01-02 11:27 UTC (gaps of 4-8 hours). A delayed or skipped schedule
 can miss the 17:00 window for a day; #79 adds a second issuer inside the 5-minute GSE loop. This is a
 known limitation, not a guarantee of daily issuance.
+
+## 010: apply and rollback
+
+1. **Capture the pre-state.** Run "Schema check (read-only)" and keep the output.
+   - The 010 line must read `not applied (optional)`; that is state *missing*: both tables have RLS off and no policy.
+   - Any ALTERED state: stop, and do not apply.
+2. **Apply** `db/010_rls_owner_tables.sql` as the owner in ONE transaction (SQL editor: `BEGIN;`, the whole file, `COMMIT;`).
+   - Every check raises before any change if the start state is unexpected, so a failed run leaves the pre-state.
+   - The end state is verified exactly.
+3. **Check again.** The 010 line must read `applied`.
+   - ALTERED makes the check exit 2; a correct 010 does not.
+4. **Rollback**, only if the captured pre-state in step 1 was *missing* (it always is when step 1 passed), in one transaction:
+   ```
+   BEGIN;
+   DROP POLICY IF EXISTS collector_runs_read ON demandcast.collector_runs;
+   DROP POLICY IF EXISTS collector_runs_insert ON demandcast.collector_runs;
+   ALTER TABLE demandcast.collector_runs DISABLE ROW LEVEL SECURITY;
+   ALTER TABLE demandcast.final_mappings DISABLE ROW LEVEL SECURITY;
+   COMMIT;
+   ```
+   This restores exactly the captured state.
+   - If the pre-state already had RLS or policies (the check then read `applied` before step 2), 010 changed nothing and there is nothing to roll back. Do not disable.
+   - Grants are never changed by 010 or by this rollback.
 
 ## What this page does not cover
 - Secrets, variables and `ECMWF_COLLECT_APPROVED` (see docs/Weather.md and #77).

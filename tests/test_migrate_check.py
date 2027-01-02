@@ -47,6 +47,8 @@ class Database(unittest.TestCase):
         self.assertEqual(r["missing_required"], [])
         self.assertFalse(next(m for m in r["migrations"] if m["id"] == "007")["applied"])   # optional
         self.apply("007")
+        self.assertFalse(next(m for m in self.status()["migrations"] if m["id"] == "010")["applied"])   # optional
+        self.apply("010")
         self.assertTrue(all(m["applied"] for m in self.status()["migrations"]))
 
     def test_empty_database_reports_all_missing_and_health_unavailable(self):

@@ -35,6 +35,7 @@ MIGRATIONS = [
     ("005", "db/005_collector_status.sql", True, "SELECT to_regclass('demandcast.collector_runs') IS NOT NULL"),
     ("007", "db/007_ecmwf_vintages.sql", False, "SELECT to_regclass('demandcast.ecmwf_vintages') IS NOT NULL"),
     ("008", "db/008_da_decision_1700.sql", True, None),        # functional check: see guard_state()
+    ("010", "db/010_rls_owner_tables.sql", False, None),       # exact check: see rls_state()
 ]
 ISSUE_FN_BODY = "SELECT prosrc FROM pg_proc WHERE oid = to_regprocedure('demandcast.issue_forecast(jsonb)')"
 
@@ -119,6 +120,33 @@ HEALTH = {
 }
 
 
+RLS_Q = """
+SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity,
+       coalesce((SELECT json_agg(json_build_array(p.policyname, p.cmd, p.permissive,
+                  (SELECT array_agg(r ORDER BY r) FROM unnest(p.roles) r), p.qual, p.with_check) ORDER BY p.policyname)
+                 FROM pg_policies p WHERE p.schemaname = 'demandcast' AND p.tablename = c.relname), '[]')
+FROM pg_class c WHERE c.oid IN (to_regclass('demandcast.final_mappings'), to_regclass('demandcast.collector_runs'))
+ORDER BY 1"""
+RLS_EXPECTED = [
+    ["collector_runs", True, False, [["collector_runs_insert", "INSERT", "PERMISSIVE", ["demandcast_ingest"], None, "true"],
+                                     ["collector_runs_read", "SELECT", "PERMISSIVE", ["demandcast_app", "demandcast_ingest"], "true", None]]],
+    ["final_mappings", True, False, []],
+]
+
+
+def rls_state(rows):
+    """'applied' (exactly the 010 state), 'missing' (both tables without RLS and policies),
+    'absent' (004/005 tables not there) or 'altered' (anything else: fail closed)."""
+    got = [[r[0], r[1], r[2], r[3]] for r in rows]
+    if len(got) < 2:
+        return "absent"
+    if got == RLS_EXPECTED:
+        return "applied"
+    if all(not r[1] and not r[2] and r[3] == [] for r in got):
+        return "missing"
+    return "altered"
+
+
 def _query(conn, q):
     """One query in its own savepoint inside the single READ ONLY transaction: a failure (missing
     table, no privilege) rolls back only the savepoint, so later queries stay read-only."""
@@ -133,7 +161,11 @@ def check(conn):
         for mid, path, required, q in MIGRATIONS:
             row = {"id": mid, "file": path, "required": required}
             try:
-                if q is None:
+                if q is None and mid == "010":
+                    with conn.transaction():
+                        row["rls"] = rls_state(conn.execute(RLS_Q).fetchall())
+                    row["applied"] = row["rls"] == "applied"
+                elif q is None:
                     row["guard"] = guard_state(_query(conn, ISSUE_FN_BODY))
                     row["applied"] = row["guard"] == "1700"
                 else:
@@ -152,7 +184,8 @@ def check(conn):
     finally:
         conn.rollback()                                                   # read-only: never commit
     out["missing_required"] = [m["id"] for m in out["migrations"] if m["required"] and not m["applied"]]
-    out["schema_ok"] = not out["missing_required"]
+    out["altered"] = [m["id"] for m in out["migrations"] if m.get("rls") == "altered" or m.get("guard") == "altered"]
+    out["schema_ok"] = not out["missing_required"] and not out["altered"]
     got = {m["id"]: m["applied"] for m in out["migrations"]}
     out["day_ahead_missing"] = [i for i in DAY_AHEAD_PREREQS if not got.get(i)]
     out["day_ahead_ready"] = not out["day_ahead_missing"]
@@ -168,6 +201,8 @@ def render(r):
             flag += {"1700": " (issue_forecast body = db/008)", "1200": " (old D-1 12:00 guard of db/001)",
                      "altered": " (issue_forecast body matches neither db/001 nor db/008: ALTERED)",
                      "absent": " (issue_forecast(jsonb) not found)"}[m["guard"]]
+        if m.get("rls") == "altered":
+            flag += " (RLS or policies differ from the exact 010 state: ALTERED)"
         if "error" in m:
             flag += f" (check failed: {m['error']})"
         lines.append(f"  {m['id']}  {m['file']:<30} {flag}")
