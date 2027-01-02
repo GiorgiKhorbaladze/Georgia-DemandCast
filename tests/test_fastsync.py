@@ -34,7 +34,7 @@ class Window(unittest.TestCase):
         moments, capped = fastsync.window("2026-12-29T04:00", LATEST)
         self.assertTrue(capped)
         self.assertEqual(len(moments), fastsync.MAX_SLOTS)
-        self.assertEqual(slot_key(moments[-1]), "2026-12-29T12:36")     # newest kept
+        self.assertEqual(slot_key(moments[0]), "2026-12-29T03:48")      # oldest first (#63): contiguous advance
 
     def test_first_run_last_hour_only(self):
         moments, _ = fastsync.window(None, LATEST)
@@ -167,7 +167,37 @@ class Display(unittest.TestCase):
             simple.store_freshness(ctx)
         self.assertTrue(err.called)
         self.assertIn("05:48", err.call_args[0][0])
-        self.assertFalse(cap.called)
+        # only the separate collector-heartbeat line is a caption, never the stale archive status
+        self.assertEqual([c[0][0] for c in cap.call_args_list],
+                         ["Collector last successful cycle: not recorded (db/005 not applied)"])
+
+    def test_heartbeat_shown_apart_from_slot_receipt(self):
+        import src.dashboard.simple as simple
+        ok = datetime(2026, 12, 30, 4, 50, tzinfo=timezone.utc)
+        last = datetime(2026, 12, 30, 4, 55, tzinfo=timezone.utc)
+        self.assertEqual(simple.collector_text(False, (ok, last)),
+                         "Collector last successful cycle 08:50 · last recorded cycle 08:55")
+        self.assertIn("-", simple.collector_text(False, (None, last)))
+        self.assertEqual(simple.collector_text(False, ("error", "InsufficientPrivilege")),
+                         "Collector status could not be read (InsufficientPrivilege)")
+
+    def test_empty_store_still_shows_collector(self):
+        from unittest import mock
+        import src.dashboard.simple as simple
+        ok = datetime(2026, 12, 30, 4, 50, tzinfo=timezone.utc)
+        with mock.patch.object(simple, "cached_checkpoint", return_value=(None, None, 0, (ok, ok))), \
+             mock.patch.object(simple.st, "caption") as cap:
+            simple.store_freshness(mock.Mock(ka=False, dsn="x"))
+        self.assertIn("08:50", cap.call_args[0][0])
+
+    def test_heartbeat_error_kinds(self):
+        from unittest import mock
+        class E(Exception):
+            def __init__(self, state): self.sqlstate = state
+        for state, expected in (("42P01", None), ("42501", ("error", "E"))):
+            conn = mock.Mock()
+            conn.execute.side_effect = E(state)
+            self.assertEqual(fastsync.heartbeat(conn), expected)
 
 
 class Loop(unittest.TestCase):
@@ -236,3 +266,64 @@ class LoopSerialization(unittest.TestCase):
         t = self.text()
         step = t[t.index("- name: Start the next loop"):]
         self.assertIn("!cancelled()", step.splitlines()[1])
+
+
+class Refill(unittest.TestCase):
+    def test_known_holes_fetched_with_window(self):
+        import tempfile, os
+        from tests.test_live import FakeHTTP
+        now = datetime(2026, 12, 29, 12, 40)
+        with tempfile.TemporaryDirectory() as d:
+            report = fastsync.run("2026-12-29T12:30", os.path.join(d, "s.sqlite"), http=FakeHTTP(now), now=now,
+                                  missing=["2026-12-29T10:03", "2026-12-29T10:06"])
+        self.assertEqual(report["holes_refetched"], 2)
+        self.assertEqual(report["window"]["first"], "2026-12-29T10:03")
+
+
+class HoleRotation(unittest.TestCase):
+    def test_permanent_old_holes_do_not_starve_newer_ones(self):
+        missing = [f"h{i:03d}" for i in range(100)]          # 100 holes, 40 per cycle
+        seen = set()
+        for n in range(3):
+            batch = fastsync.hole_batch(missing, n)
+            self.assertLessEqual(len(batch), fastsync.MAX_HOLE_SLOTS)
+            seen |= set(batch)
+        self.assertEqual(seen, set(missing))                 # every hole within ceil(100/40) cycles
+
+    def test_small_list_unchanged(self):
+        self.assertEqual(fastsync.hole_batch(["a", "b"], 7), ["a", "b"])
+
+
+class HoleRotationBound(unittest.TestCase):
+    """Actual bound (gse-loop.yml: 295 min at 300 s = ~59 cycles per run; holes() <= 24 h = 480
+    slots; 40 per cycle). The cycle number restarts at 0 in every run, yet one run covers a full
+    stable hole list in ceil(480/40) = 12 cycles, so a restart does not starve. Modelled with the
+    24 h window moving 5/3 slots per cycle and three consecutive runs, every slot permanently
+    missing is retried. Only runs repeatedly cut short below ~12 cycles could leave slots untried."""
+    def test_worst_case_all_slots_missing_moving_window_restarts(self):
+        cycles_per_run, window, attempted, k = 59, 24 * 20, set(), 0
+        for _run in range(3):
+            for n in range(cycles_per_run):                    # n restarts each run
+                hi = int(k * 5 / 3) + window
+                attempted |= set(fastsync.hole_batch(list(range(hi - window, hi)), n))
+                k += 1
+        middle = range(int(cycles_per_run * 5 / 3) + window, int(2 * cycles_per_run * 5 / 3) + window)
+        self.assertTrue(all(s in attempted for s in middle))
+        self.assertEqual(-(-window // fastsync.MAX_HOLE_SLOTS), 12)
+
+
+class CycleOk(unittest.TestCase):
+    def test_rules(self):
+        ok = fastsync.cycle_ok
+        self.assertTrue(ok({"latest_slot": "2026-12-30T08:06", "checkpoint_after": "2026-12-30T08:06"}))
+        self.assertFalse(ok({"latest_slot": "2026-12-30T08:06", "checkpoint_after": "2026-12-30T08:03",
+                             "failed": ["2026-12-30T08:06"]}))
+        self.assertFalse(ok({"latest_slot": "2026-12-30T08:06", "checkpoint_after": None}))
+        self.assertFalse(ok({"latest_slot": None, "checkpoint_after": "2026-12-30T08:06"}))
+        self.assertFalse(ok({"latest_slot": "a", "checkpoint_after": "b", "error": "X"}))
+        # refresh of an already-stored latest key failed: archive covers it, cycle still not ok
+        self.assertFalse(ok({"latest_slot": "2026-12-30T08:06", "checkpoint_after": "2026-12-30T08:06",
+                             "failed": ["2026-12-30T08:06"]}))
+        self.assertFalse(ok({"latest_slot": "2026-12-30T08:06", "checkpoint_after": "2026-12-30T08:06", "deferred": 3}))
+        self.assertTrue(ok({"latest_slot": "2026-12-30T08:06", "checkpoint_after": "2026-12-30T08:06",
+                            "failed": ["2026-12-30T07:00"], "deferred": 0}))
