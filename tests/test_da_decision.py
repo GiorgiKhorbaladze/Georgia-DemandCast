@@ -68,9 +68,27 @@ class Callers(unittest.TestCase):
         self.assertIn("interval '17 hours' - interval '4 hours'", (ROOT / "db/008_da_decision_1700.sql").read_text())
         self.assertIn(ROOT / "db/008_da_decision_1700.sql", pgstore.SCHEMA_FILES)
 
-    def test_live_model_window_and_score_rule_match(self):
-        from src import live_model
-        self.assertEqual(live_model.DA_DECISION_HOUR, 17)
+    def test_every_caller_window_is_timestamp_precise(self):
+        from unittest import mock
+        from src import issue, live_nowcast
+        from zoneinfo import ZoneInfo
+        cases = (("07:59:59.999999", False), ("08:00:00", True), ("16:59:59.999999", True), ("17:00:00", True),
+                 ("17:00:00.000001", False), ("17:01:00", False), ("17:59:00", False))
+        for t, inside in cases:
+            local = dt.datetime.fromisoformat(f"2027-01-02T{t}")
+            self.assertEqual(pgstore.in_da_window(local), inside, t)
+            self.assertEqual(pgstore.in_da_window(local.replace(tzinfo=ZoneInfo("Asia/Tbilisi"))), inside, t)
+            self.assertEqual("day_ahead" in issue.horizons(local.replace(tzinfo=ZoneInfo("Asia/Tbilisi"))), inside, t)
+            origin = local.replace(tzinfo=ZoneInfo("Asia/Tbilisi")).astimezone(UTC)
+            with mock.patch("src.compare_live.actuals", return_value={}), \
+                    mock.patch.object(live_nowcast, "slots", return_value={}), \
+                    mock.patch.object(live_nowcast, "forecast", return_value=None) as f:
+                live_nowcast.backtest([], [], [origin])
+            self.assertEqual(any(len(c.args[3]) == 24 and c.args[3][0].hour == 0 for c in f.call_args_list), inside, t)
+        src = (ROOT / "src/live_model.py").read_text()
+        self.assertIn('horizon == "day_ahead" and not pgstore.in_da_window(local)', src)
+        for path in ("src/live_model.py", "src/live_nowcast.py", "src/issue.py"):
+            self.assertNotIn("local.hour < 17", (ROOT / path).read_text(), path)
 
     def test_old_database_guard_skips_only_day_ahead(self):
         import contextlib

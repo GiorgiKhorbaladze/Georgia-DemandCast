@@ -16,7 +16,6 @@ from src.score_live import LIVE
 
 MODEL = "live_week_ratio"
 HORIZONS = ("rolling24", "day_ahead")
-DA_DECISION_HOUR = 17  # issue window 08:00 to before 17:00 Tbilisi; the decision time is D-1 17:00:00 (db/008)
 WEEK = timedelta(hours=168)
 RECENT = 3
 MAX_AGE = 3  # hours: the newest complete hour must have started at most this long before the current hour
@@ -80,7 +79,7 @@ def run(conn, model=MODEL, predict=values, prefix="live-v1", days_back=9):
         records = conn.execute(LIVE, (days[0], end)).fetchall()
         hours = actuals(records, days, now)
         for horizon in HORIZONS:
-            if horizon == "day_ahead" and not 8 <= local.hour < DA_DECISION_HOUR:
+            if horizon == "day_ahead" and not pgstore.in_da_window(local):
                 continue
             cut, grid = pgstore.grid(horizon, now)
             boundary = local.replace(minute=0, second=0, microsecond=0)

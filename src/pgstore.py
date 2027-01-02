@@ -9,6 +9,7 @@ the owner approves a real database (no external transfer is made by this module 
 
 The DSN comes from the environment or a secret, never from Git. Every write is one transaction.
 """
+import datetime as _dt
 import argparse
 import csv
 import hashlib
@@ -116,6 +117,19 @@ def grid(horizon, now_utc, cutoff=None):
     else:
         starts = [base + dt.timedelta(hours=k) for k in range(1, horizon_sizes()[horizon] + 1)]
     return cut, [(f"{s.date()}/{s.hour + 1}", "nowcast" if s <= local else "forecast") for s in starts]
+
+
+DA_OPEN, DA_DECISION = _dt.time(8), _dt.time(17)
+
+
+def in_da_window(local):
+    """Day-Ahead issue window, timestamp-precise: 08:00:00 <= local <= 17:00:00 Tbilisi (naive local
+    or aware, converted). 17:00:00 is inside; 17:00:00.000001 and later are not (db/008 rule)."""
+    import datetime as dt
+    if local.tzinfo is not None:
+        local = local.astimezone(dt.timezone.utc).replace(tzinfo=None) + dt.timedelta(hours=4)
+    day = local.date()
+    return dt.datetime.combine(day, DA_OPEN) <= local <= dt.datetime.combine(day, DA_DECISION)
 
 
 def horizon_sizes():

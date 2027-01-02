@@ -78,7 +78,7 @@ def horizon_values(horizon, grid, days, y):
 
 def horizons(local):
     result = list(pgstore.horizon_sizes())
-    if not 8 <= local.hour < 17:  # Day-Ahead decision time D-1 17:00 Tbilisi (db/008)
+    if not pgstore.in_da_window(local):  # 08:00:00 <= local <= 17:00:00 Tbilisi (db/008)
         result.remove("day_ahead")
     return result
 
