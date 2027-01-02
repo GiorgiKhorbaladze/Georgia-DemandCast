@@ -26,7 +26,9 @@ COLUMNS = ["model", "model_version", "date", "hour", "actual", "demandcast", "gs
 #   preliminary - any later version except the last,
 #   final       - the last version issued at or before D-1 17:00:00 (scored by default).
 # Selection (ISSUED) is by position, so each role has exactly one version per model and target:
-# final = the last (n = total), fallback = the first (n = 1), preliminary = neither. A sole version
+# final = the last (n = total), fallback = the first (n = 1), preliminary = the one just before the
+# final, only where a third version exists (total >= 3, n = total - 1). Other intermediate versions
+# stay stored and visible in VERSIONS but are not scored, so no target hour counts twice. A sole version
 # is selected as BOTH final and fallback, so the fallback score is not biased towards days with
 # several versions. GSE matching: see _match (gse_at).
 VERSIONS = """
@@ -46,7 +48,7 @@ FROM v
 ROLES = ("final", "fallback", "preliminary")
 ISSUED = ("SELECT model, model_version, target, issued_at, run_id, value, input_cutoff, weather_vintage "
           "FROM (" + VERSIONS + ") r WHERE CASE %s WHEN 'final' THEN n = total WHEN 'fallback' THEN n = 1 "
-          "ELSE n > 1 AND n < total END ORDER BY model, target, issued_at, run_id")
+          "ELSE total >= 3 AND n = total - 1 END ORDER BY model, target, issued_at, run_id")
 
 # Only transfer total consumption. Keep all forecast vintages, not a current
 # view; ambiguous equal receipt timestamps fail closed in _latest().

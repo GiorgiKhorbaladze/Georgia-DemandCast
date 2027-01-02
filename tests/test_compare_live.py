@@ -39,8 +39,20 @@ class Matching(unittest.TestCase):
         self.assertEqual(cl.pick_issues(rows, 1)["m", DAY, 10][0], 2.0)
         self.assertEqual(cl.pick_issues(rows, 6)["m", DAY, 10][0], 1.0)
         da = [("m", "v", f"{DAY}/10", stamp(datetime(2026, 3, 9, 11)), 4.0),
-              ("m", "v", f"{DAY}/10", stamp(datetime(2026, 3, 9, 13)), 5.0)]   # after 12:00: not day-ahead
-        self.assertEqual(cl.pick_issues(da, None)["m", DAY, 10][0], 4.0)
+              ("m", "v", f"{DAY}/10", stamp(datetime(2026, 3, 9, 13)), 5.0),
+              ("m", "v", f"{DAY}/10", stamp(datetime(2026, 3, 9, 17)), 6.0),                 # 17:00:00: allowed
+              ("m", "v", f"{DAY}/10", stamp(datetime(2026, 3, 9, 17, 0, 0, 1)), 7.0)]       # after 17:00
+        self.assertEqual(cl.pick_issues(da, "decision")["m", DAY, 10][0], 6.0)
+        self.assertEqual(cl.pick_issues(da, "legacy1200")["m", DAY, 10][0], 4.0)         # labelled legacy variant
+
+    def test_gse_plan_is_the_version_received_by_the_same_decision_time(self):
+        def rec(local, value):
+            return ("forecast", DAY, stamp(local), [value] * 24)
+        records = [rec(datetime(2026, 3, 9, 11), 1.0), rec(datetime(2026, 3, 9, 16, 59), 2.0),
+                   rec(datetime(2026, 3, 9, 17, 0, 0, 1), 3.0), rec(datetime(2026, 3, 9, 23), 4.0)]
+        self.assertEqual(cl.plans(records, [DAY], "decision")[DAY, 1], 2.0)
+        self.assertEqual(cl.plans(records, [DAY], "legacy1200")[DAY, 1], 1.0)
+        self.assertEqual(cl.plans(records, [DAY])[DAY, 1], 4.0)                           # plan page: before the day
 
     def test_metrics(self):
         m = cl.metrics([110.0, 90.0, None], [100.0, 100.0, 100.0])

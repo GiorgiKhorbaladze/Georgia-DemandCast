@@ -61,7 +61,7 @@ class RealGuard(unittest.TestCase):
                                  ("001_schema.sql", "002_supabase.sql", "003_ops.sql", "008_da_decision_1700.sql")])
         c.commit()
         c.close()
-        for h, m, s in ((8, 5, 0), (8, 40, 0), (12, 5, 0), (16, 59, 50), (17, 0, 5), (18, 30, 0)):
+        for h, m, s in ((8, 5, 0), (8, 40, 0), (12, 5, 0), (14, 5, 0), (16, 59, 50), (17, 0, 5), (18, 30, 0)):
             self.run_issuer(PREV, h, m, s)
         # the installed function itself, called directly just before and just after D-1 17:00
         probe = [{"target": f"{DAY}/{h}", "timing": "forecast", "value": 1.0} for h in range(1, 25)]
@@ -78,7 +78,7 @@ class RealGuard(unittest.TestCase):
 
         # GSE Day-Ahead releases for D, received at 07:30 (1010), 16:30 (1020) and 17:30 (1030) on D-1
         c = self.conn_at(DAY + dt.timedelta(days=1), 1, 30)
-        self.assertEqual([b[1] for b in self.batches(c)], [f"{PREV}/8", f"{PREV}/12", f"{PREV}/16"])
+        self.assertEqual([b[1] for b in self.batches(c)], [f"{PREV}/8", f"{PREV}/12", f"{PREV}/14", f"{PREV}/16"])
         with self.assertRaises(psycopg.Error):                  # the installed guard, not the issuer
             pgstore.issue_forecast(c, "m", "1", "day_ahead", f"{PREV}/24",
                                    [{"target": f"{DAY}/{h}", "timing": "forecast", "value": 1.0} for h in range(1, 25)])
@@ -107,8 +107,12 @@ class RealGuard(unittest.TestCase):
             return None if f.empty else (f.iloc[0].demandcast, f.iloc[0].gse)
         self.assertEqual(one("final", "decision"), (1016.0, 1020.0))
         self.assertEqual(one("final", "issue"), (1016.0, 1020.0))
-        self.assertEqual(one("preliminary", "decision"), (1012.0, 1020.0))
-        self.assertEqual(one("preliminary", "issue"), (1012.0, 1010.0))
+        self.assertEqual(one("preliminary", "decision"), (1014.0, 1020.0))   # 4 versions: the one before final
+        self.assertEqual(one("preliminary", "issue"), (1014.0, 1010.0))
+        for role in ("final", "preliminary", "fallback"):                        # one row per target hour
+            f = score_live.score(c, role=role)
+            c.rollback()
+            self.assertEqual(len(f), len(f.drop_duplicates(["model", "date", "hour"])), role)
         self.assertEqual(one("fallback", "decision"), (1008.0, 1020.0))
         self.assertEqual(one("fallback", "issue"), (1008.0, 1010.0))
         self.assertEqual(one("final", "decision"), (1016.0, 1020.0))   # repeatable; 1030 (after 17:00) never used

@@ -56,6 +56,17 @@ class Versions(unittest.TestCase):
         rows = self.c.execute(q, ("fallback",)).fetchall()
         self.assertEqual({float(r[5]) for r in rows}, {108.0})
 
+    def test_four_or_more_versions_give_one_row_per_role_and_target(self):
+        for h in (8, 10, 12, 14, 16):
+            self.add("m", h)
+        q = score_live.ISSUED.replace("demandcast.issued", "dav.issued")
+        for role, value in (("final", 116.0), ("preliminary", 114.0), ("fallback", 108.0)):
+            rows = self.c.execute(q, (role,)).fetchall()
+            self.assertEqual(sorted(r[2] for r in rows), ["2026-10-21/1", "2026-10-21/24"], role)   # no duplicate hours
+            self.assertEqual({float(r[5]) for r in rows}, {value}, role)
+        self.assertEqual(len(self.c.execute(score_live.VERSIONS.replace("demandcast.issued", "dav.issued")
+                                            .replace("split_part(target,'/',1) <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tbilisi')::date::text", "true")).fetchall()), 10)
+
     def test_sole_version_is_both_final_and_fallback(self):
         self.add("solo", 15)
         self.add("m", 8)
@@ -66,7 +77,7 @@ class Versions(unittest.TestCase):
                   for role in score_live.ROLES}
         self.assertEqual(picked["final"], [("m", 116.0)] * 2 + [("solo", 115.0)] * 2)
         self.assertEqual(picked["fallback"], [("m", 108.0)] * 2 + [("solo", 115.0)] * 2)
-        self.assertEqual(picked["preliminary"], [("m", 112.0)] * 2)
+        self.assertEqual(picked["preliminary"], [("m", 112.0)] * 2)        # total 3: the middle one
         for role, rows in picked.items():                  # one version per model and target
             self.assertEqual(len(rows), len({(r[0], i) for i, r in enumerate(rows)}))
 

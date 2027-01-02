@@ -367,14 +367,14 @@ def forecast_fact(ctx):
             fig = go.Figure()
             base = frame.drop_duplicates("time").sort_values("time")
             fig.add_scatter(x=base.time, y=base.actual, name=T(ka, "ფაქტი", "Actual"), line=dict(color=WHITE, width=2.5))
-            if lead == "da":
+            if lead in ("da", "da1200"):
                 fig.add_scatter(x=base.time, y=base.plan, name=T(ka, "სსე-ის გეგმა", "GSE plan"), line=dict(color=TEAL, width=2, dash="dot"))
             rows = []
             for i, m in enumerate(chosen):
                 part = frame[frame.model == m]
                 fig.add_scatter(x=part.time, y=part.forecast, name=m, line=dict(color=COLORS[(i + 1) % len(COLORS)], width=1.6))
                 rows.append({T(ka, "მოდელი", "Model"): m, **metrics(part.forecast, part.actual)})
-            if lead == "da":
+            if lead in ("da", "da1200"):
                 rows.append({T(ka, "მოდელი", "Model"): T(ka, "სსე-ის გეგმა", "GSE plan"), **metrics(base.plan, base.actual)})
             mark_holidays(fig, pd.Timestamp(start), pd.Timestamp(end), ka)
             fig.update_yaxes(title_text=unit_label(ka))
