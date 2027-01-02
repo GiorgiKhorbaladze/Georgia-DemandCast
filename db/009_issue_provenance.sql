@@ -12,7 +12,8 @@
 --     have been RECEIVED at or before the stated weather cutoff, itself not after the server clock;
 --     forecast_batches.weather_vintage is derived from the digests (the caller's value is ignored);
 --   * model / version / config: the config is stored whole and its sha256 is computed here;
---     code_sha256 (and optional git code_ref) are declared by the caller and stored as declared;
+--     code_sha256 (and optional git code_ref) are DECLARED by the caller and stored as declared,
+--     marked code_attestation = 'caller_declared'; nothing here attests which code executed;
 --   * output: the sha256 of the values AS STORED is computed here from forecast_values.
 -- forecast_provenance is append-only (UPDATE / DELETE / TRUNCATE refused) and research-only.
 SET search_path = demandcast, public;
@@ -36,6 +37,9 @@ CREATE TABLE IF NOT EXISTS forecast_provenance (
   config_sha256       text NOT NULL CHECK (config_sha256 ~ '^[0-9a-f]{64}$'),
   code_sha256         text NOT NULL CHECK (code_sha256 ~ '^[0-9a-f]{64}$'),
   code_ref            text CHECK (code_ref ~ '^[0-9a-f]{40}$'),
+  -- code_sha256 / code_ref are stated by the caller; the database cannot see what code ran.
+  -- The only value allowed until a trusted execution attestation exists:
+  code_attestation    text NOT NULL DEFAULT 'caller_declared' CHECK (code_attestation = 'caller_declared'),
   output_sha256       text NOT NULL CHECK (output_sha256 ~ '^[0-9a-f]{64}$'),
   recorded_utc        timestamptz NOT NULL DEFAULT clock_timestamp(),
   CHECK (load_cutoff_utc <= issued_at),
@@ -147,11 +151,11 @@ BEGIN
   SELECT issued_at INTO iss FROM forecast_batches WHERE run_id = rid;
   INSERT INTO forecast_provenance (run_id, track, issued_at, load_channel, load_kind, load_from_key, load_to_key,
     load_cutoff_utc, load_rows, load_sha256, weather_cutoff_utc, weather_digests, model, model_version, config,
-    config_sha256, code_sha256, code_ref, output_sha256)
+    config_sha256, code_sha256, code_ref, code_attestation, output_sha256)
   VALUES (rid, 'research', iss, 'gse', 'actual', l->>'from_key', l->>'to_key', lc, snap.rows, snap.sha256, wc,
     digests, batch->>'model', batch->>'model_version', p->'config',
     encode(sha256(convert_to((p->'config')::text, 'UTF8')), 'hex'), p->>'code_sha256', p->>'code_ref',
-    output_sha256(rid));
+    'caller_declared', output_sha256(rid));
   RETURN rid;
 END $$;
 
@@ -160,7 +164,9 @@ CREATE OR REPLACE VIEW issued_with_provenance AS
   SELECT b.run_id, b.issued_at, b.model, b.model_version, b.horizon, b.input_cutoff, b.weather_vintage,
          p.load_cutoff_utc, p.load_sha256, p.load_rows, p.weather_cutoff_utc, p.weather_digests,
          p.config_sha256, p.code_sha256, p.code_ref, p.output_sha256,
-         p.output_sha256 = output_sha256(b.run_id) AS output_verified
+         p.output_sha256 = output_sha256(b.run_id) AS output_verified,   -- stored values unchanged; NOT code identity
+         p.code_attestation,                                             -- 'caller_declared'
+         false AS execution_attested                                     -- no trusted execution attestation exists
   FROM forecast_batches b JOIN forecast_provenance p USING (run_id);
 
 ALTER TABLE forecast_provenance ENABLE ROW LEVEL SECURITY;

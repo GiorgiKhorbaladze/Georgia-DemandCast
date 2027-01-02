@@ -127,6 +127,28 @@ class Database(unittest.TestCase):
         self.assertEqual(wv, "ecmwf:" + hashlib.sha256(("1" * 64).encode()).hexdigest())
         self.assertLessEqual(lc, issued)
 
+    def test_code_identity_is_caller_declared_not_attested(self):
+        c = self.ingest()
+        try:
+            req = self.request(c)
+            req["code_paths"] = ["src/pgstore.py"]               # declare code that did NOT produce the values
+            rid = provenance.issue(c, **req)
+            rows = provenance.research_batches(c)
+        finally:
+            c.close()
+        (row,) = rows
+        self.assertEqual(str(row["run_id"]), str(rid))
+        self.assertTrue(row["output_verified"])                  # the stored output is intact ...
+        self.assertEqual(row["code_attestation"], "caller_declared")
+        self.assertIs(row["execution_attested"], False)          # ... which says nothing about what ran
+        self.assertEqual(row["code_sha256"], provenance.code_sha256(["src/pgstore.py"]))
+        for sql in ("UPDATE demandcast.forecast_provenance SET code_attestation = 'attested'",
+                    "INSERT INTO demandcast.forecast_provenance (run_id, code_attestation) VALUES (gen_random_uuid(), 'attested')"):
+            with self.assertRaises(self.psycopg.Error):         # cannot be upgraded, even by the owner
+                self.admin.execute(sql)
+            self.admin.rollback()
+        self.assertIn("execution_attested", provenance.RESEARCH_BATCHES)
+
     def test_omitted_or_partial_provenance_refused(self):
         c = self.ingest()
         try:

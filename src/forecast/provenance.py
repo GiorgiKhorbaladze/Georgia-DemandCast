@@ -44,8 +44,29 @@ def read_snapshot(conn, from_key, to_key, cutoff):
     return rows, local
 
 
+RESEARCH_BATCHES = """SELECT run_id, issued_at, model, model_version, horizon, input_cutoff, weather_vintage,
+       load_cutoff_utc, load_sha256, load_rows, weather_cutoff_utc, weather_digests, config_sha256,
+       code_sha256, code_ref, output_sha256, output_verified, code_attestation, execution_attested
+FROM demandcast.issued_with_provenance ORDER BY issued_at, run_id"""
+
+
+def research_batches(conn):
+    """The interface scoring must use: provenance-bound research batches as dicts. Every row keeps
+    code_attestation ('caller_declared') and execution_attested (False): output_verified only means
+    the stored values still match their hash, never that the declared code produced them."""
+    cur = conn.execute(RESEARCH_BATCHES)
+    names = [c.name for c in cur.description]
+    out = [dict(zip(names, row)) for row in cur.fetchall()]
+    conn.rollback()
+    for row in out:
+        if row["code_attestation"] != "caller_declared" or row["execution_attested"] is not False:
+            raise RuntimeError("unexpected code attestation state; update the scorer before using it")
+    return out
+
+
 def code_sha256(paths):
-    """sha256 over the named source files (repo-relative, sorted): path NUL content NUL."""
+    """sha256 over the named source files (repo-relative, sorted): path NUL content NUL. Stored as
+    caller-declared (code_attestation = 'caller_declared'): it identifies what the caller says ran."""
     h = hashlib.sha256()
     for rel in sorted(str(p) for p in paths):
         h.update(rel.encode() + b"\0" + (ROOT / rel).read_bytes() + b"\0")
