@@ -10,9 +10,11 @@ Protocol, fixed BEFORE looking at any result of this script (registered 2026-12-
 - GSE plan: the latest version received before our issue time ("same cutoff"), and separately
   the latest received before D starts ("GSE final") for reference. Our superiority is judged
   only against "same cutoff"; days without such a version are reported and excluded.
-- Truth: complete hours (20/20 slots, hour END convention, see src/compare_live.py) from the
-  latest versions; one series for every model. Units as stored (MW hourly mean; MWh for the
-  daily energy = sum of 24 hourly means x 1 h). Perimeter and hour convention stay unconfirmed.
+- Truth: complete hours (20/20 slots; 3-minute slots grouped by the experimental "end"
+  convention, see src/compare_live.py) from the latest versions; one series for every model.
+  Units as stored (MW hourly mean; MWh for the daily energy = sum of 24 hourly means x 1 h).
+  Hour label h = GSE index h-1, interval start, Asia/Tbilisi (owner-confirmed). Still open: the
+  demand perimeter and the 3-minute slot-to-hour grouping.
 - Scored hours: only where truth, the same-cutoff GSE plan and every candidate exist.
 - Development = target days before FREEZE (already seen, never called a test).
   Holdout = target days on or after FREEZE: the only period on which a claim may be made.
@@ -27,6 +29,8 @@ Candidates (all constants fixed a priori; none is tuned on any period):
 - live_xgboost       src.live_xgb.predict_at: trained and fed only on hours complete as of the
                      cutoff (same receipt cutoff as every other input); missing when too little
                      history (MIN_ROWS) or a needed hour is absent
+- live_lstm          src.live_lstm.predict_at (NumPy LSTM, pre-registered 2026-12-26, added after
+                     the first runs of this study; its own spec is fixed in that module)
 - median3w_bias      median3w x median of (actual / median3w) over the 7 previous complete days
                      (robust level correction; days whose median3w is computable as of the issue)
 - median3w_temp      median3w + b * dHDD, dHDD = HDD of the target's forecast temperature minus the
@@ -52,7 +56,7 @@ FREEZE = date(2026, 12, 27)
 ISSUE_LOCAL = (17, 0)                  # owner-confirmed day-ahead cutoff: D-1 17:00 Asia/Tbilisi
 H = timedelta(hours=1)
 WEEK = timedelta(hours=168)
-MODELS = ("weekly_naive", "median3w", "live_week_ratio", "live_nowcast", "live_xgboost",
+MODELS = ("weekly_naive", "median3w", "live_week_ratio", "live_nowcast", "live_xgboost", "live_lstm",
           "median3w_bias", "median3w_temp")
 BASE_T = 18.0
 
@@ -153,6 +157,10 @@ def candidates(hours, temps, day, cutoff, history, records=None):
             xg = None                      # xgboost not installed: candidate missing
         if xg is not None:
             out["live_xgboost"] = dict(zip(range(1, 25), xg))
+        from src import live_lstm
+        lx = live_lstm.predict_at(hours, recent[0], targets)
+        if lx is not None:
+            out["live_lstm"] = dict(zip(range(1, 25), lx))
     for h in range(1, 25):
         t = local(day, h)
         w1, m3 = hours.get(k(t - WEEK)), _median3(hours, t)
