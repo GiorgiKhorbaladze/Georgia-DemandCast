@@ -18,6 +18,7 @@ sizes: those stay in the owner's private environment (SECURITY.md; CLAUDE.md).
 | Demand definition (what is included) | Target **OWNER-CONFIRMED**; composition **UNCONFIRMED** | Target: GSE's published consumption series, exactly as published (section 4b). Which components it includes is not documented |
 | Hour-interval convention (meaning of labels 1-24, time zone) | **OWNER-CONFIRMED** (2026-12-26) | A label marks the start of a one-hour interval, Asia/Tbilisi; GSE index 0 = 00:00-01:00; hour label h = GSE index h-1 (section 4b). No provider document is stored here |
 | Publication rights (GSE public sources) | **OWNER-CONFIRMED / CLEARED** (2026-12-26) | Project owner confirmed that the relevant GSE demand data are publicly available and that GSE agrees to their use in this project. Scope: GSE public sources only (section 4a). Not covered: owner/private workbooks, Pipeworx relay, visibility changes. No written GSE document is stored in this repository |
+| Data-source permissions (non-commercial use) | **OWNER-ATTESTED** (2027-01-01) | The owner attests that the project is non-commercial and that all permissions and consents required for the data sources it uses have been obtained. Scope, limits and attribution are in section 4c. No written licence or correspondence is stored in this repository. The Pipeworx relay stays out of public display |
 | Revision practice | **UNCONFIRMED** | Unknown; any change to a registered file is now detected (section 5) |
 | 2026 coverage | **NOT SUPPLIED** | No 2026 workbook; a new file is reported as `unregistered` until authorized |
 
@@ -121,6 +122,27 @@ Display hourly average power and live demand in MW and energy over complete hour
 | Repository/app visibility | Public | **Owner decision 2026-12-26.** No setting is changed. Private workbooks, their values and notes derived from them stay out of Git |
 | Commit ca9d953 (reverted note) | No history rewrite | Owner reviewed the diff: no workbook values. No force-push |
 
+## 4c. Owner attestation: non-commercial use and data-source permissions (2027-01-01)
+
+**Statement (owner, 2027-01-01, recorded as given):** "I use Georgia DemandCast for non-commercial purposes, with no ads, subscriptions or sale of forecast services. I confirm that all permissions and consents required for the data sources used by this project have been obtained."
+
+**What this record is:**
+- **Evidence:** the owner's attestation. No licence text, agreement or correspondence is stored in this repository, and none is claimed. If a written document exists, record only its reference here; private correspondence is not published.
+- **Effect:** the "terms / rights unverified" blocker is removed for **authorized non-commercial use** of the sources below.
+- **Needs a new owner review first:** commercial or official (e.g. GSE operational) use, a change in Open-Meteo's terms, or a new source.
+
+| Source | Authorized use under this attestation | Limits that stay in force | Attribution |
+|---|---|---|---|
+| GSE public data: the 3-minute demand export and the day-ahead forecast files | Collection, storage, analysis and public display in the app (section 4a) | Values kept exactly as published; versions insert-only | „წყარო: სს „საქართველოს სახელმწიფო ელექტროსისტემა“ (სსე), gse.com.ge“ / "Source: Georgian State Electrosystem (GSE), gse.com.ge" |
+| Open-Meteo, ECMWF IFS (`ecmwf_ifs025`) and the existing Open-Meteo weather series | Free API for this non-commercial public research project; collection (low frequency, rate-limited), storage and display | Non-commercial only; requests spaced, stop on repeated HTTP 429; no paid plan | "Weather data by Open-Meteo.com (ECMWF IFS)", CC BY 4.0, https://open-meteo.com/en/license (terms: https://open-meteo.com/en/terms) |
+| Owner-supplied workbooks (2021-2025 and 2026) | Use inside the project by the owner | **Stay private:** not committed, not published; hashes and manifests stay out of Git (CLAUDE.md rules unchanged) | Not displayed publicly |
+| Pipeworx relay | Collection as a failover and owner diagnostics | **Not authorized for public display or the public database projection:** `public_live` stays GSE-only (db/006, #67); Issue #1 stays open for any change | Not displayed publicly |
+
+**Unchanged by this record:**
+- the demand-series composition and the meaning of GSE quality codes (still open);
+- repository and app visibility (a separate owner decision);
+- the public projection being GSE-only.
+
 ## 7. ECMWF IFS forecast vintages via Open-Meteo (Issue #55, stage 1, research/shadow only)
 
 Collector: `src/weather/ecmwf.py`. Model `ecmwf_ifs025`; cities Tbilisi, Rustavi, Kutaisi, Batumi and Zugdidi; variables `temperature_2m`, `relative_humidity_2m`, `apparent_temperature`, `shortwave_radiation`, `wind_speed_10m` and `cloud_cover`. Every snapshot keeps three times apart:
@@ -152,4 +174,7 @@ Hours of the grid that fall before `issued_utc` are not forecasts. A model input
   - The model metadata reports a native resolution of 10 800 s (3 h); whether the hourly values are interpolated is not verified.
 - **Consequence for later stages:** before any forecast-vintage backtest, the full span it uses must be checked day by day for gaps. On the samples, no vintages exist before 2024. Earlier years can only be studied with actual weather (archive), labelled separately.
 
-**Limits and terms: UNVERIFIED in this session.** The open-meteo.com terms pages are not reachable from here. Earlier project documentation records the free API as non-commercial use, CC BY 4.0 attribution and about 10 000 calls a day. Data from a shared IP was refused on 2026-12-28 with "Daily API request limit exceeded"; metadata was still served. Any official or commercial (GSE operational) use needs the owner's legal check and decision first. The collector and probe use 3 and 15 requests per run.
+**Terms and permission:**
+- **Basis:** authorized for non-commercial use by the owner decision of 2026-12-31 (#55) and the owner attestation of 2027-01-01 (section 4c). The terms are at https://open-meteo.com/en/terms and the licence (CC BY 4.0) at https://open-meteo.com/en/license. The repository holds no separate agreement.
+- **Rate limits:** data from a shared IP was refused on 2026-12-28 ("Daily API request limit exceeded"), and on 2026-12-31 10 of 15 probe requests from a development session got HTTP 429. The probe and the collector therefore space their requests and stop on repeated 429s. They use 15 and 3 requests per run.
+- **Needs a new owner review:** any official or commercial (GSE operational) use.

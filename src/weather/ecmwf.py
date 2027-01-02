@@ -14,8 +14,9 @@ such a snapshot is flagged ``issued_uncertain`` rather than guessed.
 Storage: append-only JSON lines under data/weather/ecmwf/ (ignored by Git), one line per
 snapshot, deduplicated by the sha256 of the forecast payload. No DB migration.
 
-Terms, licence and rate limits of Open-Meteo and ECMWF open data are UNVERIFIED here; see
-docs/Source-Discovery.md section 7 before any non-research use.
+Use: free Open-Meteo API for non-commercial research, authorized by the owner (decision
+2026-12-31, attestation 2027-01-01; docs/Source-Discovery.md sections 4c and 7). Data CC BY 4.0,
+attribution required. Commercial or official use needs a new owner review.
 """
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
@@ -38,7 +39,7 @@ UNITS = {"temperature_2m": ("°C", -60, 60), "relative_humidity_2m": ("%", 0, 10
          "wind_speed_10m": ("km/h", 0, 400), "cloud_cover": ("%", 0, 100)}
 META_URL = f"https://api.open-meteo.com/data/{MODEL}/static/meta.json"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
-ATTRIBUTION = "Weather data: ECMWF IFS via Open-Meteo.com"  # licence wording unverified (docs section 7)
+ATTRIBUTION = "Weather data: ECMWF IFS via Open-Meteo.com"  # CC BY 4.0, https://open-meteo.com/en/license
 UA = {"User-Agent": "demandcast-research"}
 
 
