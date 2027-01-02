@@ -125,3 +125,60 @@ def main(argv=None):
 
 if __name__ == "__main__":
     main()
+
+
+def summer_study(series, temps, holidays=()):
+    """Why temperature hurt summer 2024 in the linear study (ACTUAL weather, research only).
+    Variants of the temperature term for the 5-city mean; every tuned choice (HDD/CDD thresholds,
+    spline knots count) is selected on fit 2021-2022 / validate 2023, then refitted on 2021-2023 and
+    scored once on 2024. Nothing is tuned on 2024."""
+    times = pd.DatetimeIndex(np.repeat(series.dates, 24)) + pd.to_timedelta(np.tile(np.arange(24), len(series.dates)), "h")
+    keep = (times.year >= 2021) & (times.year <= 2024)
+    times, y = times[keep], series.values[keep].astype(float)
+    base = design(times, temps, "none", (), None, holidays)
+    t = temps.mean(axis=1).reindex(times).to_numpy()
+    summer = np.isin(times.month, (6, 7, 8)).astype(float)
+    hour = times.hour.to_numpy()
+
+    def variant(kind, p):
+        x = base.copy()
+        if kind == "degree":
+            h, c = p
+            x["hdd"], x["cdd"] = np.clip(h - t, 0, None), np.clip(t - c, 0, None)
+        elif kind == "season_x":                      # degree days interacted with summer and hour block
+            h, c = p
+            x["hdd"], x["cdd"] = np.clip(h - t, 0, None), np.clip(t - c, 0, None)
+            x["cdd_summer"] = x["cdd"] * summer
+            for b in range(4):
+                x[f"cdd_h{b}"] = x["cdd"] * (hour // 6 == b)
+        elif kind == "spline":                        # piecewise-linear spline with p knots at train quantiles
+            knots = np.nanquantile(t[times.year <= 2022], np.linspace(0, 1, p + 2)[1:-1])
+            x["t"] = t
+            for j, k in enumerate(knots):
+                x[f"s{j}"] = np.clip(t - k, 0, None)
+        return x
+
+    grids = {"degree": [(h, c) for h in (14, 15.5, 16.5, 18) for c in (16, 18, 19, 20, 22, 24)],
+             "season_x": [(h, c) for h in (15.5, 16.5, 18) for c in (16, 18, 20, 22)],
+             "spline": [3, 5, 8, 12]}
+    fit_tr, val = times.year <= 2022, times.year == 2023
+    full_tr, test = times.year <= 2023, times.year == 2024
+    out = {}
+    e0, ok0 = fit_score(base, y, full_tr, test)
+    def scores(e, ok):
+        m = test & ok
+        r = {"mae": float(np.abs(e[m]).mean()), "rmse": float(np.sqrt((e[m] ** 2).mean()))}
+        for s, months in SEASONS.items():
+            r[f"mae_{s}"] = float(np.abs(e[m & np.isin(times.month, months)]).mean())
+        return r
+    out["no_weather"] = scores(e0, ok0)
+    fixed, okf = fit_score(variant("degree", (16.5, 19.0)), y, full_tr, test)
+    out["degree_fixed_16.5_19"] = scores(fixed, okf)
+    for kind, grid in grids.items():
+        best = min(grid, key=lambda p: (lambda e, ok: np.abs(e[val & ok]).mean())(*fit_score(variant(kind, p), y, fit_tr, val)))
+        e, ok = fit_score(variant(kind, best), y, full_tr, test)
+        out[f"{kind}_tuned"] = dict(scores(e, ok), chosen=best)
+    yr = {int(yy): float(y[(times.year == yy) & np.isin(times.month, (6, 7, 8))].mean()) for yy in (2021, 2022, 2023, 2024)}
+    tt = {int(yy): float(np.nanmean(t[(times.year == yy) & np.isin(times.month, (6, 7, 8))])) for yy in (2021, 2022, 2023, 2024)}
+    return {"label": "ACTUAL weather, research only, not causal", "variants": out,
+            "summer_mean_load_by_year": yr, "summer_mean_temp_by_year": tt}

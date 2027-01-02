@@ -21,3 +21,18 @@ class Design(unittest.TestCase):
         self.assertAlmostEqual(x.t_lag6.iloc[30], temps.tbilisi.iloc[24])
         with self.assertRaises(ValueError):
             A.design(times, temps, "bogus")
+
+
+class Summer(unittest.TestCase):
+    def test_tuning_never_sees_the_test_year(self):
+        import src.forecast.data as D
+        from tests.test_forecast import synthetic_frame
+        s = D.from_frame(synthetic_frame(4 * 366))
+        times = pd.date_range(str(s.dates[0].date()), periods=s.n, freq="h")
+        temps = pd.DataFrame({c: 15 + 10 * np.sin(np.arange(s.n) / 1400.0) for c in A.CITIES}, index=times)
+        r1 = A.summer_study(s, temps)
+        later = temps.index.year >= 2024
+        temps.loc[later] += 7                          # changing the test year cannot change the choices
+        r2 = A.summer_study(s, temps)
+        for k in ("degree_tuned", "season_x_tuned", "spline_tuned"):
+            self.assertEqual(r1["variants"][k]["chosen"], r2["variants"][k]["chosen"], k)
