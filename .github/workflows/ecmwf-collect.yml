@@ -1,0 +1,40 @@
+name: ecmwf-collect
+# Issue #55, PR B. Low-frequency ECMWF IFS vintage collection into demandcast.ecmwf_vintages
+# (db/007). Research / shadow only. OFF until the owner (1) applies db/007 and (2) sets the
+# repository variable ECMWF_COLLECT_APPROVED to 'true'; it uses the existing DEMANDCAST_PG_DSN
+# secret (ingest role). Free Open-Meteo API for non-commercial public research; data
+# CC BY 4.0, attribution: Open-Meteo.com (https://open-meteo.com/en/license).
+# Cadence: 4 runs a day, ~1 h after Open-Meteo usually makes each 6-hourly IFS run available;
+# 3 requests per run, spaced, one Retry-After retry, then stop.
+on:
+  schedule:
+    - cron: "41 2,8,14,20 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ecmwf-collect
+  cancel-in-progress: false
+jobs:
+  collect:
+    if: vars.ECMWF_COLLECT_APPROVED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DEMANDCAST_PG_DSN: ${{ secrets.DEMANDCAST_PG_DSN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r requirements.txt
+      - name: Collect one ECMWF IFS snapshot and report coverage
+        run: |
+          if [ -z "$DEMANDCAST_PG_DSN" ]; then echo "::error::DEMANDCAST_PG_DSN is not configured"; exit 1; fi
+          set +e
+          python -m src.weather.ecmwf_collect collect | tee "$RUNNER_TEMP/report.txt"
+          rc=${PIPESTATUS[0]}
+          cat "$RUNNER_TEMP/report.txt" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" -eq 4 ]; then echo "::error::Open-Meteo rate limit (HTTP 429 twice): nothing stored"; fi
+          if [ "$rc" -ne 0 ] && [ "$rc" -ne 4 ]; then echo "::error::ECMWF collection failed (exit $rc): nothing stored"; fi
+          exit "$rc"
