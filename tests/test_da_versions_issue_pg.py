@@ -72,6 +72,9 @@ class Issuer(unittest.TestCase):
         pgstore.apply_schema(self.admin, [pgstore.ROOT / "db" / n for n in
                                           ("001_schema.sql", "002_supabase.sql", "003_ops.sql", "008_da_decision_1700.sql")])
         self.admin.commit()
+        p = patch.object(pgstore, "issue_forecast", direct_issue)   # once per test: threads must not patch
+        p.start()
+        self.addCleanup(p.stop)
 
     def tearDown(self):
         self.admin.close()
@@ -80,8 +83,7 @@ class Issuer(unittest.TestCase):
         own = conn is None
         conn = conn or pgstore.connect(DSN)
         try:
-            with patch.object(pgstore, "issue_forecast", direct_issue):
-                ids = live_model.run(Clock(conn, at), predict=predict)
+            ids = live_model.run(Clock(conn, at), predict=predict)
             conn.commit()
             return ids
         finally:
