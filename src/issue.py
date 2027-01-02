@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 from src import pgstore, public
+from src.live_model import issue_one
 from src.live import TBILISI
 
 ARCHIVE = Path(__file__).resolve().parents[1] / "published" / "hourly.csv.gz"
@@ -77,7 +78,7 @@ def horizon_values(horizon, grid, days, y):
 
 def horizons(local):
     result = list(pgstore.horizon_sizes())
-    if not 8 <= local.hour < 12:
+    if not 8 <= local.hour < 17:  # Day-Ahead decision time D-1 17:00 Tbilisi (db/008)
         result.remove("day_ahead")
     return result
 
@@ -112,5 +113,7 @@ def run(conn, weather_vintage="none"):
                     continue
                 values = [{"target": t, "timing": k, "value": v}
                           for (t, k), v in zip(grid, vals, strict=True)]
-                ids.append(str(pgstore.issue_forecast(conn, model, version, h, cut, values, "none")))
+                run_id = issue_one(conn, model, version, h, cut, values)  # old 001 guard: skips Day-Ahead only
+                if run_id:
+                    ids.append(run_id)
     return {"issued": len(ids), "batches": ids, "archive_end": str(end)}

@@ -113,7 +113,7 @@ Display hourly average power and live demand in MW and energy over complete hour
 | Series composition | Unknown | **Open.** Which components the published series includes (losses, own use, pumping, direct consumers, territorial scope) is still to be clarified with GSE |
 | Units | MW for power and live demand; MWh for energy over complete hours | **Owner-specified.** Applied in the UI in #46 |
 | Hour-label rule | A label marks the **start** of a one-hour interval, Asia/Tbilisi; GSE index 0 = 00:00-01:00; hour label h = GSE index h-1 | **Owner-confirmed** |
-| Day-ahead forecast cutoff | D-1 17:00 Asia/Tbilisi | **Owner-confirmed;** applied to the research study in #49 |
+| Day-ahead forecast cutoff | D-1 17:00 Asia/Tbilisi; exact meaning: a Day-Ahead batch for day D counts only if issued_at <= D-1 17:00:00 Tbilisi (13:00:00 UTC), inclusive | **Owner-confirmed;** research study (#49), and live issuance, file registry and scoring (db/008). The historical tournament (`src/forecast/tournament.py`, hour label 12) is an earlier, stricter backtest design and is not this rule |
 | Quality-code rule | Unknown | **Open.** The provisional working rule (all 20 slots ACT) stays labelled provisional |
 | final_mappings | Unknown | **Open.** Stays empty; finals do not replace provisional values |
 | db/004 (provisional hours schema) | - | **Pending explicit authorization.** Not applied; `PROVISIONAL_SYNC_APPROVED` stays off |

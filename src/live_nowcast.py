@@ -141,7 +141,7 @@ MODELS = ("live_nowcast", "live_nowcast_no3m", "live_week_ratio", "weekly_naive"
 def backtest(records, days, origins):
     """Replays issues at each origin (aware UTC) using only records received by then. Rows for
     leads 1, 6 and 24 h (target = first hour starting at least that long after the origin) and,
-    for origins between 08:00 and 12:00 local, day-ahead (the 24 hours of the next day)."""
+    for origins from 08:00 to before 17:00 local, day-ahead (the 24 hours of the next day)."""
     import pandas as pd
     from src.compare_live import actuals
     truth = actuals(records, days, max(o for o in origins) + timedelta(days=3))
@@ -152,7 +152,7 @@ def backtest(records, days, origins):
         sv = slots(records, origin)
         base = local.replace(minute=0, second=0, microsecond=0)
         sets = {f"{k}h": [base + H * (k + (local > base))] for k in (1, 6, 24)}
-        if 8 <= local.hour < 12:
+        if 8 <= local.hour < 17:
             sets["day_ahead"] = [datetime.combine(local.date() + timedelta(days=1), datetime.min.time()) + H * k
                                  for k in range(24)]
         for horizon, targets in sets.items():
