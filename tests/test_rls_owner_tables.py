@@ -124,6 +124,65 @@ class Rls(unittest.TestCase):
         self.assertEqual(c.execute("SELECT count(*) FROM demandcast.final_mappings").fetchone()[0], 1)
         c.close()
 
+    def state(self):
+        from src import migrate_check
+        c = self.pg.connect(DSN)
+        try:
+            r = migrate_check.check(c)
+        finally:
+            c.close()
+        return next(m for m in r["migrations"] if m["id"] == "010")["rls"], r
+
+    def flags(self):
+        c = self.pg.connect(DSN, autocommit=True)
+        out = c.execute("SELECT relname, relrowsecurity, (SELECT count(*) FROM pg_policies p WHERE p.schemaname='demandcast'"
+                        " AND p.tablename=c.relname) FROM pg_class c WHERE oid IN ('demandcast.final_mappings'::regclass,"
+                        " 'demandcast.collector_runs'::regclass) ORDER BY 1").fetchall()
+        c.close()
+        return out
+
+    def test_checker_missing_applied_altered(self):
+        self.sql("001", "002", "003", "004", "005")
+        self.assertEqual(self.state()[0], "missing")
+        self.sql("010")
+        self.assertEqual(self.state()[0], "applied")
+        c = self.pg.connect(DSN, autocommit=True)
+        c.execute("CREATE POLICY extra ON demandcast.final_mappings FOR SELECT TO demandcast_app USING (true)")
+        c.close()
+        st, r = self.state()
+        self.assertEqual(st, "altered")
+        self.assertIn("010", r["altered"])
+        self.assertFalse(r["schema_ok"])
+
+    def test_preexisting_correct_state_is_accepted_unchanged(self):
+        self.sql("001", "002", "003", "004", "005")
+        c = self.pg.connect(DSN, autocommit=True)
+        c.execute("ALTER TABLE demandcast.collector_runs ENABLE ROW LEVEL SECURITY")
+        c.execute("CREATE POLICY collector_runs_insert ON demandcast.collector_runs FOR INSERT TO demandcast_ingest WITH CHECK (true)")
+        c.execute("CREATE POLICY collector_runs_read ON demandcast.collector_runs FOR SELECT TO demandcast_app, demandcast_ingest USING (true)")
+        c.close()
+        self.sql("010")
+        self.assertEqual(self.state()[0], "applied")
+
+    def test_wrong_same_name_policy_or_grant_drift_refused_with_no_change(self):
+        for setup, msg in (
+                ("CREATE POLICY collector_runs_read ON demandcast.collector_runs FOR SELECT TO demandcast_app USING (ok)",
+                 "unexpected or altered policy"),
+                ("CREATE POLICY collector_runs_insert ON demandcast.collector_runs AS RESTRICTIVE FOR INSERT TO demandcast_ingest WITH CHECK (true)",
+                 "unexpected or altered policy"),
+                ("GRANT SELECT ON demandcast.final_mappings TO demandcast_reader", "grants differ"),
+                ("ALTER TABLE demandcast.collector_runs FORCE ROW LEVEL SECURITY", "FORCE ROW LEVEL SECURITY")):
+            self.setUp()
+            self.sql("001", "002", "003", "004", "005")
+            c = self.pg.connect(DSN, autocommit=True)
+            c.execute(setup)
+            c.close()
+            before = self.flags()
+            with self.assertRaises(self.pg.Error) as ctx:
+                self.sql("010")
+            self.assertIn(msg, str(ctx.exception), setup)
+            self.assertEqual(self.flags(), before, setup)                  # nothing changed
+
     def test_precondition_refuses_without_005(self):
         self.sql("001", "002", "003", "004")
         with self.assertRaises(self.pg.Error) as ctx:
