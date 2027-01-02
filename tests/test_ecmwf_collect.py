@@ -152,6 +152,21 @@ class Isolation(unittest.TestCase):
             self.assertTrue(reads_vintages(bad), bad)
 
 
+def ci_step_script(name_part):
+    """The `run: |` block of the ci.yml step whose name contains name_part (no YAML dependency)."""
+    lines = (ROOT / ".github/workflows/ci.yml").read_text().splitlines()
+    i = next(k for k, l in enumerate(lines) if l.strip().startswith("- name:") and name_part in l)
+    j = next(k for k in range(i + 1, len(lines)) if lines[k].strip() == "run: |")
+    indent = len(lines[j]) - len(lines[j].lstrip())
+    body = []
+    for l in lines[j + 1:]:
+        if l.strip() and len(l) - len(l.lstrip()) <= indent:
+            break
+        body.append(l)
+    width = min(len(l) - len(l.lstrip()) for l in body if l.strip())
+    return "\n".join(l[width:] for l in body) + "\n"
+
+
 CATALOG_ONLY = ("to_regclass('demandcast.ecmwf_vintages')", "db/007_ecmwf_vintages.sql")
 
 
@@ -167,9 +182,8 @@ class Workflow(unittest.TestCase):
     def run_ci_step(self, files):
         """Execute the real PostgreSQL-job step text with a `python` stub that records its argv, in a
         scratch tree holding only `files`; returns (exit code, recorded unittest invocations)."""
-        import subprocess, tempfile, yaml
-        job = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["postgres"]
-        step = next(s["run"] for s in job["steps"] if "ECMWF" in s.get("name", ""))
+        import subprocess, tempfile
+        step = ci_step_script("ECMWF")
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             for f in files:
