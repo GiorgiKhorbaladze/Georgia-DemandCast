@@ -36,7 +36,20 @@ the two sets are not comparable and earlier numbers must not be reused as label-
 The 2025 test period has already been scored once under label 12; re-scoring it under label 17 is a
 protocol alignment, not model selection, and any model choice stays on 2024 validation.
 
-## Results
+### Is label 17 known at 17:00? (latency)
+GSE's newest file trails the clock by about 3-5 minutes (docs/Live-Channels.md) and the loop polls
+every 5 minutes, so the full 16:00-17:00 hour is normally stored only at about 17:05-17:10. At the
+17:00 decision the last **complete** hour is therefore label 16. Label 17 with `--latency 0` is an
+upper bound. **`--latency 1` is the honest Day-Ahead protocol** (label 16 complete), and `--latency 2`
+is a stress case. Operational scoring does not use this assumption: live issuance uses only actuals
+whose `received_utc` is at or before the issue time (`live_model.run`).
+
+### Combinations (`src/forecast/combine.py`)
+Equal, inverse-MAE, simplex-constrained and stacking combinations are evaluated by rolling origin
+(month m fitted only on earlier target days, at least 60 days). The stacking penalty had a scaling
+bug (multiplied by the sample size), found after a first look at validation output and fixed; the
+fixed `ALPHA = 1.0` on standardised inputs was not tuned.
+
 
 Numeric results (validation 2024, test 2025, test 2026, intervals, Day-Ahead cutoff sensitivity and
 rolling 24h peak metrics) are derived from owner data whose publication rights are not confirmed.
