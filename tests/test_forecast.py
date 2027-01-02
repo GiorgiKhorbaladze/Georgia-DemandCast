@@ -52,12 +52,12 @@ class Plans(unittest.TestCase):
     def setUp(self):
         self.series = D.from_frame(synthetic_frame())
 
-    def test_day_ahead_cutoff_is_hour_label_12_of_the_previous_day(self):
-        cut, tgt = T.plan(self.series, "day_ahead", "2022-06-01", "2022-06-02")
+    def test_day_ahead_cutoff_earlier_design_hour_label_12(self):
+        cut, tgt = T.plan(self.series, "day_ahead", "2022-06-01", "2022-06-02", da_label=12)
         day = self.series.dates.get_loc(pd.Timestamp("2022-06-01"))
         self.assertEqual(cut[0], (day - 1) * 24 + 11)
         self.assertEqual(list(tgt[:24]), list(range(day * 24, day * 24 + 24)))
-        late, _ = T.plan(self.series, "day_ahead", "2022-06-01", "2022-06-01", latency=2)
+        late, _ = T.plan(self.series, "day_ahead", "2022-06-01", "2022-06-01", latency=2, da_label=12)
         self.assertEqual(late[0], (day - 1) * 24 + 9)
 
     def test_every_target_is_after_its_cutoff_and_inside_the_period(self):
@@ -103,10 +103,10 @@ class Models(unittest.TestCase):
         mae = {k: T.metrics(actual, v)["mae"] for k, v in (("daily", daily), ("weekly", weekly), ("ridge", ridge))}
         self.assertLess(mae["weekly"], mae["daily"])   # weekday effect: same weekday wins
         self.assertLess(mae["ridge"], mae["daily"])
-        # D-1 noon cutoff: hour labels 1-12 come from D-1 (known), 13-24 from D-2
+        # D-1 17:00 cutoff (label 17): hour labels 1-17 come from D-1 (known), 18-24 from D-2
         self.assertEqual(daily[0], series.values[tgt[0] - 24])
-        self.assertEqual(daily[11], series.values[tgt[11] - 24])
-        self.assertEqual(daily[12], series.values[tgt[12] - 48])
+        self.assertEqual(daily[16], series.values[tgt[16] - 24])
+        self.assertEqual(daily[17], series.values[tgt[17] - 48])
 
     def test_daily_statistical_model_spreads_over_hours(self):
         series = D.from_frame(synthetic_frame(400))
@@ -375,3 +375,29 @@ class Monthly(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DayAheadCutoffLabel(unittest.TestCase):
+    def test_default_is_label_17_and_12_remains_available(self):
+        import numpy as np
+        import pandas as pd
+        from src.forecast import tournament as T
+
+        class S:
+            dates = pd.date_range("2024-01-01", periods=400, freq="D")
+            n = 400 * 24
+
+            def position(self, day, label):
+                return self.dates.get_loc(pd.Timestamp(day)) * 24 + label - 1
+
+        s = S()
+        c, t = T.plan(s, "day_ahead", "2024-12-01", "2024-12-01")
+        d = s.dates.get_loc(pd.Timestamp("2024-12-01"))
+        self.assertEqual(T.DA_CUTOFF_LABEL, 17)
+        self.assertTrue(np.all(c == (d - 1) * 24 + 16))             # D-1 label 17 = 16:00-17:00
+        self.assertEqual(list(t), list(range(d * 24, d * 24 + 24)))
+        c12, _ = T.plan(s, "day_ahead", "2024-12-01", "2024-12-01", da_label=12)
+        self.assertTrue(np.all(c12 == (d - 1) * 24 + 11))
+        self.assertTrue(np.all(c12 < c))
+        c7, _ = T.plan(s, "d7", "2024-12-07", "2024-12-07")
+        self.assertTrue(np.all(c7 % 24 == 23))                         # other horizons unchanged

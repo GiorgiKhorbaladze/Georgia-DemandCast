@@ -11,7 +11,9 @@ Hyperparameters are fixed in code before any run; nothing is tuned on either per
 
 Horizons (hour labels are source labels; interval convention UNCONFIRMED):
 - rolling24: cutoff every hour, targets the next 24 hours;
-- day_ahead: cutoff at hour label 12 of D-1 (minus latency), targets the 24 hours of D;
+- day_ahead: cutoff at hour label DA_CUTOFF_LABEL of D-1 (minus latency), targets the 24 hours of D;
+  default 17 = the last hour ending at the owner-confirmed D-1 17:00 decision time (12 = the
+  earlier, stricter design, kept for the sensitivity comparison);
 - d7: cutoff at the end of D-1, targets D .. D+6 hourly;
 - d30: cutoff at the end of D-1 every 7th day, targets the next 30 days hourly;
 - m12: monthly sums of source values (unit UNCONFIRMED), cutoff at a month end, months 1-12 ahead.
@@ -68,7 +70,10 @@ HORIZONS = {
 }
 
 
-def plan(series, horizon, first_target_day, last_target_day, latency=0, stride=1):
+DA_CUTOFF_LABEL = 17   # hour label h = interval (h-1):00-h:00 Tbilisi; label 17 ends at 17:00 (owner decision)
+
+
+def plan(series, horizon, first_target_day, last_target_day, latency=0, stride=1, da_label=None):
     """Arrays (cutoffs, targets) for every evaluated origin whose targets fall in the day range."""
     lo, hi = series.position(first_target_day, 1), series.position(last_target_day, 24)
     cut, tgt = [], []
@@ -82,7 +87,8 @@ def plan(series, horizon, first_target_day, last_target_day, latency=0, stride=1
         start_day = series.dates.get_loc(pd.Timestamp(first_target_day)) - (span - 1)
         end_day = series.dates.get_loc(pd.Timestamp(last_target_day))
         for d in range(max(start_day, 1), end_day + 1, stride):
-            c = (d - 1) * 24 + (11 if horizon == "day_ahead" else 23) - latency
+            label = (da_label or DA_CUTOFF_LABEL) if horizon == "day_ahead" else 24
+            c = (d - 1) * 24 + (label - 1) - latency
             if c < MIN_HISTORY:
                 continue
             t = np.arange(d * 24, min((d + span) * 24, series.n))
@@ -296,6 +302,7 @@ def run(archive, period, horizons=None, latency=0, out=None, use_weather=True, o
         except Exception as exc:  # network or cache problem: weather models are then not run
             print(f"weather unavailable: {exc}")
     report = {"status": STATUS, "period": period, "target_range": [first, last], "latency_hours": latency,
+              "day_ahead_cutoff_label": DA_CUTOFF_LABEL,
               "weather": "Open-Meteo previous_runs day 2, Tbilisi, mean of the two clock hours around each label"
                          if weather is not None else "not used", "horizons": {}}
     store = {}
@@ -367,12 +374,15 @@ def calibrate_intervals(folder, horizons=("rolling24", "day_ahead", "d7", "d30")
 
 
 def main(argv=None):
+    global DA_CUTOFF_LABEL
     parser = argparse.ArgumentParser(description="Historical forecast tournament (research)")
     parser.add_argument("--archive", type=Path, default=ROOT / "data/processed/demand.csv")
     parser.add_argument("--period", choices=list(PERIODS), default="validation")
     parser.add_argument("--horizons", nargs="*", choices=list(HORIZONS))
     parser.add_argument("--latency", type=int, default=0)
     parser.add_argument("--no-weather", action="store_true")
+    parser.add_argument("--da-cutoff-label", type=int, default=17, choices=range(1, 25),
+                        help="D-1 hour label of the Day-Ahead cutoff (17: owner decision D-1 17:00; 12: earlier design)")
     parser.add_argument("--out", type=Path, default=ROOT / "data/forecasts/tournament")
     parser.add_argument("--intervals", action="store_true",
                         help="only calibrate intervals on validation forecasts and score them on test forecasts in --out")
@@ -380,6 +390,7 @@ def main(argv=None):
     if args.intervals:
         print(json.dumps(calibrate_intervals(args.out), indent=1)[:2000])
         return
+    DA_CUTOFF_LABEL = args.da_cutoff_label
     run(args.archive, args.period, args.horizons, args.latency, args.out, not args.no_weather)
 
 

@@ -19,7 +19,7 @@ units.
 | Horizon | Cutoff | Targets | Origins |
 |---|---|---|---|
 | Rolling 24h | every hour | next 24 positions | every position (train stride 6, refit 91 d) |
-| Fixed Day-Ahead | D-1, hour label 12 | day D, labels 1-24 | daily (refit 30 d) |
+| Fixed Day-Ahead | D-1, hour label 17 (ends at the owner-confirmed D-1 17:00 decision time); `--da-cutoff-label 12` reproduces the earlier design | day D, labels 1-24 | daily (refit 30 d) |
 | 7 days | D-1, label 24 | days D..D+6 | daily (refit 91 d) |
 | 30 days | D-1, label 24 | days D..D+29 | weekly |
 | 12 months | end of month M | monthly sums M+1..M+12 | monthly |
@@ -28,6 +28,13 @@ Models: daily seasonal naive (same label, latest day at or before the cutoff), w
 naive blend, Ridge, LightGBM, XGBoost, CatBoost, ETS / SARIMA / Prophet on daily means spread over hours
 with the profile of the last four same weekdays, ensembles (equal means). Metrics: MAE, RMSE, WAPE,
 bias (forecast - actual), daily peak MAE and bias, peak timing MAE (hours).
+
+## Day-Ahead cutoff change (2027-01-02)
+Results computed before this change used hour label 12 and are labelled so in the dashboard; new
+reports record `day_ahead_cutoff_label`. Label 17 gives models five more known hours of D-1, so
+the two sets are not comparable and earlier numbers must not be reused as label-17 evidence.
+The 2025 test period has already been scored once under label 12; re-scoring it under label 17 is a
+protocol alignment, not model selection, and any model choice stays on 2024 validation.
 
 ## Results
 
