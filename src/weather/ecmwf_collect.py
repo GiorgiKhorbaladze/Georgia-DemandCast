@@ -64,7 +64,12 @@ def collect(conn, opener=urlopen, sleep=time.sleep):
         return {"status": "rate_limited", "detail": str(exc)}
     except Exception as exc:
         return {"status": "error", "detail": f"{type(exc).__name__}: {str(exc)[:120]}"}
-    added = ecmwf_store.store(conn, snap)
+    try:
+        added = ecmwf_store.store(conn, snap)
+    except Exception as exc:
+        if getattr(exc, "sqlstate", None) == "42P01":          # undefined_table: db/007 not applied
+            return {"status": "error", "detail": "demandcast.ecmwf_vintages missing: the owner must apply db/007"}
+        return {"status": "error", "detail": f"store failed: {type(exc).__name__}"}
     return {"status": "stored" if added else "already_stored",
             **{k: snap[k] for k in ("issued_utc", "issued_uncertain", "received_utc", "valid_first", "valid_last",
                                      "null_values", "payload_sha256")}}
@@ -81,6 +86,10 @@ GROUP BY 1 ORDER BY 1"""
 def coverage(conn, days=14):
     try:
         return conn.execute(COVERAGE_Q, (ecmwf.MODEL, days)).fetchall()
+    except Exception as exc:
+        if getattr(exc, "sqlstate", None) == "42P01":
+            return []                                          # reported by collect(); nothing to cover
+        raise
     finally:
         conn.rollback()
 

@@ -100,6 +100,17 @@ class _NoStore:
     def rollback(self): pass
 
 
+class Isolation(unittest.TestCase):
+    def test_only_the_gated_workflow_runs_the_collector(self):
+        users = [p for p in list((ROOT / "src").rglob("*.py")) + list((ROOT / ".github/workflows").glob("*.yml"))
+                 if "ecmwf_collect" in p.read_text().replace("tests.test_ecmwf_collect", "")
+                 and p.name != "ecmwf_collect.py"]
+        self.assertEqual([p.name for p in users], ["ecmwf-collect.yml"])
+        for p in (ROOT / "src").rglob("*.py"):                  # no model or app reads the vintage table
+            if p.name not in ("ecmwf_collect.py", "ecmwf_store.py", "wx_da.py"):
+                self.assertNotIn("ecmwf_vintages", p.read_text(), str(p))
+
+
 class Workflow(unittest.TestCase):
     def test_gated_scheduled_and_dispatchable(self):
         text = (ROOT / ".github/workflows/ecmwf-collect.yml").read_text()
@@ -143,6 +154,20 @@ class Database(unittest.TestCase):
         self.assertEqual(sum(r[1] for r in rows), 1)
         t = ecmwf_collect.text(b, rows)
         self.assertIn("| 1 | 1 | 0 |", t)
+
+    def test_without_db_007_fails_closed_and_stores_nothing(self):
+        c = self.pg.connect(DSN)
+        c.execute("DROP TABLE demandcast.ecmwf_vintages CASCADE")
+        c.commit()
+        c.close()
+        c = self.ingest()
+        try:
+            s = ecmwf_collect.collect(c, FakeOpenMeteo(), lambda w: None)
+            self.assertEqual(ecmwf_collect.coverage(c), [])
+        finally:
+            c.close()
+        self.assertEqual(s["status"], "error")
+        self.assertIn("apply db/007", s["detail"])
 
     def test_rate_limited_run_leaves_no_row(self):
         c = self.ingest()
