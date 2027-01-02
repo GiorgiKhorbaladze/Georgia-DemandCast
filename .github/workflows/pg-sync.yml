@@ -78,13 +78,29 @@ jobs:
       - name: Append to PostgreSQL
         if: env.DEMANDCAST_PG_DSN != ''
         run: python -m src.pgstore sync-live --sqlite "$RUNNER_TEMP/live.sqlite" >> "$GITHUB_STEP_SUMMARY"
+      - name: Provisional hours, 3-day overlap (Issue #35; OFF until the owner sets PROVISIONAL_SYNC_APPROVED and applies db/004)
+        id: provisional
+        if: env.DEMANDCAST_PG_DSN != '' && vars.PROVISIONAL_SYNC_APPROVED == 'true'
+        # Exit 3 = synced but stale/incomplete hours (data state): warning only. Any other non-zero
+        # exit (Python or database error) fails this step; later model steps still run, and the
+        # job is failed at the end ("Fail the job if the provisional sync failed").
+        continue-on-error: true
+        run: |
+          set +e
+          python -m src.provisional_sync sync --lookback-days 3
+          rc=$?
+          if [ "$rc" -eq 3 ]; then echo "::warning::provisional hours stale or incomplete (see log)"; exit 0; fi
+          if [ "$rc" -ne 0 ]; then echo "::error::provisional sync failed with exit code $rc (see log)"; fi
+          exit "$rc"
       - name: Issue the live-data experimental model (after the sync, on the freshest hours)
-        if: env.DEMANDCAST_PG_DSN != ''
+        # not after a genuine provisional-sync error (outcome failure); runs when that step is skipped (gate off) or warned stale (exit 3)
+        if: env.DEMANDCAST_PG_DSN != '' && steps.provisional.outcome != 'failure'
         env:
           BACKTEST_ONLY: ${{ inputs.backtest_only || 'false' }}
         run: if [ "$BACKTEST_ONLY" != "true" ]; then python -m src.live_model; fi
       - name: Issue the live XGBoost experimental model (Issue #34)
-        if: env.DEMANDCAST_PG_DSN != ''
+        # not after a genuine provisional-sync error (outcome failure); runs when that step is skipped (gate off) or warned stale (exit 3)
+        if: env.DEMANDCAST_PG_DSN != '' && steps.provisional.outcome != 'failure'
         env:
           BACKTEST_DAYS: ${{ inputs.backtest_days || '0' }}
           BACKTEST_ONLY: ${{ inputs.backtest_only || 'false' }}
@@ -94,7 +110,8 @@ jobs:
           if [ "$BACKTEST_ONLY" != "true" ]; then python -m src.live_xgb; fi
           if [ "$BACKTEST_DAYS" != "0" ]; then python -m src.live_xgb backtest "$BACKTEST_DAYS" >> "$GITHUB_STEP_SUMMARY"; fi
       - name: Issue the live nowcast experimental model
-        if: env.DEMANDCAST_PG_DSN != ''
+        # not after a genuine provisional-sync error (outcome failure); runs when that step is skipped (gate off) or warned stale (exit 3)
+        if: env.DEMANDCAST_PG_DSN != '' && steps.provisional.outcome != 'failure'
         env:
           NOWCAST_DAYS: ${{ inputs.nowcast_backtest_days || '0' }}
           BACKTEST_ONLY: ${{ inputs.backtest_only || 'false' }}
@@ -120,3 +137,8 @@ jobs:
           if share > 80:
               print(f"::warning title=Database near free limit::{share}% of the configured limit")
           PY
+      - name: Fail the job if the provisional sync failed
+        if: always() && steps.provisional.outcome == 'failure'
+        run: |
+          echo "::error::provisional sync step failed; see its log above"
+          exit 1

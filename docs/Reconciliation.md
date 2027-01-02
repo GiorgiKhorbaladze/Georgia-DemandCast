@@ -47,3 +47,13 @@ workflow. Units, demand definition and hour convention stay UNCONFIRMED (docs/So
 - Choosing the convention and perimeter rule (a `final_mappings` row) and the quality rule.
 - Scheduled incremental collection into `provisional_hourly`, missing-hour monitoring and the
   remaining Issue #35 criteria: this PR does not complete the issue.
+
+## Incremental sync and monitoring (src/provisional_sync.py)
+- `sync --lookback-days 3`: re-derives the last 3 days plus today for both groupings in one
+  transaction under an advisory lock. Unchanged hours are no-ops; a revised slot (value or
+  QUALITY code) adds a row. Overlapping runs serialise; a race stays idempotent (primary key).
+- `monitor`: incomplete hours with missing-slot counts, unqualified hours, age of the newest
+  complete hour (stale above 3 h; exit code 1). Prints no values and never reads finals.
+- Workflow step in pg-sync.yml is **off** until the owner sets the repository variable
+  `PROVISIONAL_SYNC_APPROVED=true` after applying db/004. The 3-minute collection itself already
+  runs incrementally with gap recovery (src/live/collect.py, `days` look-back).
