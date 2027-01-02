@@ -1,0 +1,30 @@
+name: Schema check (read-only)
+# Owner-dispatched only. Reports which migrations are applied and the latest collection/issue times.
+# Never applies a migration: src.migrate_check runs in a READ ONLY transaction and never prints the DSN.
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: "all = every required migration; day_ahead = 001, 002, 003 and the db/008 17:00 guard"
+        type: choice
+        options: [all, day_ahead]
+        default: all
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      DEMANDCAST_PG_DSN: ${{ secrets.DEMANDCAST_PG_DSN }}
+      SCOPE: ${{ inputs.scope }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "psycopg[binary]"
+      - name: Check
+        run: |
+          set -o pipefail
+          python -m src.migrate_check --scope "${SCOPE:-all}" | tee -a "$GITHUB_STEP_SUMMARY"
