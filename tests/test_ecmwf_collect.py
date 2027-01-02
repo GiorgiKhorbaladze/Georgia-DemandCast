@@ -78,6 +78,35 @@ class Pacing(unittest.TestCase):
         self.assertIn("CC BY 4.0", t)
         self.assertIn("none stored", t)
 
+    def test_preflight_refuses_before_any_request(self):
+        for pre, detail in (((False, False), "apply db/007"), ((True, False), "cannot insert")):
+            store, http = _NoStore(), FakeOpenMeteo()
+            store.preflight = pre
+            calls = []
+            s = ecmwf_collect.collect(store, lambda req, timeout=None: calls.append(req) or http(req, timeout), lambda w: None)
+            self.assertEqual(s["status"], "error")
+            self.assertIn(detail, s["detail"])
+            self.assertEqual((calls, store.stored), ([], []))
+
+    def test_counts_are_what_arrived(self):
+        http = FakeOpenMeteo()
+        s = ecmwf_collect.collect(_NoStore(), http, lambda w: None)
+        self.assertEqual(s["cities_received"], s["cities_expected"])
+        self.assertEqual(s["values_total"] - s["values_present"], s["null_values"])
+        self.assertIn(f"{s['values_present']}/{s['values_total']} values present", ecmwf_collect.text(s, []))
+
+    def test_connection_error_is_bounded_and_hides_the_dsn(self):
+        import io, contextlib, os
+        def boom():
+            raise RuntimeError("connection to postgresql://u:SECRETPW@host/db failed")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), unittest.mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("PGCONNECT_TIMEOUT", None)
+            self.assertEqual(ecmwf_collect.main(["collect"], connect=boom), 1)
+            self.assertEqual(os.environ["PGCONNECT_TIMEOUT"], "15")
+        self.assertNotIn("SECRETPW", out.getvalue())
+        self.assertIn("database connection failed: RuntimeError", out.getvalue())
+
     def test_exit_codes(self):
         class C:
             def close(self): pass
@@ -92,7 +121,11 @@ class _NoStore:
     def __init__(self):
         self.stored = []
 
+    preflight = (True, True)
+
     def execute(self, sql, params=None):
+        if sql == ecmwf_collect.PREFLIGHT_Q:
+            return type("R", (), {"fetchone": lambda _s: self.preflight})()
         self.stored.append(params)
         return type("R", (), {"rowcount": 1})()
 
@@ -108,7 +141,25 @@ class Isolation(unittest.TestCase):
         self.assertEqual([p.name for p in users], ["ecmwf-collect.yml"])
         for p in (ROOT / "src").rglob("*.py"):                  # no model or app reads the vintage table
             if p.name not in ("ecmwf_collect.py", "ecmwf_store.py", "wx_da.py"):
-                self.assertNotIn("ecmwf_vintages", p.read_text(), str(p))
+                self.assertFalse(reads_vintages(p.read_text()), str(p))
+
+    def test_metadata_check_allowed_data_access_caught(self):
+        self.assertFalse(reads_vintages("SELECT to_regclass('demandcast.ecmwf_vintages') IS NOT NULL"))
+        for bad in ("SELECT * FROM demandcast.ecmwf_vintages",
+                    "to_regclass('demandcast.ecmwf_vintages'); SELECT payload FROM ecmwf_vintages",
+                    "JOIN demandcast.ecmwf_vintages v ON true"):
+            self.assertTrue(reads_vintages(bad), bad)
+
+
+CATALOG_ONLY = ("to_regclass('demandcast.ecmwf_vintages')", "db/007_ecmwf_vintages.sql")
+
+
+def reads_vintages(text):
+    """True if the text names the vintage table other than in a catalog-only existence check
+    (src/migrate_check.py uses to_regclass, which reads no row)."""
+    for allowed in CATALOG_ONLY:
+        text = text.replace(allowed, "")
+    return "ecmwf_vintages" in text
 
 
 class Workflow(unittest.TestCase):

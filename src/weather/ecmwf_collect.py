@@ -15,6 +15,7 @@ or rate-limited run stores nothing and is never recorded as coverage.
 Exit codes: 0 stored or already stored; 4 rate limited; 1 any other error.
 """
 import argparse
+import os
 import sys
 import time
 from urllib.error import HTTPError
@@ -56,8 +57,44 @@ def paced(opener=urlopen, sleep=time.sleep):
     return call
 
 
+PREFLIGHT_Q = ("SELECT to_regclass('demandcast.ecmwf_vintages') IS NOT NULL, "
+               "coalesce(has_any_column_privilege(to_regclass('demandcast.ecmwf_vintages'), 'INSERT'), false)")
+
+
+def preflight(conn):
+    """None if the table exists and this role may insert; else an error status. Runs BEFORE any
+    network request, so a missing migration or role costs no API call."""
+    try:
+        exists, can_insert = conn.execute(PREFLIGHT_Q).fetchone()
+    except Exception as exc:
+        return {"status": "error", "detail": f"preflight failed: {type(exc).__name__}"}
+    finally:
+        conn.rollback()
+    if not exists:
+        return {"status": "error", "detail": "demandcast.ecmwf_vintages missing: the owner must apply db/007"}
+    if not can_insert:
+        return {"status": "error", "detail": "this role cannot insert into demandcast.ecmwf_vintages"}
+    return None
+
+
+def received_counts(snap):
+    """What actually arrived (never the nominal request): cities, hours, values present / total."""
+    total = present = 0
+    for city in snap["data"]:
+        for var in snap["variables"]:
+            vals = city["hourly"].get(var) or []
+            total += len(vals)
+            present += sum(v is not None for v in vals)
+    return {"cities_received": len(snap["data"]), "cities_expected": len(snap["cities"]),
+            "hours_received": len(snap["data"][0]["hourly"]["time"]) if snap["data"] else 0,
+            "values_present": present, "values_total": total}
+
+
 def collect(conn, opener=urlopen, sleep=time.sleep):
     """Status dict; never raises for network or rate-limit failures."""
+    failed = preflight(conn)
+    if failed:
+        return failed
     try:
         snap = ecmwf.snapshot(paced(opener, sleep))
     except RateLimited as exc:
@@ -70,7 +107,7 @@ def collect(conn, opener=urlopen, sleep=time.sleep):
         if getattr(exc, "sqlstate", None) == "42P01":          # undefined_table: db/007 not applied
             return {"status": "error", "detail": "demandcast.ecmwf_vintages missing: the owner must apply db/007"}
         return {"status": "error", "detail": f"store failed: {type(exc).__name__}"}
-    return {"status": "stored" if added else "already_stored",
+    return {"status": "stored" if added else "already_stored", **received_counts(snap),
             **{k: snap[k] for k in ("issued_utc", "issued_uncertain", "received_utc", "valid_first", "valid_last",
                                      "null_values", "payload_sha256")}}
 
@@ -100,6 +137,8 @@ def text(status, rows):
         lines.append(f"- this run: issued {status['issued_utc']} (uncertain: {status['issued_uncertain']}), "
                      f"received {status['received_utc']}, valid {status['valid_first']} .. {status['valid_last']} "
                      f"Asia/Tbilisi, nulls {status['null_values']}")
+        lines.append(f"- received: {status['cities_received']}/{status['cities_expected']} cities, "
+                     f"{status['hours_received']} hours, {status['values_present']}/{status['values_total']} values present")
     if status.get("detail"):
         lines.append(f"- detail: {status['detail']}")
     lines.append("Stored vintages by receipt day (Asia/Tbilisi): day | rows | runs | uncertain | issued range | "
@@ -120,7 +159,12 @@ def main(argv=None, connect=None, opener=urlopen):
     a = p.parse_args(argv)
     if connect is None:
         from src.pgstore import connect
-    conn = connect()
+    os.environ.setdefault("PGCONNECT_TIMEOUT", "15")          # bounded; libpq reads it
+    try:
+        conn = connect()
+    except Exception as exc:                                  # never print the DSN or the driver message
+        print(f"ECMWF IFS ({ecmwf.MODEL}) collection: error\n- detail: database connection failed: {type(exc).__name__}")
+        return 1
     try:
         status = collect(conn, opener) if a.mode == "collect" else {"status": "report only"}
         print(text(status, coverage(conn, a.days)))
