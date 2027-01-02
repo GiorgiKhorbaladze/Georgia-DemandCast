@@ -163,6 +163,9 @@ def reads_vintages(text):
 
 
 class Workflow(unittest.TestCase):
+    def test_ci_runs_the_collector_database_tests(self):
+        self.assertIn("tests.test_ecmwf_store tests.test_ecmwf_collect -v", (ROOT / ".github/workflows/ci.yml").read_text())
+
     def test_gated_scheduled_and_dispatchable(self):
         text = (ROOT / ".github/workflows/ecmwf-collect.yml").read_text()
         self.assertIn("if: vars.ECMWF_COLLECT_APPROVED == 'true'", text)
