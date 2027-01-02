@@ -1,0 +1,25 @@
+name: DemandCast CI (Day-Ahead decision time, PostgreSQL)
+# Separate file so the shared ci.yml is not edited in parallel with #64, #67 and #69.
+# Synthetic data only, disposable postgres:16 service; no secrets.
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  postgres-da-decision:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-only-synthetic
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    env:
+      DEMANDCAST_TEST_PG_DSN: postgresql://postgres:ci-only-synthetic@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt -r requirements-live-model.txt
+      - run: python -m unittest tests.test_da_decision tests.test_live_model tests.test_score_live -v

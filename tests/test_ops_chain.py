@@ -20,7 +20,8 @@ class Operations(unittest.TestCase):
         self.admin.execute("DROP SCHEMA IF EXISTS demandcast CASCADE")
         self.admin.commit()
         pgstore.apply_schema(self.admin, [pgstore.ROOT / "db" / name for name in
-                                         ("001_schema.sql", "002_supabase.sql", "003_ops.sql")])
+                                         ("001_schema.sql", "002_supabase.sql", "003_ops.sql",
+                                          "008_da_decision_1700.sql")])
         self.writer = self.connect("demandcast_writer")
         self.app = self.connect("demandcast_app")
 

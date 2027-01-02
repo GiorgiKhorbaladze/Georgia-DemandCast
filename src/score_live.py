@@ -26,7 +26,7 @@ SELECT DISTINCT ON (model, model_version, target)
 FROM demandcast.issued
 WHERE horizon='day_ahead' AND timing='forecast'
   AND split_part(target,'/',1) = ((issued_at AT TIME ZONE 'Asia/Tbilisi')::date + 1)::text
-  AND (issued_at AT TIME ZONE 'Asia/Tbilisi')::time <= time '12:00'
+  AND (issued_at AT TIME ZONE 'Asia/Tbilisi')::time <= time '17:00'
   AND split_part(target,'/',1) <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tbilisi')::date::text
 ORDER BY model, model_version, target, issued_at, run_id
 """
@@ -68,7 +68,7 @@ def _match(issues, records, now):
         hour = int(label)
         midnight = datetime.fromisoformat(day).replace(tzinfo=TBILISI)
         issued = issued.astimezone(timezone.utc)
-        if not (1 <= hour <= 24 and midnight - timedelta(days=1) <= issued <= midnight - timedelta(hours=12)
+        if not (1 <= hour <= 24 and midnight - timedelta(days=1) <= issued <= midnight - timedelta(hours=7)
                 and midnight + timedelta(hours=hour) <= now and isfinite(float(prediction))):
             continue
         forecast = _latest(by_key["forecast", day], issued, 24)

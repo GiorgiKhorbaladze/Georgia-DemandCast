@@ -178,7 +178,7 @@ def _issue_in_process(args):
 
 class Registry(unittest.TestCase):
     """QA 2026-12-12 (#13 P2) and CENTRAL's final registry remediation."""
-    CUTOFF = ("2026-01-01", 11)  # ends 11:00 local = 07:00 UTC; Day-Ahead decision 12:00 local = 08:00 UTC
+    CUTOFF = ("2026-01-01", 11)  # ends 11:00 local = 07:00 UTC; Day-Ahead decision 17:00 local = 13:00 UTC
     DAY = [("2026-01-02", h) for h in range(1, 25)]
 
     def setUp(self):
@@ -281,7 +281,16 @@ class Registry(unittest.TestCase):
 
     # issuance timing
     def test_after_decision_time_or_before_the_input_exists_is_refused(self):
-        self.assertRefused("issued_after_decision_time", at="2026-01-01T09:00:00Z")
+        self.assertRefused("issued_after_decision_time", at="2026-01-01T13:01:00Z")        # D-1 17:01 Tbilisi
+        self.assertRefused("issued_after_decision_time", at="2026-01-01T13:00:00.000001Z")  # just after 17:00
+        self.assertRefused("issued_after_target_ended", at="2026-01-02T09:00:00Z")
+
+    def test_decision_time_is_d_minus_1_1700_tbilisi_inclusive(self):
+        import datetime as dt
+        self.assertEqual(self.R.decision_utc("day_ahead", dt.date(2026, 1, 2)),
+                         dt.datetime(2026, 1, 1, 13, tzinfo=dt.timezone.utc))
+        for at in ("2026-01-01T12:59:00Z", "2026-01-01T13:00:00Z"):                   # 16:59 and 17:00 accepted
+            self.issue(at=at)
         self.assertRefused("cutoff_after_issue", at="2026-01-01T06:30:00Z")
         self.assertRefused("finite", values=[1.0] * 23 + [float("nan")])
 

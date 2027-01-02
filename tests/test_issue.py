@@ -18,7 +18,7 @@ class Issuance(TestCase):
 
     def test_day_ahead_window(self):
         for hour in range(24):
-            self.assertEqual("day_ahead" in issue.horizons(self.now.replace(hour=hour)), 8 <= hour < 12)
+            self.assertEqual("day_ahead" in issue.horizons(self.now.replace(hour=hour)), 8 <= hour < 17)
 
     def test_repeats_last_complete_week(self):
         target = pd.date_range("2026-12-11", periods=35)

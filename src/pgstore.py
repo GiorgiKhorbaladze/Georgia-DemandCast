@@ -9,6 +9,7 @@ the owner approves a real database (no external transfer is made by this module 
 
 The DSN comes from the environment or a secret, never from Git. Every write is one transaction.
 """
+import datetime as _dt
 import argparse
 import csv
 import hashlib
@@ -19,7 +20,7 @@ from pathlib import Path
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA_FILES = [ROOT / "db/001_schema.sql"]
+SCHEMA_FILES = [ROOT / "db/001_schema.sql", ROOT / "db/008_da_decision_1700.sql"]  # 008: D-1 17:00 guard
 TABLES = ["datasets", "ingest_batches", "observations", "live_records", "forecast_batches", "forecast_values"]
 
 
@@ -110,11 +111,25 @@ def grid(horizon, now_utc, cutoff=None):
     cut_date, cut_label = cut.split("/")
     base = dt.datetime.fromisoformat(cut_date) + dt.timedelta(hours=int(cut_label) - 1)
     if horizon == "day_ahead":
-        day = local.date() + dt.timedelta(days=1 if local.hour < 12 else 2)
+        # inclusive decision time: issued_at <= D-1 17:00:00 Tbilisi targets tomorrow; any later instant the day after
+        day = local.date() + dt.timedelta(days=1 if local <= dt.datetime.combine(local.date(), dt.time(17)) else 2)
         starts = [dt.datetime.combine(day, dt.time()) + dt.timedelta(hours=k) for k in range(24)]
     else:
         starts = [base + dt.timedelta(hours=k) for k in range(1, horizon_sizes()[horizon] + 1)]
     return cut, [(f"{s.date()}/{s.hour + 1}", "nowcast" if s <= local else "forecast") for s in starts]
+
+
+DA_OPEN, DA_DECISION = _dt.time(8), _dt.time(17)
+
+
+def in_da_window(local):
+    """Day-Ahead issue window, timestamp-precise: 08:00:00 <= local <= 17:00:00 Tbilisi (naive local
+    or aware, converted). 17:00:00 is inside; 17:00:00.000001 and later are not (db/008 rule)."""
+    import datetime as dt
+    if local.tzinfo is not None:
+        local = local.astimezone(dt.timezone.utc).replace(tzinfo=None) + dt.timedelta(hours=4)
+    day = local.date()
+    return dt.datetime.combine(day, DA_OPEN) <= local <= dt.datetime.combine(day, DA_DECISION)
 
 
 def horizon_sizes():

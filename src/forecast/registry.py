@@ -21,8 +21,8 @@ Strict validation (CENTRAL 2026-12-12):
   rolling24 / d7 / d30 = the 24 / 168 / 720 consecutive positions right after the cutoff;
 - issue is refused if the stated input cutoff has not ended, if the first target's hour had
   already ended (retroactive; rolling24's first target is the hour in progress), or, for
-  Day-Ahead, after D-1 12:00 local (Tbilisi UTC+4; label bounds taken conservatively because the
-  hour convention is UNCONFIRMED). The D-1 12:00 cutoff is EXPERIMENTAL (labels 10/14 tested).
+  Day-Ahead, after D-1 17:00:00 local (Tbilisi UTC+4), inclusive: 17:00:00 is accepted, any later
+  instant refused. Owner-confirmed decision time (Source-Discovery 4b); db/008 applies it in the database.
 - The 12-month (annual, monthly sums) horizon is NOT supported by this registry.
 No production model is selected; nothing schedules issues; nothing is tuned on 2025.
 The file is private (data/forecasts/registry.jsonl, ignored by Git).
@@ -43,7 +43,7 @@ TBILISI_UTC_OFFSET_HOURS = 4  # Georgia has no daylight saving time
 BATCH_SIZE = {"rolling24": 24, "day_ahead": 24, "d7": 7 * 24, "d30": 30 * 24}
 UNSUPPORTED = {"m12": "the 12-month (monthly sums) horizon is not supported by this registry"}
 FORECAST_ONLY = {"day_ahead"}  # routes that may hold no target already started at issue
-DECISION = {"day_ahead": (1, 12)}  # (days before the target day, local hour): EXPERIMENTAL cutoff
+DECISION = {"day_ahead": (1, 17)}  # (days before the target day, local hour); issued_at <= D-1 17:00:00 Tbilisi, inclusive (owner-confirmed; db/008)
 SCORING_ENABLED = False
 
 
@@ -207,6 +207,9 @@ def issue(path, model, version, cutoff, targets, values, horizon, weather_vintag
              "timing": timing(now.replace(microsecond=0), parsed), "values": [float(v) for v in values]}
     batch["sha256"] = hashlib.sha256(_canonical(batch)).hexdigest()
     reason = check_batch(batch)
+    decision = decision_utc(horizon, parsed[0][0]) if horizon in DECISION else None
+    if not reason and decision is not None and now > decision:
+        reason = "issued_after_decision_time"  # full-precision clock: issued_at is stored to the second
     if reason:
         raise ValueError(f"not a prospective forecast: {reason}")
     line = (json.dumps(batch, sort_keys=True) + "\n").encode()
