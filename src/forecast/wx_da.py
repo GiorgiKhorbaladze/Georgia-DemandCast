@@ -22,9 +22,12 @@ Protocol (both arms share everything except the temperature term):
   consumption weights need verified data; none used). Asia/Tbilisi is fixed UTC+4 (no DST since
   2005); a payload with any other offset is refused by ecmwf.validate.
 - HDD = max(0, 18 - T), CDD = max(0, T - 22) in degC: fixed assumptions, not tuned.
+- Numeric safety, fail closed and never clipped: a baseline with a non-finite or non-positive
+  value, non-finite coefficients, or an adjusted value that is non-finite or <= 0 MW excludes the
+  arm for that day with an explicit reason.
 
 Results are kept in three separate sections: historical backtest (replay of stored vintages),
-prospective shadow (provenance-bound issues, #73), live operational (none: no weather model runs).
+prospective shadow (provenance-bound issues, #76), live operational (none: no weather model runs).
 """
 import datetime as dt
 import hashlib
@@ -160,6 +163,9 @@ def run_day(records, vintages, day, days, history, cut=None):
     if base is None:
         out["reason"] = "baseline: load incomplete at origin"
         return out
+    if not all(isfinite(v) and v > 0 for v in base):
+        out.update(baseline=None, reason="baseline invalid: non-finite or non-positive MW")
+        return out
     snap, digest, temps = select_vintage(vintages, day, cut)
     if snap is None:
         out["reason"] = digest
@@ -178,8 +184,16 @@ def run_day(records, vintages, day, days, history, cut=None):
         out["reason"] = f"insufficient vintage history ({n_days} < {MIN_TRAIN} days)"
         return out
     coef = fit(train)
-    out["candidate"] = [b * (1.0 + float(coef @ x)) for b, x in zip(base, degree_terms(temps))]
     out.update(coef=[float(c) for c in coef], train_days=n_days)
+    if not all(isfinite(c) for c in out["coef"]):
+        out["reason"] = "candidate invalid: non-finite coefficients"
+        return out
+    adjusted = [b * (1.0 + float(coef @ x)) for b, x in zip(base, degree_terms(temps))]
+    # fail closed, never clip: a non-finite or non-positive MW value excludes the candidate for this day
+    if not all(isfinite(v) and v > 0 for v in adjusted):
+        out["reason"] = "candidate invalid: non-finite or non-positive adjusted MW"
+        return out
+    out["candidate"] = adjusted
     return out
 
 
@@ -231,7 +245,7 @@ def report(backtest_score, prospective_score=None):
     lines = ["Day-Ahead temperature candidate (research only; no uplift or superiority claimed)", "",
              "## Historical backtest (replay of stored ECMWF vintages received by each D-1 17:00 origin)"]
     lines += _section(backtest_score)
-    lines += ["", "## Prospective shadow (provenance-bound issues, #73)"]
+    lines += ["", "## Prospective shadow (provenance-bound issues, #76)"]
     lines += _section(prospective_score) if prospective_score else ["- no prospective shadow issues yet"]
     lines += ["", "## Live operational", "- none: no weather model is operational"]
     return "\n".join(lines)
@@ -305,19 +319,19 @@ def prospective(rows, truth):
 
 
 def issue_shadow(conn, day, records_days, *, provenance_api=None, vintage_reader=None):
-    """Issue both arms for D through the provenance API (#73) with the SAME load snapshot and config;
-    the candidate also cites its exact vintage digest. Needs #69 (ecmwf_store) and #73 (provenance),
+    """Issue both arms for D through the provenance API (#76) with the SAME load snapshot and config;
+    the candidate also cites its exact vintage digest. Needs ecmwf_store (#69, on main) and #76 (provenance),
     and db/007 + db/009 applied by the owner. Not called by any workflow."""
     if provenance_api is None:
         try:
             from src.forecast import provenance as provenance_api
         except ImportError as exc:
-            raise RuntimeError("requires #73 (src/forecast/provenance.py) and db/009") from exc
+            raise RuntimeError("requires #76 (src/forecast/provenance.py) and db/009") from exc
     if vintage_reader is None:
         try:
             from src.weather.ecmwf_store import vintages as vintage_reader
         except ImportError as exc:
-            raise RuntimeError("requires #69 (src/weather/ecmwf_store.py) and db/007") from exc
+            raise RuntimeError("requires src/weather/ecmwf_store.py (#69) and db/007") from exc
     now = conn.execute("SELECT clock_timestamp()").fetchone()[0].astimezone(dt.timezone.utc)
     if now > origin_utc(day):
         return {"status": "skipped", "reason": "after the D-1 17:00 decision time"}

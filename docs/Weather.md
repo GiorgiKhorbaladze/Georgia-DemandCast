@@ -64,5 +64,5 @@ Not wired into any workflow or production forecast, and no uplift is claimed. It
 
   The latest eligible run is used, and its exact digest is kept. Realised, reanalysis or retro-fetched weather is never used.
 - **Feature:** the value at each hour's interval start (label h = local h-1:00), as the equal-weight mean of the 5 cities. Asia/Tbilisi is a fixed UTC+4; any other offset is refused.
-- **Report:** three separate sections. The historical backtest replays stored vintages; the prospective shadow covers provenance-bound issues (#73); the live operational section is empty because no weather model runs.
-- **Dependencies:** shadow issuance needs #69 (db/007) and #73 (db/009). Without them it refuses with `requires #69` or `requires #73`; nothing of theirs is copied here.
+- **Report:** three separate sections. The historical backtest replays stored vintages; the prospective shadow covers provenance-bound issues (#76); the live operational section is empty because no weather model runs.
+- **Dependencies:** shadow issuance needs the vintage store (#69, on main; db/007 owner-applied), vintages collected by #77 (db/007 + `ECMWF_COLLECT_APPROVED`), and provenance #76 (db/009). Without #76 it refuses with `requires #76`; nothing of it is copied here.

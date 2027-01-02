@@ -173,6 +173,46 @@ class Protocol(unittest.TestCase):
         base, _ = wx_da.baseline(self.recs + late, day, self.days)                    # ... revised after it
         self.assertEqual(base, wx_da.baseline(self.recs, day, self.days)[0])
 
+    def _day_with(self, coef, temp):
+        """run_day for the last scored day with the fitted coefficients forced to `coef` and a
+        target-day vintage of constant `temp` (degC, within ecmwf.validate's range)."""
+        from unittest import mock
+        day = self.score_days[-1]
+        history = {r["day"]: (r["baseline"], r["temps"]) for r in self.res if r["temps"] is not None and r["day"] < day}
+        prev = day - dt.timedelta(days=1)
+        v = vintage(dt.datetime.combine(prev, dt.time(6), UTC), dt.datetime.combine(prev, dt.time(12), UTC), prev,
+                    temp=lambda t: temp)
+        with mock.patch.object(wx_da, "fit", return_value=wx_da.np.array(coef, dtype=float)):
+            return wx_da.run_day(self.recs, [v], day, self.days, history)
+
+    def test_invalid_adjusted_forecast_fails_closed_with_reason(self):
+        cases = {"candidate invalid: non-finite coefficients": ([float("nan"), 0.0, 0.0], 5.0),
+                 "candidate invalid: non-finite or non-positive adjusted MW": ([0.0, -0.05, 0.0], -40.0)}  # 1-0.05*58 < 0
+        for reason, (coef, temp) in cases.items():
+            r = self._day_with(coef, temp)
+            self.assertIsNone(r["candidate"], reason)
+            self.assertEqual(r["reason"], reason)
+            self.assertIsNotNone(r["baseline"])                          # the baseline arm is unaffected
+        r = self._day_with([0.0, 1e308, 0.0], -55.0)                      # overflow to infinity
+        self.assertIsNone(r["candidate"])
+        self.assertTrue(r["reason"].startswith("candidate invalid"))
+        ok = self._day_with([0.0, 0.01, 0.002], 59.0)                     # extreme heat, valid multiplier
+        self.assertTrue(all(math.isfinite(x) and x > 0 for x in ok["candidate"]))
+
+    def test_invalid_day_is_excluded_from_the_common_sample_not_clipped(self):
+        bad = self._day_with([0.0, -0.05, 0.0], -40.0)
+        s = wx_da.score([bad], self.truth)
+        self.assertEqual(s["days_common"], 0)
+        self.assertEqual(s["excluded"], {"candidate invalid: non-finite or non-positive adjusted MW": 1})
+
+    def test_invalid_baseline_excluded(self):
+        from unittest import mock
+        day = self.score_days[-1]
+        with mock.patch("src.live_model.values", return_value=([0.0] + [1000.0] * 23, None)):
+            r = wx_da.run_day(self.recs, self.vint, day, self.days, {})
+        self.assertIsNone(r["baseline"])
+        self.assertEqual(r["reason"], "baseline invalid: non-finite or non-positive MW")
+
     def test_training_uses_only_days_complete_at_the_origin(self):
         r = next(x for x in self.res if x["candidate"] is not None)
         self.assertLess(r["train_days"], (r["day"] - DAYS[8]).days + 1)
@@ -268,7 +308,7 @@ class ShadowIssue(unittest.TestCase):
                 raise AssertionError("must not touch the database")
         with self.assertRaises(RuntimeError) as ctx:
             wx_da.issue_shadow(Conn(), dt.date(2027, 1, 10), ["2027-01-01"])
-        self.assertRegex(str(ctx.exception), r"requires #(73|69)")
+        self.assertRegex(str(ctx.exception), r"requires #76")
 
     def test_both_arms_share_load_and_config_candidate_cites_digest(self):
         days = [str(d) for d in DAYS[:30]]
