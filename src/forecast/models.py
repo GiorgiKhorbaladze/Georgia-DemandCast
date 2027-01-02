@@ -20,6 +20,11 @@ CATEGORICAL = ["hour_label", "weekday", "month"]
 GBM_PARAMS = {"n_estimators": 400, "learning_rate": 0.05}
 
 
+import os as _os
+# CPU threads per gradient-boosting fit (DEMANDCAST_THREADS, default 2): bounded so two tournament
+# processes on one machine cannot oversubscribe the CPU (2027-01-02: parallel runs stalled at n_jobs=4).
+THREADS = max(1, int(_os.environ.get("DEMANDCAST_THREADS", "2")))
+
 class Model:
     name = "model"
     needs_fit = False
@@ -111,7 +116,7 @@ class LightGBM(_Direct):
 
     def _fit(self, x, y, w=None):
         import lightgbm
-        self.model_ = lightgbm.LGBMRegressor(**GBM_PARAMS, num_leaves=63, verbose=-1, n_jobs=4).fit(x, y, sample_weight=w)
+        self.model_ = lightgbm.LGBMRegressor(**GBM_PARAMS, num_leaves=63, verbose=-1, n_jobs=THREADS).fit(x, y, sample_weight=w)
 
     def _predict(self, x):
         return self.model_.predict(x)
@@ -122,7 +127,7 @@ class XGBoost(_Direct):
 
     def _fit(self, x, y, w=None):
         import xgboost
-        self.model_ = xgboost.XGBRegressor(**GBM_PARAMS, max_depth=8, tree_method="hist", n_jobs=4).fit(x, y, sample_weight=w)
+        self.model_ = xgboost.XGBRegressor(**GBM_PARAMS, max_depth=8, tree_method="hist", n_jobs=THREADS).fit(x, y, sample_weight=w)
 
     def _predict(self, x):
         return self.model_.predict(x)
@@ -134,7 +139,7 @@ class CatBoost(_Direct):
     def _fit(self, x, y, w=None):
         import catboost
         self.model_ = catboost.CatBoostRegressor(iterations=GBM_PARAMS["n_estimators"], learning_rate=0.08, depth=8,
-                                                 verbose=False, thread_count=4, allow_writing_files=False).fit(x, y, sample_weight=w)
+                                                 verbose=False, thread_count=THREADS, allow_writing_files=False).fit(x, y, sample_weight=w)
 
     def _predict(self, x):
         return self.model_.predict(x)

@@ -273,6 +273,8 @@ def weather_vintage(series, lead_days=2, region="tbilisi"):
     from src.weather import openmeteo
     start, end = series.dates[0].date(), series.dates[-1].date()
     table = openmeteo.frame([region], start, end, "previous_runs", lead_days=lead_days)
+    for f in table.attrs.get("failed_chunks", []):
+        print(f"weather chunk missing (left NaN, not filled): {f[0]} {f[1]}..{f[2]}: {f[3]}")
     hourly = table.set_index("time").temperature_2m
     clock = pd.DatetimeIndex(np.repeat(series.dates, 24)) + pd.to_timedelta(np.tile(np.arange(24), len(series.dates)), "h")
     before = hourly.reindex(clock).to_numpy()
