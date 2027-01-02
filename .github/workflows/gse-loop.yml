@@ -54,3 +54,32 @@ jobs:
       - name: Start the next loop
         if: ${{ !cancelled() && env.DEMANDCAST_PG_DSN != '' && steps.guard.outputs.others == '0' && github.ref == 'refs/heads/main' }}
         run: gh api -X POST "repos/${{ github.repository }}/actions/workflows/gse-loop.yml/dispatches" -f ref=main
+
+  issue:
+    # Hourly baseline issuance (rolling24; day_ahead only in D-1 08:00-17:00 Tbilisi) in its own job,
+    # so it does not wait for the sparse pg-sync cron. Separate process: a failure here never stops collection.
+    needs: []
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    env:
+      DEMANDCAST_PG_DSN: ${{ secrets.DEMANDCAST_PG_DSN }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Exit if another loop is already running
+        id: guard
+        if: env.DEMANDCAST_PG_DSN != ''
+        run: |
+          n=$(gh api "repos/${{ github.repository }}/actions/workflows/gse-loop.yml/runs?status=in_progress" --jq '[.workflow_runs[] | select(.id != ${{ github.run_id }})] | length')
+          echo "others=$n" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: env.DEMANDCAST_PG_DSN != '' && steps.guard.outputs.others == '0'
+      - uses: actions/setup-python@v5
+        if: env.DEMANDCAST_PG_DSN != '' && steps.guard.outputs.others == '0'
+        with:
+          python-version: '3.12'
+          cache: pip
+      - if: env.DEMANDCAST_PG_DSN != '' && steps.guard.outputs.others == '0'
+        run: pip install -r requirements.txt
+      - name: Issue the baseline once per hour for about 5 hours
+        if: env.DEMANDCAST_PG_DSN != '' && steps.guard.outputs.others == '0'
+        run: python -m src.live.loop_issue --loop-minutes 290 --interval 300
