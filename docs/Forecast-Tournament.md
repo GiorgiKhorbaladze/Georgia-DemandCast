@@ -19,7 +19,7 @@ units.
 | Horizon | Cutoff | Targets | Origins |
 |---|---|---|---|
 | Rolling 24h | every hour | next 24 positions | every position (train stride 6, refit 91 d) |
-| Fixed Day-Ahead | D-1, hour label 12 | day D, labels 1-24 | daily (refit 30 d) |
+| Fixed Day-Ahead | D-1, hour label 17 (ends at the owner-confirmed D-1 17:00 decision time); `--da-cutoff-label 12` reproduces the earlier design | day D, labels 1-24 | daily (refit 30 d) |
 | 7 days | D-1, label 24 | days D..D+6 | daily (refit 91 d) |
 | 30 days | D-1, label 24 | days D..D+29 | weekly |
 | 12 months | end of month M | monthly sums M+1..M+12 | monthly |
@@ -29,7 +29,37 @@ naive blend, Ridge, LightGBM, XGBoost, CatBoost, ETS / SARIMA / Prophet on daily
 with the profile of the last four same weekdays, ensembles (equal means). Metrics: MAE, RMSE, WAPE,
 bias (forecast - actual), daily peak MAE and bias, peak timing MAE (hours).
 
-## Results
+## Day-Ahead cutoff change (2027-01-02)
+Results computed before this change used hour label 12 and are labelled so in the dashboard; new
+reports record `day_ahead_cutoff_label`. Label 17 gives models five more known hours of D-1, so
+the two sets are not comparable and earlier numbers must not be reused as label-17 evidence.
+The 2025 test period has already been scored once under label 12; re-scoring it under label 17 is a
+protocol alignment, not model selection, and any model choice stays on 2024 validation.
+
+### Is label 17 known at 17:00? (latency)
+GSE's newest file trails the clock by about 3-5 minutes (docs/Live-Channels.md) and the loop polls
+every 5 minutes, so the full 16:00-17:00 hour is normally stored only at about 17:05-17:10. At the
+17:00 decision the last **complete** hour is therefore label 16. Label 17 with `--latency 0` is an
+upper bound. **`--latency 1` is the honest Day-Ahead protocol** (label 16 complete), and `--latency 2`
+is a stress case. Operational scoring does not use this assumption: live issuance uses only actuals
+whose `received_utc` is at or before the issue time (`live_model.run`).
+
+### Protocol (owner decision 2027-01-02)
+- **Main Day-Ahead protocol:** `--latency 1` (now the default). `--latency 0` is the optimistic scenario and `--latency 2` the conservative one.
+- **Operational forecasts:** use the actual receipt times (`received_utc`).
+- **Main ensemble:** the equal-weight combination. Weighted, per-hour and per-season combinations are research variants.
+- **New challengers, all with parameters fixed in advance:**
+  - ElasticNet (alpha 0.5, l1_ratio 0.5);
+  - SARIMAX on daily means, with the vintage temperature and heating/cooling terms 18/22 °C as exogenous inputs. A day without a vintage stays unforecast. A numerically failed origin stays unforecast and shows in the coverage;
+  - LSTM and GRU (`src/forecast/rnn.py`, optional torch): 168-hour input, 48 outputs, hidden size 64, 40 epochs, seeded.
+- **Reporting:** `src/forecast/evaluate.py` gives segment metrics (winter, summer, workday, weekend or holiday, daily peak hour, daily minimum hour), daily energy and peak errors, and an equal-weight mean-rank table, all on the common sample of hours.
+
+### Combinations (`src/forecast/combine.py`)
+Equal, inverse-MAE, simplex-constrained and stacking combinations are evaluated by rolling origin
+(month m fitted only on earlier target days, at least 60 days). The stacking penalty had a scaling
+bug (multiplied by the sample size), found after a first look at validation output and fixed; the
+fixed `ALPHA = 1.0` on standardised inputs was not tuned.
+
 
 Numeric results (validation 2024, test 2025, test 2026, intervals, Day-Ahead cutoff sensitivity and
 rolling 24h peak metrics) are derived from owner data whose publication rights are not confirmed.

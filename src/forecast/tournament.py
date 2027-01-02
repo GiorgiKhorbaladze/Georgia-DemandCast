@@ -11,7 +11,9 @@ Hyperparameters are fixed in code before any run; nothing is tuned on either per
 
 Horizons (hour labels are source labels; interval convention UNCONFIRMED):
 - rolling24: cutoff every hour, targets the next 24 hours;
-- day_ahead: cutoff at hour label 12 of D-1 (minus latency), targets the 24 hours of D;
+- day_ahead: cutoff at hour label DA_CUTOFF_LABEL of D-1 (minus latency), targets the 24 hours of D;
+  default 17 = the last hour ending at the owner-confirmed D-1 17:00 decision time (12 = the
+  earlier, stricter design, kept for the sensitivity comparison);
 - d7: cutoff at the end of D-1, targets D .. D+6 hourly;
 - d30: cutoff at the end of D-1 every 7th day, targets the next 30 days hourly;
 - m12: monthly sums of source values (unit UNCONFIRMED), cutoff at a month end, months 1-12 ahead.
@@ -57,10 +59,13 @@ class Horizon:
 
 HORIZONS = {
     "rolling24": Horizon("rolling24", eval_stride=1, train_stride=6, refit_days=91,
-                         models=("daily_naive", "weekly_naive", "naive_blend", "ridge", "lightgbm", "xgboost", "catboost")),
+                         models=("daily_naive", "weekly_naive", "naive_blend", "ridge", "lightgbm", "xgboost", "catboost",
+                                 "ridge_weather", "lightgbm_weather", "xgboost_weather", "catboost_weather")),
     "day_ahead": Horizon("day_ahead", refit_days=30,
                          models=("daily_naive", "weekly_naive", "naive_blend", "ridge", "lightgbm", "xgboost", "catboost",
-                                 "ridge_weather", "lightgbm_weather", "ets", "sarima", "prophet")),
+                                 "ridge_weather", "lightgbm_weather", "xgboost_weather", "catboost_weather",
+                                 "elasticnet", "elasticnet_weather",
+                                 "ets", "sarima", "sarimax_weather", "prophet", "lstm", "gru")),
     "d7": Horizon("d7", refit_days=91, models=("daily_naive", "weekly_naive", "naive_blend", "ridge", "lightgbm",
                                                "xgboost", "catboost", "ets", "sarima", "prophet")),
     "d30": Horizon("d30", eval_stride=7, train_stride=7, refit_days=91,
@@ -68,7 +73,10 @@ HORIZONS = {
 }
 
 
-def plan(series, horizon, first_target_day, last_target_day, latency=0, stride=1):
+DA_CUTOFF_LABEL = 17   # hour label h = interval (h-1):00-h:00 Tbilisi; label 17 ends at 17:00 (owner decision)
+
+
+def plan(series, horizon, first_target_day, last_target_day, latency=0, stride=1, da_label=None):
     """Arrays (cutoffs, targets) for every evaluated origin whose targets fall in the day range."""
     lo, hi = series.position(first_target_day, 1), series.position(last_target_day, 24)
     cut, tgt = [], []
@@ -82,7 +90,8 @@ def plan(series, horizon, first_target_day, last_target_day, latency=0, stride=1
         start_day = series.dates.get_loc(pd.Timestamp(first_target_day)) - (span - 1)
         end_day = series.dates.get_loc(pd.Timestamp(last_target_day))
         for d in range(max(start_day, 1), end_day + 1, stride):
-            c = (d - 1) * 24 + (11 if horizon == "day_ahead" else 23) - latency
+            label = (da_label or DA_CUTOFF_LABEL) if horizon == "day_ahead" else 24
+            c = (d - 1) * 24 + (label - 1) - latency
             if c < MIN_HISTORY:
                 continue
             t = np.arange(d * 24, min((d + span) * 24, series.n))
@@ -94,9 +103,14 @@ def plan(series, horizon, first_target_day, last_target_day, latency=0, stride=1
 
 
 def make_model(name):
+    if name in ("lstm", "gru"):
+        from src.forecast import rnn                 # optional torch; ImportError = "not run"
+        return {"lstm": rnn.LSTM, "gru": rnn.GRU}[name]()
     weather = name.endswith("_weather")
     cls = M.HOURLY[name.removesuffix("_weather")]
-    return cls(weather=True) if weather else cls() if not issubclass(cls, M._Direct) else cls(weather=False)
+    if not issubclass(cls, M._Direct):
+        return cls()                     # daily models: SARIMAXTemp reads the weather array itself
+    return cls(weather=weather)
 
 
 def run_model(series, horizon, name, cutoffs, targets, latency=0, weather=None, treatment="A", flags=None):
@@ -263,15 +277,77 @@ def run_monthly(series, period, names=("seasonal_naive", "ets", "sarima", "proph
 
 def weather_vintage(series, lead_days=2, region="tbilisi"):
     """Temperature per position from Open-Meteo previous_runs (forecast `lead_days` days before),
-    averaged over the two clock hours around each hour label. NaN where not available."""
+    averaged over the two clock hours around each hour label. BOTH endpoints are required: if either
+    is missing (including a failed-chunk boundary) the value is NaN, never the other endpoint alone.
+    Open-Meteo previous_runs run times are approximate: NOT proven pre-cutoff vintages."""
     from src.weather import openmeteo
     start, end = series.dates[0].date(), series.dates[-1].date()
     table = openmeteo.frame([region], start, end, "previous_runs", lead_days=lead_days)
+    for f in table.attrs.get("failed_chunks", []):
+        print(f"weather chunk missing (left NaN, not filled): {f[0]} {f[1]}..{f[2]}: {f[3]}")
     hourly = table.set_index("time").temperature_2m
     clock = pd.DatetimeIndex(np.repeat(series.dates, 24)) + pd.to_timedelta(np.tile(np.arange(24), len(series.dates)), "h")
     before = hourly.reindex(clock).to_numpy()
     after = hourly.reindex(clock + pd.Timedelta(hours=1)).to_numpy()
-    return np.nanmean(np.vstack([before, after]), axis=0)
+    return (before + after) / 2.0                  # NaN if either endpoint is NaN
+
+
+CITIES = ("tbilisi", "rustavi", "kutaisi", "batumi", "zugdidi")
+WEATHER_CONFIGS = ("tbilisi", "rustavi", "mean5", "separate5", "terms5", "weighted5")
+
+
+MIN_WEIGHT_DAYS = 365
+
+
+def fit_city_weights(series, temps, before_day):
+    """Simplex weights of the city temperatures, fitted ONLY on days before `before_day` (the first
+    scored day): minimise the squared error of a daily-mean-load regression on weekday dummies,
+    trend and HDD/CDD (16.5 / 19 degC, as in the features) of the weighted temperature."""
+    from scipy.optimize import minimize
+    # Frozen on complete days strictly before D-1 of the first scored day D: no actual of D-1
+    # (whose hours after the 17:00 / latency cutoff are not known at the first decision) is used.
+    before_day = before_day - 1
+    days = np.arange(before_day)
+    load = series.values[: before_day * 24].reshape(-1, 24).mean(axis=1)      # NaN if any hour missing
+    t = temps[: before_day * 24].reshape(before_day, 24, -1).mean(axis=1)
+    ok = ~np.isnan(t).any(axis=1) & ~np.isnan(load)
+    if ok.sum() < MIN_WEIGHT_DAYS:
+        raise ValueError(f"weighted5: only {int(ok.sum())} complete load+weather days before the period "
+                         f"(need {MIN_WEIGHT_DAYS}); not fitted")
+    wd = np.eye(7)[series.dates[:before_day].day_of_week.to_numpy()]
+    base = np.c_[wd, days / 365.0][ok]
+    y, t = load[ok], t[ok]
+
+    def sse(z):
+        w = np.exp(z) / np.exp(z).sum()
+        tw = t @ w
+        x = np.c_[base, np.clip(16.5 - tw, 0, None), np.clip(tw - 19.0, 0, None)]
+        b = np.linalg.lstsq(x, y, rcond=None)[0]
+        return float(((x @ b - y) ** 2).sum())
+    z = minimize(sse, np.zeros(t.shape[1]), method="Nelder-Mead", options={"maxiter": 2000, "xatol": 1e-4}).x
+    return np.exp(z) / np.exp(z).sum()
+
+
+def weather_config(series, config, first_scored_day, lags=(), lead_days=2):
+    """Weather inputs for one configuration, from Open-Meteo previous_runs day-`lead_days`
+    forecasts per city (issued before the D-1 cutoff; run times approximate, NOT proven vintages).
+    Missing hours stay NaN (those pairs are then not forecast by weather models)."""
+    from src.forecast.data import Weather
+    if config in ("tbilisi", "rustavi"):
+        return Weather(weather_vintage(series, lead_days, config), [config], lags=lags), None
+    temps = np.column_stack([weather_vintage(series, lead_days, c) for c in CITIES])
+    if config == "mean5":
+        return Weather(temps.mean(axis=1), ["mean5"], lags=lags), None
+    if config == "separate5":
+        return Weather(temps, list(CITIES), lags=lags), None
+    if config == "terms5":
+        terms = np.c_[temps.mean(axis=1), np.clip(16.5 - temps, 0, None).mean(axis=1),
+                      np.clip(temps - 19.0, 0, None).mean(axis=1)]
+        return Weather(terms, ["temp", "hdd", "cdd"], kind="terms", lags=lags), None
+    if config == "weighted5":
+        w = fit_city_weights(series, temps, first_scored_day)
+        return Weather(temps @ w, ["weighted5"], lags=lags), dict(zip(CITIES, np.round(w, 3).tolist()))
+    raise ValueError(f"unknown weather config {config!r}; one of {WEATHER_CONFIGS}")
 
 
 def ensembles(forecasts, validation_mae=None):
@@ -286,17 +362,22 @@ def ensembles(forecasts, validation_mae=None):
     return out
 
 
-def run(archive, period, horizons=None, latency=0, out=None, use_weather=True, only=None):
+def run(archive, period, horizons=None, latency=1, out=None, use_weather=True, only=None,
+        weather_cfg="tbilisi", lags=()):
     series = from_archive(archive)
     first, last = PERIODS[period]
-    weather = None
+    weather, city_weights = None, None
     if use_weather:
         try:
-            weather = weather_vintage(series, lead_days=2)
+            weather, city_weights = weather_config(series, weather_cfg, series.position(first, 1) // 24, lags)
         except Exception as exc:  # network or cache problem: weather models are then not run
             print(f"weather unavailable: {exc}")
     report = {"status": STATUS, "period": period, "target_range": [first, last], "latency_hours": latency,
-              "weather": "Open-Meteo previous_runs day 2, Tbilisi, mean of the two clock hours around each label"
+              "day_ahead_cutoff_label": DA_CUTOFF_LABEL, "weather_config": weather_cfg if use_weather else "none",
+              "temperature_lags_h": list(lags),
+              "city_weights": city_weights,
+              "weather": f"Open-Meteo previous_runs day 2 ({weather_cfg}), mean of the two clock hours around each label; "
+                         "run times approximate, not proven pre-cutoff vintages"
                          if weather is not None else "not used", "horizons": {}}
     store = {}
     for hname in horizons or HORIZONS:
@@ -367,12 +448,19 @@ def calibrate_intervals(folder, horizons=("rolling24", "day_ahead", "d7", "d30")
 
 
 def main(argv=None):
+    global DA_CUTOFF_LABEL
     parser = argparse.ArgumentParser(description="Historical forecast tournament (research)")
     parser.add_argument("--archive", type=Path, default=ROOT / "data/processed/demand.csv")
     parser.add_argument("--period", choices=list(PERIODS), default="validation")
     parser.add_argument("--horizons", nargs="*", choices=list(HORIZONS))
-    parser.add_argument("--latency", type=int, default=0)
+    parser.add_argument("--latency", type=int, default=1,
+                        help="hours before an actual hour is usable (owner decision 2027-01-02: 1 = main "
+                             "protocol; 0 = optimistic, 2 = conservative scenario)")
     parser.add_argument("--no-weather", action="store_true")
+    parser.add_argument("--weather-config", default="tbilisi", choices=WEATHER_CONFIGS)
+    parser.add_argument("--temp-lags", type=int, nargs="*", default=[], help="e.g. 6 12 24 48 72")
+    parser.add_argument("--da-cutoff-label", type=int, default=17, choices=range(1, 25),
+                        help="D-1 hour label of the Day-Ahead cutoff (17: owner decision D-1 17:00; 12: earlier design)")
     parser.add_argument("--out", type=Path, default=ROOT / "data/forecasts/tournament")
     parser.add_argument("--intervals", action="store_true",
                         help="only calibrate intervals on validation forecasts and score them on test forecasts in --out")
@@ -380,7 +468,9 @@ def main(argv=None):
     if args.intervals:
         print(json.dumps(calibrate_intervals(args.out), indent=1)[:2000])
         return
-    run(args.archive, args.period, args.horizons, args.latency, args.out, not args.no_weather)
+    DA_CUTOFF_LABEL = args.da_cutoff_label
+    run(args.archive, args.period, args.horizons, args.latency, args.out, not args.no_weather,
+        weather_cfg=args.weather_config, lags=tuple(args.temp_lags))
 
 
 if __name__ == "__main__":

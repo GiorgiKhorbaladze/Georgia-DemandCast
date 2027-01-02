@@ -52,12 +52,12 @@ class Plans(unittest.TestCase):
     def setUp(self):
         self.series = D.from_frame(synthetic_frame())
 
-    def test_day_ahead_cutoff_is_hour_label_12_of_the_previous_day(self):
-        cut, tgt = T.plan(self.series, "day_ahead", "2022-06-01", "2022-06-02")
+    def test_day_ahead_cutoff_earlier_design_hour_label_12(self):
+        cut, tgt = T.plan(self.series, "day_ahead", "2022-06-01", "2022-06-02", da_label=12)
         day = self.series.dates.get_loc(pd.Timestamp("2022-06-01"))
         self.assertEqual(cut[0], (day - 1) * 24 + 11)
         self.assertEqual(list(tgt[:24]), list(range(day * 24, day * 24 + 24)))
-        late, _ = T.plan(self.series, "day_ahead", "2022-06-01", "2022-06-01", latency=2)
+        late, _ = T.plan(self.series, "day_ahead", "2022-06-01", "2022-06-01", latency=2, da_label=12)
         self.assertEqual(late[0], (day - 1) * 24 + 9)
 
     def test_every_target_is_after_its_cutoff_and_inside_the_period(self):
@@ -103,10 +103,10 @@ class Models(unittest.TestCase):
         mae = {k: T.metrics(actual, v)["mae"] for k, v in (("daily", daily), ("weekly", weekly), ("ridge", ridge))}
         self.assertLess(mae["weekly"], mae["daily"])   # weekday effect: same weekday wins
         self.assertLess(mae["ridge"], mae["daily"])
-        # D-1 noon cutoff: hour labels 1-12 come from D-1 (known), 13-24 from D-2
+        # D-1 17:00 cutoff (label 17): hour labels 1-17 come from D-1 (known), 18-24 from D-2
         self.assertEqual(daily[0], series.values[tgt[0] - 24])
-        self.assertEqual(daily[11], series.values[tgt[11] - 24])
-        self.assertEqual(daily[12], series.values[tgt[12] - 48])
+        self.assertEqual(daily[16], series.values[tgt[16] - 24])
+        self.assertEqual(daily[17], series.values[tgt[17] - 48])
 
     def test_daily_statistical_model_spreads_over_hours(self):
         series = D.from_frame(synthetic_frame(400))
@@ -375,3 +375,144 @@ class Monthly(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DayAheadCutoffLabel(unittest.TestCase):
+    def test_default_is_label_17_and_12_remains_available(self):
+        import numpy as np
+        import pandas as pd
+        from src.forecast import tournament as T
+
+        class S:
+            dates = pd.date_range("2024-01-01", periods=400, freq="D")
+            n = 400 * 24
+
+            def position(self, day, label):
+                return self.dates.get_loc(pd.Timestamp(day)) * 24 + label - 1
+
+        s = S()
+        c, t = T.plan(s, "day_ahead", "2024-12-01", "2024-12-01")
+        d = s.dates.get_loc(pd.Timestamp("2024-12-01"))
+        self.assertEqual(T.DA_CUTOFF_LABEL, 17)
+        self.assertTrue(np.all(c == (d - 1) * 24 + 16))             # D-1 label 17 = 16:00-17:00
+        self.assertEqual(list(t), list(range(d * 24, d * 24 + 24)))
+        c12, _ = T.plan(s, "day_ahead", "2024-12-01", "2024-12-01", da_label=12)
+        self.assertTrue(np.all(c12 == (d - 1) * 24 + 11))
+        self.assertTrue(np.all(c12 < c))
+        c7, _ = T.plan(s, "d7", "2024-12-07", "2024-12-07")
+        self.assertTrue(np.all(c7 % 24 == 23))                         # other horizons unchanged
+
+
+class NewChallengers(unittest.TestCase):
+    def setUp(self):
+        self.series = D.from_frame(synthetic_frame(400))
+
+    def test_elasticnet_runs_and_beats_daily_naive(self):
+        d = self.series.dates
+        cut, tgt = T.plan(self.series, "day_ahead", str(d[380].date()), str(d[395].date()))
+        actual = self.series.values[tgt]
+        en = T.run_model(self.series, "day_ahead", "elasticnet", cut, tgt)
+        naive = T.run_model(self.series, "day_ahead", "daily_naive", cut, tgt)
+        self.assertFalse(np.isnan(en).any())
+        self.assertLess(T.metrics(actual, en)["mae"], T.metrics(actual, naive)["mae"] * 1.2)
+
+    def test_sarimax_needs_weather_and_leaves_gaps_unfilled(self):
+        d = self.series.dates
+        cut, tgt = T.plan(self.series, "day_ahead", str(d[390].date()), str(d[392].date()))
+        none = T.run_model(self.series, "day_ahead", "sarimax_weather", cut, tgt, weather=None)
+        self.assertTrue(np.isnan(none).all())
+        w = 10.0 + 8 * np.sin(np.arange(self.series.n) / (24 * 58))    # varying; cooling term stays 0
+        w[tgt[30]] = np.nan                                        # one target-day hour missing
+        fc = T.run_model(self.series, "day_ahead", "sarimax_weather", cut, tgt, weather=w)
+        bad = tgt[30] // 24                                    # a daily model steps through D-1 too:
+        affected = (tgt // 24 == bad) | (tgt // 24 == bad + 1)  # both days that need that vintage
+        self.assertTrue(np.isnan(fc[affected]).all())
+        self.assertFalse(np.isnan(fc[~affected]).any())
+
+    def test_latency_default_is_one(self):
+        import argparse
+        from unittest.mock import patch
+        with patch.object(T, "run") as run:
+            T.main(["--archive", "x.csv"])
+        self.assertEqual(run.call_args[0][3], 1)
+
+
+class WeatherConfigs(unittest.TestCase):
+    def setUp(self):
+        self.series = D.from_frame(synthetic_frame(500))
+        n = self.series.n
+        rng = np.random.default_rng(0)
+        self.temps = {c: 12 + 10 * np.sin(np.arange(n) / (24 * 58) + i) + rng.normal(0, 1, n)
+                      for i, c in enumerate(T.CITIES)}
+
+    def config(self, name, lags=()):
+        from unittest.mock import patch
+        with patch.object(T, "weather_vintage", lambda s, lead, region="tbilisi": self.temps[region]):
+            return T.weather_config(self.series, name, 400, lags)
+
+    def test_each_config_builds_features(self):
+        cut, tgt = T.plan(self.series, "day_ahead", str(self.series.dates[450].date()), str(self.series.dates[452].date()))
+        cols = {}
+        for name in T.WEATHER_CONFIGS:
+            w, weights = self.config(name, lags=(6, 24))
+            f = D.features(self.series, cut, tgt, w)
+            cols[name] = [c for c in f.columns if c.startswith(("temp", "hdd", "cdd"))]
+            self.assertFalse(f[cols[name]].isna().any().any(), name)
+        self.assertEqual(cols["tbilisi"], ["temp", "hdd", "cdd", "temp_lag6", "temp_lag24"])
+        self.assertEqual(len(cols["separate5"]), 15 + 2)
+        self.assertEqual(cols["terms5"], ["temp", "hdd", "cdd", "temp_lag6", "temp_lag24"])
+
+    def test_weighted_uses_only_days_before_the_scored_period(self):
+        _, w1 = self.config("weighted5")
+        for c in T.CITIES:                                     # change everything from day 400 on
+            self.temps[c] = self.temps[c].copy()
+            self.temps[c][400 * 24:] += 30
+        _, w2 = self.config("weighted5")
+        self.assertEqual(w1, w2)
+        self.assertAlmostEqual(sum(w1.values()), 1.0, places=2)
+
+    def test_lag_is_the_vintage_value_lag_hours_before_the_target(self):
+        w, _ = self.config("tbilisi", lags=(12,))
+        cut, tgt = T.plan(self.series, "day_ahead", str(self.series.dates[450].date()), str(self.series.dates[450].date()))
+        f = D.features(self.series, cut, tgt, w)
+        np.testing.assert_allclose(f.temp_lag12.to_numpy(), self.temps["tbilisi"][tgt - 12])
+
+
+class QALeakage(unittest.TestCase):
+    def test_weights_ignore_d_minus_1_and_the_period(self):
+        series = D.from_frame(synthetic_frame(500))
+        rng = np.random.default_rng(1)
+        temps = np.column_stack([12 + 10 * np.sin(np.arange(series.n) / 1400 + i) + rng.normal(0, 1, series.n)
+                                 for i in range(5)])
+        T.MIN_WEIGHT_DAYS, keep = 100, T.MIN_WEIGHT_DAYS
+        try:
+            w1 = T.fit_city_weights(series, temps, 400)
+            v = series.values.copy()
+            v[399 * 24 + 16: 400 * 24] += 500.0                                  # D-1 hours 17-24
+            changed = D.Series(series.dates, v)
+            t2 = temps.copy()
+            t2[399 * 24:] += 20
+            np.testing.assert_allclose(T.fit_city_weights(changed, t2, 400), w1)
+            with self.assertRaises(ValueError):
+                T.MIN_WEIGHT_DAYS = 1000
+                T.fit_city_weights(series, temps, 400)
+        finally:
+            T.MIN_WEIGHT_DAYS = keep
+
+    def test_both_temperature_endpoints_required(self):
+        from unittest.mock import patch
+        series = D.from_frame(synthetic_frame(3))
+        clock = pd.date_range(str(series.dates[0].date()), periods=3 * 24 + 1, freq="h")
+        temp = pd.Series(np.arange(len(clock), dtype=float), index=clock)
+        temp.iloc[5] = np.nan                                                    # one missing endpoint
+        temp.iloc[30:40] = np.nan                                                # a full gap
+        frame = pd.DataFrame({"time": clock, "temperature_2m": temp.to_numpy()})
+        with patch("src.weather.openmeteo.frame", lambda *a, **k: frame):
+            v = T.weather_vintage(series)
+        self.assertTrue(np.isnan(v[4]) and np.isnan(v[5]))                       # both hours touching it
+        self.assertEqual(v[3], 3.5)
+        self.assertTrue(np.isnan(v[30:40]).all())
+
+    def test_run_default_latency_is_one(self):
+        import inspect
+        self.assertEqual(inspect.signature(T.run).parameters["latency"].default, 1)

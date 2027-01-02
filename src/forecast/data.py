@@ -85,8 +85,45 @@ def features(series, cutoffs, targets, weather=None):
     for k in range(3):
         table[f"week_lag_{k}"] = last_same_hour(series, cutoffs, targets, 168, k)
     if weather is not None:
-        temp = weather[targets]
-        table["temp"] = temp
-        table["hdd"] = np.clip(16.5 - temp, 0, None)
-        table["cdd"] = np.clip(temp - 19.0, 0, None)
+        w = weather if isinstance(weather, Weather) else Weather(np.asarray(weather, float))
+        for j, col in enumerate(w.columns):
+            temp = w.values[targets, j]
+            if w.kind == "terms":                      # columns already are mean T / mean HDD / mean CDD
+                table[col] = temp
+                continue
+            sfx = "" if len(w.columns) == 1 else f"_{col}"
+            table["temp" + sfx] = temp
+            table["hdd" + sfx] = np.clip(16.5 - temp, 0, None)
+            table["cdd" + sfx] = np.clip(temp - 19.0, 0, None)
+        for lag in w.lags:                             # temperature `lag` hours before the target
+            src = np.maximum(targets - lag, 0)
+            table[f"temp_lag{lag}"] = np.where(targets - lag >= 0, w.scalar()[src], np.nan)
     return pd.DataFrame(table)
+
+
+class Weather:
+    """Weather inputs aligned with positions. values: (n,) or (n, k) forecast-vintage temperatures
+    known at each cutoff. kind 'temps': each column is a temperature (HDD/CDD derived per column);
+    'terms': columns are precomputed terms used as given. lags: extra features, the scalar
+    temperature (first column, or the column mean for several cities) `lag` hours before the target.
+    A value after the cutoff is itself a forecast from the vintage, never an observation."""
+
+    def __init__(self, values, columns=None, kind="temps", lags=()):
+        v = np.asarray(values, float)
+        self.values = v.reshape(-1, 1) if v.ndim == 1 else v
+        self.columns = list(columns) if columns is not None else [f"c{j}" for j in range(self.values.shape[1])]
+        self.kind, self.lags = kind, tuple(lags)
+
+    def scalar(self):
+        if self.kind == "terms":
+            return self.values[:, 0]
+        return self.values.mean(axis=1) if self.values.shape[1] > 1 else self.values[:, 0]
+
+    def __getitem__(self, idx):                        # models that expect a 1-D temperature array
+        return self.scalar()[idx]
+
+    def __len__(self):
+        return len(self.values)
+
+    def __array__(self, dtype=None, copy=None):
+        return np.asarray(self.scalar(), dtype=dtype)
