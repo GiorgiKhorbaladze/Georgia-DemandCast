@@ -108,7 +108,48 @@ class Database(unittest.TestCase):
             self.assertIn(reason, str(ctx.exception))
         finally:
             c.close()
-        self.assertEqual(self.admin.execute("SELECT count(*) FROM demandcast.forecast_batches").fetchone()[0], 0)
+        self.assertEqual(self.counts(), (0, 0, 0))
+
+    def counts(self):
+        row = self.admin.execute("SELECT (SELECT count(*) FROM demandcast.forecast_batches), "
+                                 "(SELECT count(*) FROM demandcast.forecast_values), "
+                                 "(SELECT count(*) FROM demandcast.forecast_provenance)").fetchone()
+        self.admin.rollback()
+        return tuple(row)
+
+    def test_refusal_after_the_batch_is_written_is_atomic(self):
+        """A failure inside issue_forecast_provenanced AFTER issue_forecast() stored the batch (here:
+        a provenance insert forced to fail) leaves no batch, values or provenance; the caller's
+        connection is rolled back and can issue again."""
+        self.admin.execute("CREATE FUNCTION demandcast.fail_once() RETURNS trigger LANGUAGE plpgsql AS "
+                           "$$ BEGIN RAISE EXCEPTION 'forced provenance failure'; END $$")
+        self.admin.execute("CREATE TRIGGER fail_once BEFORE INSERT ON demandcast.forecast_provenance "
+                           "FOR EACH ROW EXECUTE FUNCTION demandcast.fail_once()")
+        self.admin.commit()
+        c = self.ingest()
+        try:
+            with self.assertRaises(self.psycopg.Error) as ctx:
+                provenance.issue(c, **self.request(c))
+            self.assertIn("forced provenance failure", str(ctx.exception))
+            self.assertEqual(self.counts(), (0, 0, 0))
+            self.admin.execute("DROP TRIGGER fail_once ON demandcast.forecast_provenance")
+            self.admin.commit()
+            provenance.issue(c, **self.request(c))                 # same connection, after the refusal
+        finally:
+            c.close()
+        self.assertEqual(self.counts(), (1, 24, 1))
+
+    def test_wrong_provenance_on_an_open_read_transaction_rolls_back_cleanly(self):
+        c = self.ingest()
+        try:
+            req = self.request(c)                                  # leaves a read transaction open
+            req["load"] = dict(req["load"], sha256="f" * 64)
+            with self.assertRaises(self.psycopg.Error):
+                provenance.issue(c, **req)
+            self.assertEqual(c.info.transaction_status, self.psycopg.pq.TransactionStatus.IDLE)
+        finally:
+            c.close()
+        self.assertEqual(self.counts(), (0, 0, 0))
 
     def test_binds_snapshot_weather_config_code_and_output(self):
         c = self.ingest()
