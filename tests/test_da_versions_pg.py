@@ -56,6 +56,20 @@ class Versions(unittest.TestCase):
         rows = self.c.execute(q, ("fallback",)).fetchall()
         self.assertEqual({float(r[5]) for r in rows}, {108.0})
 
+    def test_sole_version_is_both_final_and_fallback(self):
+        self.add("solo", 15)
+        self.add("m", 8)
+        self.add("m", 12)
+        self.add("m", 16)
+        q = score_live.ISSUED.replace("demandcast.issued", "dav.issued")
+        picked = {role: sorted((r[0], float(r[5])) for r in self.c.execute(q, (role,)).fetchall())
+                  for role in score_live.ROLES}
+        self.assertEqual(picked["final"], [("m", 116.0)] * 2 + [("solo", 115.0)] * 2)
+        self.assertEqual(picked["fallback"], [("m", 108.0)] * 2 + [("solo", 115.0)] * 2)
+        self.assertEqual(picked["preliminary"], [("m", 112.0)] * 2)
+        for role, rows in picked.items():                  # one version per model and target
+            self.assertEqual(len(rows), len({(r[0], i) for i, r in enumerate(rows)}))
+
     def test_unknown_role_rejected(self):
         with self.assertRaises(ValueError):
             score_live.score(None, role="best")

@@ -1,8 +1,10 @@
 """Matched day-ahead evaluation. Hour END is an experimental convention.
 
-Use the first D-1 issuance per model/version, a GSE vintage recorded by that
-issuance and the latest available observations at query time. A later actual
-revision can change errors. No actual or forecast gaps are filled.
+One Day-Ahead version per model, target hour and role (see VERSIONS): final (default), fallback or
+preliminary. GSE's Day-Ahead forecast is, by default (gse_at='decision', owner-approved
+2027-01-02), the latest GSE version received by D-1 17:00:00; gse_at='issue' uses the version
+received by our own issue time. Actuals are the latest available at query time (database clock); a
+later actual revision can change errors. No actual or forecast gaps are filled.
 """
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -23,9 +25,10 @@ COLUMNS = ["model", "model_version", "date", "hour", "actual", "demandcast", "gs
 #   fallback    - the first version of the day (the early safety net),
 #   preliminary - any later version except the last,
 #   final       - the last version issued at or before D-1 17:00:00 (scored by default).
-# A single version is 'final' (and was also the fallback). GSE's forecast is matched as published by
-# each version's own issue time (never later than D-1 17:00), so a later version can use a later GSE
-# release only within the same decision window.
+# Selection (ISSUED) is by position, so each role has exactly one version per model and target:
+# final = the last (n = total), fallback = the first (n = 1), preliminary = neither. A sole version
+# is selected as BOTH final and fallback, so the fallback score is not biased towards days with
+# several versions. GSE matching: see _match (gse_at).
 VERSIONS = """
 WITH v AS (
   SELECT model, model_version, target, issued_at, run_id, value, input_cutoff, weather_vintage,
@@ -42,7 +45,8 @@ FROM v
 """
 ROLES = ("final", "fallback", "preliminary")
 ISSUED = ("SELECT model, model_version, target, issued_at, run_id, value, input_cutoff, weather_vintage "
-          "FROM (" + VERSIONS + ") r WHERE role = %s ORDER BY model, target, issued_at, run_id")
+          "FROM (" + VERSIONS + ") r WHERE CASE %s WHEN 'final' THEN n = total WHEN 'fallback' THEN n = 1 "
+          "ELSE n > 1 AND n < total END ORDER BY model, target, issued_at, run_id")
 
 # Only transfer total consumption. Keep all forecast vintages, not a current
 # view; ambiguous equal receipt timestamps fail closed in _latest().

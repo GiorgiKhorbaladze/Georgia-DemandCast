@@ -57,7 +57,8 @@ def direct_issue(conn, model, version, horizon, cut, batch, weather="none"):
 
 
 def predict(hours, grid, now_local):
-    return [1000.0 + now_local.hour] * len(grid), now_local.replace(minute=0, second=0, microsecond=0)
+    """Fake model; like the real ones it reports the START of the newest complete input hour."""
+    return [1000.0 + now_local.hour] * len(grid), now_local.replace(minute=0, second=0, microsecond=0) - dt.timedelta(hours=1)
 
 
 @unittest.skipUnless(DSN, "DEMANDCAST_TEST_PG_DSN not set")
@@ -104,6 +105,28 @@ class Issuer(unittest.TestCase):
         self.run_at(local(16, 59, 59))                # repeat: nothing new
         cuts = [r[2] for r in self.da()]
         self.assertEqual(cuts, [f"{DAY}/8", f"{DAY}/12", f"{DAY}/16"])
+
+    def test_delayed_actuals_never_advance_the_cutoff(self):
+        """At 16:05 the 15:00-16:00 hour has not arrived (newest complete input = 14:00-15:00, label 15):
+        the version is stored with cutoff /15, not the wall-clock /16. A repeat while still delayed
+        adds nothing; once the hour arrives (16:52) a new version /16 is issued."""
+        arrived = {"newest": None}
+
+        def delayed(hours, grid, now_local):
+            return [1.0] * len(grid), arrived["newest"]
+        arrived["newest"] = dt.datetime.combine(DAY, dt.time(14))
+        for at in (local(16, 5), local(16, 20)):
+            with patch.object(live_model, "values", delayed):
+                c = pgstore.connect(DSN)
+                live_model.run(Clock(c, at), predict=delayed)
+                c.commit()
+                c.close()
+        arrived["newest"] = dt.datetime.combine(DAY, dt.time(15))
+        c = pgstore.connect(DSN)
+        live_model.run(Clock(c, local(16, 52)), predict=delayed)
+        c.commit()
+        c.close()
+        self.assertEqual([r[2] for r in self.da()], [f"{DAY}/15", f"{DAY}/16"])
 
     def test_no_day_ahead_after_1700(self):
         self.run_at(local(17, 0, 0))                  # inclusive: allowed

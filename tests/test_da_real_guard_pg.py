@@ -18,7 +18,8 @@ def utc(day, h, m=0, s=0):
 
 
 def predict(hours, grid, now_local):
-    return [1000.0 + now_local.hour] * len(grid), now_local.replace(minute=0, second=0, microsecond=0)
+    """Fake model; like the real ones it reports the START of the newest complete input hour."""
+    return [1000.0 + now_local.hour] * len(grid), now_local.replace(minute=0, second=0, microsecond=0) - dt.timedelta(hours=1)
 
 
 @unittest.skipUnless(F.available() or F.REQUIRED, "libfaketime or PostgreSQL server binaries not installed")
