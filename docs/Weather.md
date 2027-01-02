@@ -48,3 +48,21 @@ approved. Equal or Tbilisi-only weights remain the defaults until verified weigh
   will be tested.
 - Owner: whether Open-Meteo's non-commercial terms fit this project; whether verified
   regional weights (population or distribution-zone consumption) can be provided.
+
+## Day-Ahead temperature planning candidate (research only; `src/forecast/wx_da.py`)
+
+Not wired into any workflow or production forecast, and no uplift is claimed. Its tests use synthetic data and validate code and leakage rules only.
+
+- **Origin:** D-1 17:00:00 Asia/Tbilisi, inclusive. Load and weather must both have been received by the cutoff (the origin in a replay; the database clock at issue for a shadow issue, never later than the origin).
+- **Arms:** the same `live_week_ratio` baseline, load snapshot, origins, target hours and common sample for both. The candidate multiplies the baseline by `1 + a + b*HDD + c*CDD` (base temperatures 18 °C and 22 °C, fixed assumptions). The coefficients are fitted only on earlier days complete at the origin; fewer than 14 such days means no candidate.
+- **Weather:** only stored ECMWF IFS vintages (the #69 store). A vintage is eligible if it:
+  - is certain;
+  - was issued and received by the cutoff;
+  - matches its payload hash and passes validation;
+  - has `temperature_2m` in °C;
+  - has all 24 local hours of D for all 5 cities.
+
+  The latest eligible run is used, and its exact digest is kept. Realised, reanalysis or retro-fetched weather is never used.
+- **Feature:** the value at each hour's interval start (label h = local h-1:00), as the equal-weight mean of the 5 cities. Asia/Tbilisi is a fixed UTC+4; any other offset is refused.
+- **Report:** three separate sections. The historical backtest replays stored vintages; the prospective shadow covers provenance-bound issues (#76); the live operational section is empty because no weather model runs.
+- **Dependencies:** shadow issuance needs the vintage store (#69, on main; db/007 owner-applied), vintages collected by #77 (db/007 + `ECMWF_COLLECT_APPROVED`), and provenance #76 (db/009). Without #76 it refuses with `requires #76`; nothing of it is copied here.
