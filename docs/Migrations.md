@@ -31,7 +31,8 @@ database; run the check.
 
 | File | Needed by | Idempotent | What it changes | Rollback |
 |---|---|---|---|---|
-| 001-004 | everything | yes (`IF NOT EXISTS`, `CREATE OR REPLACE`) | schema, roles, views | not applicable (base) |
+| 001-003 | everything, including Day-Ahead | yes (`IF NOT EXISTS`, `CREATE OR REPLACE`) | schema, roles, scoring | not applicable (base) |
+| 004 `provisional` | provisional sync only (not Day-Ahead) | yes | adds `provisional_hourly` | not applicable |
 | 005 `collector_status` | #64 heartbeat (merged) | yes | adds `collector_runs` | `DROP TABLE demandcast.collector_runs;` (the collector then skips the heartbeat) |
 | 007 `ecmwf_vintages` | collector #77, candidate #75 | yes | adds an append-only table, RLS, grants | only while empty: `DROP TABLE demandcast.ecmwf_vintages CASCADE;` |
 | **008 `da_decision_1700`** | **Day-Ahead issuance now** | yes | replaces `issue_forecast(jsonb)`: guard D-1 12:00 becomes D-1 17:00 (inclusive); also recreates `storage_report` (definition identical to db/001) and re-asserts the grants on `issue_forecast` (REVOKE from PUBLIC, EXECUTE to `demandcast_ingest`) | re-run only the `issue_forecast` definition and its grants from `db/001_schema.sql` (not the whole file) |
@@ -39,21 +40,74 @@ database; run the check.
 
 There is no `006` on `main` (it belongs to #67).
 
-## Applying 008 (priority: Day-Ahead is blocked)
-1. Run the check; confirm 001-005 are applied and 008 is missing.
-2. Open `db/008_da_decision_1700.sql` from `main` at a known commit and paste the whole file into the SQL
-   editor. Wrap it as `BEGIN; ... COMMIT;` so an error leaves nothing changed.
-3. Run the check again: 008 must read `applied (issue_forecast body = db/008)`, exit 0.
-4. **Restoration is not shown by green CI or by the check.** It is shown only by an actual issue:
-   - a complete, immutable Day-Ahead batch (24 values) for tomorrow;
-   - issued after 12:00 and at or before 17:00:00 Tbilisi (13:00 UTC);
-   - visible as `latest_day_ahead_issued_utc` in the check and in `demandcast.issued`;
-   - with no "apply db/008" warning in that run's log.
-5. Timing after 008: the live sync is scheduled hourly (`17 * * * *`), but GitHub ran it only
-   5 times between 2027-01-01 08:15 and 2027-01-02 11:27 UTC (observed gaps of 4-8 hours).
-   A Day-Ahead batch is issued only by a run between 08:00 and 17:00 Tbilisi; a delayed or skipped
-   schedule can miss the window for a day. This is a known limitation, not a guarantee of daily
-   issuance.
+## Production state 2027-01-02 and the Day-Ahead step (decoupled from 004/005)
+
+Read-only check run 53321999234 (exit 2): 001, 002, 003 present; 004, 005 missing; 007 not
+applied; 008 not applied (old 12:00 guard). Last Day-Ahead issue 2026-12-30 10:24 Tbilisi.
+
+**008 does not depend on 004 or 005.** db/008 replaces `issue_forecast(jsonb)` and `storage_report`
+(both from 001) and grants EXECUTE to `demandcast_ingest` (from 001/002). It reads no table of 004
+(`provisional_hourly`) or 005 (`collector_runs`). Shown by `test_day_ahead_needs_only_001_002_003_008`:
+on 001+002+003 only, 008 applies, the checker reads the 17:00 guard, and a real Day-Ahead issue goes
+through `pgstore.issue_forecast`. 004 (provisional sync) and 005 (collector heartbeat) serve other
+features and can follow separately.
+
+Pinned files (commit `40a5561` of main; check the hash before running):
+
+| Step | File | sha256 |
+|---|---|---|
+| 1 (now) | db/008_da_decision_1700.sql | `0f63a057e0278e8f46d68162a3808aa0a82d67ee6a295dfc287f03be82d337e6` |
+| 2 (later, own decision) | db/004_provisional.sql | `79a43d2c4edeba147dae957aaf53baaeeefcca0a7b63d6fcaa72e0e85ac7a9bd` |
+| 3 (later, own decision) | db/005_collector_status.sql | `261ff6b840e21fd924694548af03aa160d3a9eecb1db0798cc600f0546f2a414` |
+
+Step 1 is a generated, fail-closed script. Nothing is run by this tool; it only prints text.
+
+```
+python -m src.migrate_check --emit apply_008 > apply_008.sql      # at the merged commit of this PR
+```
+
+The same text is committed as `db/ops/apply_008.sql` (and `db/ops/rollback_008.sql`); a test keeps
+both equal to the generator. Paste the whole of `db/ops/apply_008.sql` from the merged commit into the Supabase SQL editor as the database owner and run it once.
+The script:
+- opens a transaction with `SET LOCAL lock_timeout = '5s'` and `statement_timeout = '60s'`;
+- preconditions (`DO ... RAISE EXCEPTION`): 001, 002, 003 present; `issue_forecast(jsonb)` is either
+  the exact db/001 body or already the db/008 body (md5 of the stored body, not a text search);
+- the unchanged db/008 file;
+- verification (`DO ... RAISE EXCEPTION`): the stored body equals the db/008 body exactly (md5),
+  `demandcast_ingest` can execute it, PUBLIC cannot;
+- `COMMIT`. Any raised check aborts the transaction and the final COMMIT becomes a ROLLBACK: nothing
+  is changed. A paste that alters the text (line endings, whitespace) fails verification, closed.
+
+Tested in `test_emitted_apply_and_rollback_fail_closed`: refusal without 003, apply, idempotent
+re-apply, rollback, refused rollback of a non-008 body, a failing verification that leaves the
+previous body in place, and the grant re-asserted.
+
+Verification after the script:
+1. Dispatch "Schema check (read-only)" with `scope = day_ahead`: expect exit 0 and
+   `008 applied (issue_forecast body = db/008)`. With `scope = all` it still exits 2 while 004/005 are
+   missing; that is expected and does not affect Day-Ahead.
+2. **Restoration is not shown by the script, CI or the check.** It is shown only by an actual issue:
+   a complete, immutable 24-value Day-Ahead batch for the next day, issued by the live issuer at or
+   before 17:00:00 Tbilisi (13:00 UTC), in `latest_day_ahead_issued_utc` and `demandcast.issued`,
+   with no "apply db/008" warning in that run's log. No backdating: a day whose 17:00 has passed is
+   not issued.
+
+Rollback (restores the old 12:00 guard; issued forecasts stay, the archive is append-only):
+
+```
+python -m src.migrate_check --emit rollback_008 > rollback_008.sql
+```
+
+It requires the current body to be exactly the db/008 body, re-creates only the db/001
+`issue_forecast(jsonb)` statement with its REVOKE/GRANT, and verifies the db/001 body and the grants
+the same way. `storage_report` needs no rollback (identical body). The 008 file's own header says
+"nothing else changes"; that is imprecise (it also recreates `storage_report` and re-asserts grants).
+The file is left unchanged so its hash stays pinned.
+
+Timing after 008: the live sync is scheduled hourly (`17 * * * *`), but GitHub ran it only 5 times
+between 2027-01-01 08:15 and 2027-01-02 11:27 UTC (gaps of 4-8 hours). A delayed or skipped schedule
+can miss the 17:00 window for a day; #79 adds a second issuer inside the 5-minute GSE loop. This is a
+known limitation, not a guarantee of daily issuance.
 
 ## What this page does not cover
 - Secrets, variables and `ECMWF_COLLECT_APPROVED` (see docs/Weather.md and #77).

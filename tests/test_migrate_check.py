@@ -105,10 +105,88 @@ class Database(unittest.TestCase):
         c.execute("DROP ROLE mc_probe")
         c.close()
 
+    def test_day_ahead_needs_only_001_002_003_008(self):
+        """Production state of 2027-01-02: 004/005 absent. 008 applies alone and a real Day-Ahead issue
+        through the installed guard succeeds. Deterministic at any wall-clock time: the target day is
+        the cutoff's Tbilisi day + 2, so issued_at (now) is always before D-1 17:00 Tbilisi; the
+        server clock and the guard are not altered."""
+        from unittest import mock
+        import datetime as dt
+        from src import pgstore
+        self.apply("001", "002", "003")
+        self.assertEqual(self.status()["day_ahead_missing"], ["008"])
+        self.apply("008")
+        r = self.status()
+        self.assertTrue(r["day_ahead_ready"])
+        self.assertEqual(r["missing_required"], ["004", "005"])
+        self.assertIn("Day-Ahead prerequisites (001, 002, 003, 008): OK", migrate_check.render(r))
+        c = pgstore.connect(DSN)
+        try:
+            now = c.execute("SELECT clock_timestamp()").fetchone()[0].astimezone(dt.timezone.utc)
+            cut, _ = pgstore.grid("rolling24", now)
+            day = (dt.date.fromisoformat(cut.split("/")[0]) + dt.timedelta(days=2)).isoformat()
+            vals = [{"target": f"{day}/{h}", "timing": "forecast", "value": 1.0} for h in range(1, 25)]
+            run_id = pgstore.issue_forecast(c, "m", "1", "day_ahead", cut, vals)
+            c.commit()
+            self.assertTrue(run_id)
+            row = c.execute("SELECT horizon, input_cutoff, (SELECT count(*) FROM demandcast.forecast_values v WHERE v.run_id = b.run_id)"
+                            " FROM demandcast.forecast_batches b WHERE run_id = %s", (run_id,)).fetchone()
+            self.assertEqual(row, ("day_ahead", cut, 24))
+        finally:
+            c.rollback()
+            c.close()
+        for scope, code in (("day_ahead", 0), ("all", 2)):
+            with mock.patch.object(migrate_check, "check", return_value=dict(r, health_ok=True)), mock.patch("psycopg.connect"):
+                self.assertEqual(migrate_check.main(["--dsn", "x", "--scope", scope]), code)
+
+    def psql(self, script):
+        import subprocess
+        return subprocess.run(["psql", DSN, "-X", "-q", "-v", "ON_ERROR_STOP=1"], input=script, text=True,
+                              capture_output=True)
+
+    def guard(self):
+        return next(m for m in self.status()["migrations"] if m["id"] == "008")["guard"]
+
+    def test_emitted_apply_and_rollback_fail_closed(self):
+        apply, back = migrate_check.emit("apply_008"), migrate_check.emit("rollback_008")
+        self.apply("001", "002")                                        # 003 missing: precondition
+        p = self.psql(apply)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("precondition: 003 not applied", p.stderr)
+        self.assertEqual(self.guard(), "1200")                          # nothing committed
+        self.apply("003")
+        p = self.psql(apply)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.guard(), "1700")
+        self.assertEqual(self.psql(apply).returncode, 0)                # idempotent
+        p = self.psql(back)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.guard(), "1200")
+        self.assertNotEqual(self.psql(back).returncode, 0)              # rollback needs the 008 body
+        # an altered function is refused, and a script whose verification fails commits nothing
+        self.assertEqual(self.psql(apply).returncode, 0)
+        broken = apply.replace("interval '17 hours'", "interval '18 hours'")
+        p = self.psql(back.replace("RAISE EXCEPTION 'precondition: issue_forecast(jsonb) is not the db/008 body'",
+                                   "RAISE NOTICE 'skipped'").replace("'" + migrate_check._md5(migrate_check.file_body("db/001_schema.sql")) + "'", "'0'"))
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("verification failed", p.stderr)
+        self.assertEqual(self.guard(), "1700")                          # rolled back whole
+        p = self.psql(broken)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("verification failed", p.stderr)
+        self.assertEqual(self.guard(), "1700")
+        c = self.pg.connect(DSN, autocommit=True)
+        c.execute("REVOKE EXECUTE ON FUNCTION demandcast.issue_forecast(jsonb) FROM demandcast_ingest")
+        c.close()
+        self.assertEqual(self.psql(apply).returncode, 0)                # re-asserts the grant
+        c = self.pg.connect(DSN, autocommit=True)
+        self.assertTrue(c.execute("SELECT has_function_privilege('demandcast_ingest', 'demandcast.issue_forecast(jsonb)', 'EXECUTE')").fetchone()[0])
+        c.close()
+
     def test_exit_codes(self):
         from unittest import mock
         base = {"migrations": [], "health": {}, "health_unavailable": [], "missing_required": [],
-                "schema_ok": True, "health_ok": True}
+                "schema_ok": True, "health_ok": True, "day_ahead_ready": True, "day_ahead_missing": []}
         for state, code in (({}, 0), ({"schema_ok": False}, 2), ({"health_ok": False}, 3)):
             with mock.patch.object(migrate_check, "check", return_value=dict(base, **state)), \
                     mock.patch("psycopg.connect"):
@@ -127,6 +205,10 @@ class Offline(unittest.TestCase):
         for _, path, _, _ in migrate_check.MIGRATIONS:
             self.assertTrue((ROOT / path).exists(), path)
         self.assertEqual(migrate_check.main(["--dsn", "postgresql://u:SECRETPW@127.0.0.1:1/x"]), 1)
+
+    def test_committed_owner_scripts_match_the_generator(self):
+        for name in ("apply_008", "rollback_008"):
+            self.assertEqual((ROOT / f"db/ops/{name}.sql").read_text(), migrate_check.emit(name), name)
 
     def test_workflow_is_dispatch_only_and_read_only(self):
         wf = (ROOT / ".github/workflows/schema-check.yml").read_text()
