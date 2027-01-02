@@ -103,7 +103,7 @@ class _NoStore:
 class Isolation(unittest.TestCase):
     def test_only_the_gated_workflow_runs_the_collector(self):
         users = [p for p in list((ROOT / "src").rglob("*.py")) + list((ROOT / ".github/workflows").glob("*.yml"))
-                 if "ecmwf_collect" in p.read_text().replace("tests.test_ecmwf_collect", "")
+                 if "ecmwf_collect" in p.read_text().replace("test_ecmwf_collect", "")
                  and p.name != "ecmwf_collect.py"]
         self.assertEqual([p.name for p in users], ["ecmwf-collect.yml"])
         for p in (ROOT / "src").rglob("*.py"):                  # no model or app reads the vintage table
