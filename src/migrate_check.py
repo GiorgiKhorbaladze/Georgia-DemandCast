@@ -22,6 +22,11 @@ import sys
 from pathlib import Path
 
 # (id, file, required for current main, catalog test returning true when applied)
+# db/008 replaces issue_forecast(jsonb) and storage_report, both created by db/001, and grants
+# EXECUTE to demandcast_ingest (db/001); the live path also needs 002 (roles) and 003 (scoring).
+# It references nothing from 004 (provisional_hourly) or 005 (collector_runs): verified by applying
+# 001, 002, 003, 008 alone in tests/test_migrate_check.py. 004/005 serve other features.
+DAY_AHEAD_PREREQS = ("001", "002", "003", "008")
 MIGRATIONS = [
     ("001", "db/001_schema.sql", True, "SELECT to_regclass('demandcast.forecast_batches') IS NOT NULL"),
     ("002", "db/002_supabase.sql", True, "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'demandcast_writer')"),
@@ -95,6 +100,9 @@ def check(conn):
         conn.rollback()                                                   # read-only: never commit
     out["missing_required"] = [m["id"] for m in out["migrations"] if m["required"] and not m["applied"]]
     out["schema_ok"] = not out["missing_required"]
+    got = {m["id"]: m["applied"] for m in out["migrations"]}
+    out["day_ahead_missing"] = [i for i in DAY_AHEAD_PREREQS if not got.get(i)]
+    out["day_ahead_ready"] = not out["day_ahead_missing"]
     out["health_ok"] = not out["health_unavailable"]
     return out
 
@@ -115,6 +123,8 @@ def render(r):
         lines.append(f"  {k}: {v}")
     if "008" in r["missing_required"]:
         lines.append("Until db/008 is applied, Day-Ahead batches issued after D-1 12:00 Tbilisi are refused by the old guard.")
+    lines.append("Day-Ahead prerequisites (001, 002, 003, 008): " + ("OK" if r["day_ahead_ready"] else
+                 "MISSING " + ", ".join(r["day_ahead_missing"])))
     lines.append(f"Schema: {'OK' if r['schema_ok'] else 'NOT OK'}; operations data: "
                  f"{'available' if r['health_ok'] else 'UNAVAILABLE (' + ', '.join(r['health_unavailable']) + ')'}")
     return "\n".join(lines)
@@ -124,6 +134,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--dsn", default=None)
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--scope", choices=("all", "day_ahead"), default="all",
+                    help="day_ahead: exit 0 when 001, 002, 003 and 008 (the functional 17:00 guard) are in place, "
+                         "whatever 004/005/007")
     a = ap.parse_args(argv)
     try:
         import psycopg
@@ -134,7 +147,8 @@ def main(argv=None):
         print(f"check failed: {type(exc).__name__}", file=sys.stderr)          # no DSN or message echo
         return 1
     print(json.dumps(r, indent=1, default=str) if a.json else render(r))
-    return 2 if not r["schema_ok"] else 3 if not r["health_ok"] else 0
+    ok = r["day_ahead_ready"] if a.scope == "day_ahead" else r["schema_ok"]
+    return 2 if not ok else 3 if not r["health_ok"] else 0
 
 
 if __name__ == "__main__":

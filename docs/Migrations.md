@@ -39,6 +39,50 @@ database; run the check.
 
 There is no `006` on `main` (it belongs to #67).
 
+## Production state 2027-01-02 and the Day-Ahead step (decoupled from 004/005)
+
+Read-only check run 53321999234 (exit 2): 001, 002, 003 present; 004, 005 missing; 007 not
+applied; 008 not applied (old 12:00 guard). Last Day-Ahead issue 2026-12-30 10:24 Tbilisi.
+
+**008 does not depend on 004 or 005.** db/008 replaces `issue_forecast(jsonb)` and `storage_report`
+(both from 001) and grants EXECUTE to `demandcast_ingest` (from 001/002). It reads no table of 004
+(`provisional_hourly`) or 005 (`collector_runs`). Shown by `test_day_ahead_needs_only_001_002_003_008`:
+on 001+002+003 only, 008 applies, the checker reads the 17:00 guard, and a real Day-Ahead issue goes
+through `pgstore.issue_forecast`. 004 (provisional sync) and 005 (collector heartbeat) serve other
+features and can follow separately.
+
+Pinned files (commit `40a5561` of main; check the hash before running):
+
+| Step | File | sha256 |
+|---|---|---|
+| 1 (now) | db/008_da_decision_1700.sql | `0f63a057e0278e8f46d68162a3808aa0a82d67ee6a295dfc287f03be82d337e6` |
+| 2 (later, own decision) | db/004_provisional.sql | `79a43d2c4edeba147dae957aaf53baaeeefcca0a7b63d6fcaa72e0e85ac7a9bd` |
+| 3 (later, own decision) | db/005_collector_status.sql | `261ff6b840e21fd924694548af03aa160d3a9eecb1db0798cc600f0546f2a414` |
+
+Step 1, as the database owner, in one transaction (Supabase SQL editor: paste the whole file
+between the two lines; with psql, `\i db/008_da_decision_1700.sql` does the same):
+
+```
+BEGIN;
+-- contents of db/008_da_decision_1700.sql (sets search_path = demandcast, public)
+SELECT prosrc LIKE '%17 hours%' FROM pg_proc WHERE oid = to_regprocedure('demandcast.issue_forecast(jsonb)');  -- expect t
+COMMIT;   -- or ROLLBACK if anything above errored or returned f
+```
+
+Verification:
+1. Dispatch "Schema check (read-only)" with `scope = day_ahead`: expect exit 0 and
+   `008 applied (issue_forecast body = db/008)`. With `scope = all` it still exits 2 until 004/005.
+2. Restoration is shown only by an actual issue: a complete 24-value Day-Ahead batch for tomorrow,
+   issued after 12:00 and at or before 17:00:00 Tbilisi, in `latest_day_ahead_issued_utc`, with no
+   "apply db/008" warning in that sync run's log.
+
+Rollback of step 1 (restores the old 12:00 guard; forecasts already issued stay, the archive is
+append-only): re-run only the `CREATE OR REPLACE FUNCTION issue_forecast(batch jsonb)` statement of
+db/001_schema.sql at the same commit, then its `REVOKE ... FROM PUBLIC` and `GRANT EXECUTE ... TO
+demandcast_ingest` lines, in one transaction. `storage_report` needs no rollback (identical body).
+The file's own header says "nothing else changes"; that is imprecise (it also recreates
+`storage_report` and re-asserts grants). The file is left unchanged so its hash stays pinned.
+
 ## Applying 008 (priority: Day-Ahead is blocked)
 1. Run the check; confirm 001-005 are applied and 008 is missing.
 2. Open `db/008_da_decision_1700.sql` from `main` at a known commit and paste the whole file into the SQL

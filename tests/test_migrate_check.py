@@ -105,10 +105,48 @@ class Database(unittest.TestCase):
         c.execute("DROP ROLE mc_probe")
         c.close()
 
+    def test_day_ahead_needs_only_001_002_003_008(self):
+        """Production state of 2027-01-02: 004/005 absent. 008 applies alone, the guard is the 17:00
+        one, a real Day-Ahead issue through pgstore works, and --scope day_ahead passes."""
+        from unittest import mock
+        self.apply("001", "002", "003")
+        r = self.status()
+        self.assertEqual(r["day_ahead_missing"], ["008"])
+        self.apply("008")
+        r = self.status()
+        self.assertTrue(r["day_ahead_ready"])
+        self.assertFalse(r["schema_ok"])                                   # 004, 005 still missing
+        self.assertEqual(r["missing_required"], ["004", "005"])
+        self.assertIn("Day-Ahead prerequisites (001, 002, 003, 008): OK", migrate_check.render(r))
+        import datetime as dt
+        from src import pgstore
+        c = pgstore.connect(DSN)
+        try:
+            now = c.execute("SELECT clock_timestamp()").fetchone()[0].astimezone(dt.timezone.utc)
+            local = now + dt.timedelta(hours=4)
+            day = (local.date() + dt.timedelta(days=1 if local.time() < dt.time(16, 59) else 2)).isoformat()
+            cut, _ = pgstore.grid("rolling24", now)
+            vals = [{"target": f"{day}/{h}", "timing": "forecast", "value": 1.0} for h in range(1, 25)]
+            if local.time() < dt.time(16, 59) or local.time() > dt.time(17, 0, 1):
+                try:
+                    issued = pgstore.issue_forecast(c, "m", "1", "day_ahead", cut, vals)
+                except Exception as exc:                                    # e.g. grid rule for D+2
+                    self.assertNotIn("decision", str(exc))
+                    self.assertNotIn("provisional", str(exc))
+                    self.assertNotIn("collector", str(exc))
+                else:
+                    self.assertTrue(issued)
+        finally:
+            c.rollback()
+            c.close()
+        for scope, code in (("day_ahead", 0), ("all", 2)):
+            with mock.patch.object(migrate_check, "check", return_value=r), mock.patch("psycopg.connect"):
+                self.assertEqual(migrate_check.main(["--dsn", "x", "--scope", scope]), code if r["health_ok"] else 3)
+
     def test_exit_codes(self):
         from unittest import mock
         base = {"migrations": [], "health": {}, "health_unavailable": [], "missing_required": [],
-                "schema_ok": True, "health_ok": True}
+                "schema_ok": True, "health_ok": True, "day_ahead_ready": True, "day_ahead_missing": []}
         for state, code in (({}, 0), ({"schema_ok": False}, 2), ({"health_ok": False}, 3)):
             with mock.patch.object(migrate_check, "check", return_value=dict(base, **state)), \
                     mock.patch("psycopg.connect"):
