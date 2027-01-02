@@ -163,7 +163,7 @@ class Protocol(unittest.TestCase):
             self.assertEqual(r["cutoff_utc"], wx_da.origin_utc(r["day"]).isoformat())
         for day, digest in s["digests"].items():          # exact digest preserved per scored day
             self.assertEqual(digest, daily_vintage(dt.date.fromisoformat(day))["payload_sha256"])
-        for k in ("MAE", "RMSE", "WAPE %", "bias", "peak_hour_abs_error_h", "peak_mw_error"):
+        for k in ("MAE", "RMSE", "WAPE %", "bias", "peak_hour_abs_error_h", "peak_mw_mae", "peak_mw_bias"):
             self.assertTrue(math.isfinite(s["arms"]["candidate"][k]), k)
 
     def test_load_received_after_origin_is_not_used(self):
@@ -188,11 +188,60 @@ class Protocol(unittest.TestCase):
         self.assertIn("no uplift or superiority claimed", text)
 
 
+class PeakMetrics(unittest.TestCase):
+    def test_peak_mae_and_signed_bias_are_separate(self):
+        d1, d2 = dt.date(2027, 1, 10), dt.date(2027, 1, 11)
+        truth = {(str(d), h): 100.0 + (50.0 if h == 18 else 0.0) for d in (d1, d2) for h in range(1, 25)}   # peak 150 at 18
+        over = [100.0] * 24; over[17] = 170.0                  # +20 at the right hour
+        under = [100.0] * 24; under[19] = 130.0                # -20, two hours late
+        res = [{"day": d1, "baseline": over, "candidate": over, "reason": None, "digest": "x"},
+               {"day": d2, "baseline": under, "candidate": under, "reason": None, "digest": "y"}]
+        m = wx_da.score(res, truth)["arms"]["baseline"]
+        self.assertAlmostEqual(m["peak_mw_mae"], 20.0)        # |+20| and |-20|
+        self.assertAlmostEqual(m["peak_mw_bias"], 0.0)        # signed errors cancel: bias is not accuracy
+        self.assertAlmostEqual(m["peak_hour_abs_error_h"], 1.0)
+        self.assertNotIn("peak_mw_error", m)
+
+
 class Prospective(unittest.TestCase):
-    def row(self, arm, day, issued, sha="a" * 64, digests=(), attested=False):
-        return {"arm": arm, "input_target_day": str(day), "issued_at": issued.isoformat(), "load_sha256": sha,
-                "values": [1000.0] * 24, "weather_digests": list(digests), "code_attestation": "caller_declared",
-                "execution_attested": attested}
+    def row(self, arm, day, issued, sha="a" * 64, digests=(), attested=False, **over):
+        r = {"arm": arm, "input_target_day": str(day), "issued_at": issued.isoformat(), "load_sha256": sha,
+             "load_cutoff_utc": "2027-01-09T12:30:00+00:00", "config_sha256": "c" * 64, "horizon": "day_ahead",
+             "input_cutoff": "2027-01-09/16", "values": [1000.0] * 24, "weather_digests": list(digests),
+             "code_attestation": "caller_declared", "execution_attested": attested}
+        r.update(over)
+        return r
+
+    def pair(self, day, issued, **cand):
+        return [self.row("baseline", day, issued), self.row("candidate", day, issued, digests=["b" * 64], **cand)]
+
+    def test_exclusions_with_reasons(self):
+        days = [dt.date(2027, 1, 10) + dt.timedelta(days=i) for i in range(7)]
+        truth = {(str(d), h): 1000.0 for d in days for h in range(1, 25)}
+        t = lambda d: wx_da.origin_utc(d) - dt.timedelta(minutes=30)
+        rows = (self.pair(days[0], t(days[0]))                                            # valid
+                + self.pair(days[1], t(days[1]), config_sha256="d" * 64)                   # config differs
+                + self.pair(days[2], t(days[2])) + [self.row("candidate", days[2], t(days[2]), digests=["e" * 64])]  # duplicate arm
+                + self.pair(days[3], t(days[3]), values=[1000.0] * 23)                     # short vector
+                + self.pair(days[4], t(days[4]), values=[1000.0] * 23 + [float("nan")])    # non-finite
+                + self.pair(days[5], t(days[5]), load_cutoff_utc="2027-01-14T12:00:00+00:00")   # other snapshot cutoff
+                + [self.row("candidate", days[6], t(days[6]), digests=["b" * 64])])        # missing baseline
+        s = wx_da.prospective(rows, truth)
+        self.assertEqual(s["days_common"], 1)
+        self.assertEqual(s["excluded"], {"arms differ in config_sha256": 1, "arms differ in load_cutoff_utc": 1,
+                                         "not exactly one baseline and one candidate": 2,
+                                         "values are not exactly 24 finite numbers": 2})
+        self.assertEqual(s["days_considered"], 7)
+
+    def test_weather_citation_and_horizon(self):
+        d = dt.date(2027, 1, 10)
+        t = wx_da.origin_utc(d) - dt.timedelta(minutes=30)
+        truth = {(str(d), h): 1000.0 for h in range(1, 25)}
+        s = wx_da.prospective([self.row("baseline", d, t, digests=["b" * 64]),
+                               self.row("candidate", d, t, digests=["b" * 64])], truth)
+        self.assertEqual(s["excluded"], {"baseline cites weather or candidate cites none": 1})
+        s = wx_da.prospective([self.row("baseline", d, t, horizon="rolling24")] + self.pair(d, t)[1:], truth)
+        self.assertIn("not day_ahead", s["excluded"])
 
     def test_pairs_same_load_and_drops_late_or_unpaired(self):
         d = dt.date(2027, 1, 10)
@@ -201,11 +250,13 @@ class Prospective(unittest.TestCase):
         rows = [self.row("baseline", d, o - dt.timedelta(minutes=30)),
                 self.row("candidate", d, o - dt.timedelta(minutes=30), digests=["b" * 64]),
                 self.row("baseline", d, o + dt.timedelta(seconds=1), sha="c" * 64),        # after the decision time
-                self.row("candidate", d, o + dt.timedelta(seconds=1), sha="c" * 64, digests=["b" * 64]),
-                self.row("baseline", d, o - dt.timedelta(hours=1), sha="d" * 64)]           # unpaired
+                self.row("candidate", d, o + dt.timedelta(seconds=1), sha="c" * 64, digests=["b" * 64])]
         s = wx_da.prospective(rows, truth)
         self.assertEqual(s["days_common"], 1)
         self.assertEqual(s["digests"], {str(d): "b" * 64})
+        self.assertEqual(s["excluded"], {"issued after the D-1 17:00 decision time": 2})
+        extra = rows + [self.row("baseline", d, o - dt.timedelta(hours=1), sha="d" * 64)]   # a second baseline
+        self.assertEqual(wx_da.prospective(extra, truth)["days_common"], 0)
         with self.assertRaises(ValueError):
             wx_da.prospective([self.row("baseline", d, o, attested=True)], truth)
 

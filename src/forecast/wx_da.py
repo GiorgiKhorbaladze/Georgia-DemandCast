@@ -214,9 +214,13 @@ def score(results, truth):
         pred = [v for r in common for v in r[arm]]
         m = metrics(pred, acts)
         if common:
-            hours_off = [abs(peak(r[arm])[0] - peak([truth[(str(r["day"]), h)] for h in range(1, 25)])[0]) for r in common]
-            mag = [peak(r[arm])[1] - peak([truth[(str(r["day"]), h)] for h in range(1, 25)])[1] for r in common]
-            m.update({"peak_hour_abs_error_h": float(np.mean(hours_off)), "peak_mw_error": float(np.mean(mag))})
+            actual_peaks = [peak([truth[(str(r["day"]), h)] for h in range(1, 25)]) for r in common]
+            hours_off = [abs(peak(r[arm])[0] - a[0]) for r, a in zip(common, actual_peaks)]
+            # daily peak magnitude: forecast daily maximum minus actual daily maximum (MW), whatever their hours
+            diff = [peak(r[arm])[1] - a[1] for r, a in zip(common, actual_peaks)]
+            m.update({"peak_hour_abs_error_h": float(np.mean(hours_off)),
+                      "peak_mw_mae": float(np.mean(np.abs(diff))),          # mean |forecast peak - actual peak|
+                      "peak_mw_bias": float(np.mean(diff))})               # signed: > 0 = peak over-forecast
         out["arms"][arm] = m
     out["digests"] = {str(r["day"]): r["digest"] for r in common}
     return out
@@ -239,32 +243,65 @@ def _section(s):
     for arm, m in s["arms"].items():
         if m.get("hours"):
             out.append(f"- {arm}: MAE {m['MAE']:.1f} MW, RMSE {m['RMSE']:.1f} MW, WAPE {m['WAPE %']:.2f} %, "
-                       f"bias {m['bias']:.1f} MW, peak hour error {m['peak_hour_abs_error_h']:.2f} h, "
-                       f"peak error {m['peak_mw_error']:.1f} MW")
+                       f"bias {m['bias']:.1f} MW, peak-hour abs error {m['peak_hour_abs_error_h']:.2f} h, "
+                       f"daily-peak MAE {m['peak_mw_mae']:.1f} MW, daily-peak bias {m['peak_mw_bias']:+.1f} MW")
         else:
             out.append(f"- {arm}: no common sample")
     return out
 
 
+PAIR_KEYS = ("load_sha256", "load_cutoff_utc", "config_sha256", "horizon", "input_cutoff")
+
+
 def prospective(rows, truth):
     """PROSPECTIVE SHADOW: score provenance-bound issues (provenance.research_batches() rows plus
-    their values). Pairs only (same day, same load_sha256) baseline/candidate issues; both must be
-    issued at or before the origin and the candidate's cited digests received by then (checked by
-    the database at issue). Code identity remains caller-declared (execution_attested False)."""
-    by = {}
+    'arm', 'input_target_day' and their 24 'values'). A pair for day D is scored only if there is
+    EXACTLY one baseline and one candidate, both day_ahead, issued at or before D-1 17:00, with the
+    same load snapshot (hash and cutoff), config hash and input cutoff, each with exactly 24 finite
+    values; the candidate must cite weather and the baseline none. Anything else is excluded with a
+    reason. Code identity remains caller-declared (execution_attested False)."""
+    groups, excluded = {}, {}
+
+    def drop(why):
+        excluded[why] = excluded.get(why, 0) + 1
+
     for r in rows:
         if r.get("execution_attested") is not False or r.get("code_attestation") != "caller_declared":
             raise ValueError("unexpected attestation state")
         day = dt.date.fromisoformat(r["input_target_day"])
-        if _aware(r["issued_at"]) > origin_utc(day):
-            continue
-        by.setdefault((day, r["load_sha256"]), {})[r["arm"]] = r
+        if r.get("horizon") != "day_ahead":
+            drop("not day_ahead")
+        elif _aware(r["issued_at"]) > origin_utc(day):
+            drop("issued after the D-1 17:00 decision time")
+        else:
+            groups.setdefault(day, []).append(r)
     results = []
-    for (day, _), arms in sorted(by.items()):
-        if "baseline" in arms and "candidate" in arms:
-            results.append({"day": day, "baseline": arms["baseline"]["values"], "candidate": arms["candidate"]["values"],
-                            "digest": ",".join(arms["candidate"]["weather_digests"]), "reason": None})
-    return score(results, truth)
+    for day, rs in sorted(groups.items()):
+        base = [r for r in rs if r["arm"] == "baseline"]
+        cand = [r for r in rs if r["arm"] == "candidate"]
+        if len(base) != 1 or len(cand) != 1 or len(rs) != 2:
+            drop("not exactly one baseline and one candidate")
+            continue
+        b, c = base[0], cand[0]
+        diff = [k for k in PAIR_KEYS if b.get(k) != c.get(k)]
+        if diff:
+            drop("arms differ in " + ", ".join(diff))
+            continue
+        if b.get("weather_digests") or not c.get("weather_digests"):
+            drop("baseline cites weather or candidate cites none")
+            continue
+        vb, vc = b.get("values"), c.get("values")
+        if not all(isinstance(v, list) and len(v) == 24 and all(isinstance(x, (int, float)) and isfinite(x) for x in v)
+                   for v in (vb, vc)):
+            drop("values are not exactly 24 finite numbers")
+            continue
+        results.append({"day": day, "baseline": [float(x) for x in vb], "candidate": [float(x) for x in vc],
+                        "digest": ",".join(c["weather_digests"]), "reason": None})
+    out = score(results, truth)
+    for k, v in excluded.items():
+        out["excluded"][k] = out["excluded"].get(k, 0) + v
+    out["days_considered"] += sum(excluded.values())
+    return out
 
 
 def issue_shadow(conn, day, records_days, *, provenance_api=None, vintage_reader=None):
