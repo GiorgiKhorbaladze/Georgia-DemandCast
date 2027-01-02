@@ -49,8 +49,14 @@ class Prospective(TestCase):
     def test_future_target_and_late_issue_rejected(self):
         rows = actual() + [forecast()]
         self.assertTrue(_match(issued(), rows, START).empty)
-        for t in [START, START - timedelta(hours=11), START - timedelta(days=2)]:
+        for t in [START, START - timedelta(hours=6, minutes=59), START - timedelta(hours=7) + timedelta(microseconds=1),
+                  START - timedelta(days=2)]:                                   # 17:01, 17:00:00.000001 D-1: late
             self.assertTrue(_match(issued(stamp=t), rows, NOW).empty)
+
+    def test_decision_time_boundary_inclusive(self):
+        rows = actual() + [forecast()]
+        for t in [START - timedelta(hours=7), START - timedelta(hours=7, minutes=1)]:   # D-1 17:00 and 16:59
+            self.assertFalse(_match(issued(stamp=t), rows, NOW).empty)
 
     def test_empty(self):
         db = Mock()

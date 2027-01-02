@@ -79,7 +79,7 @@ def run(conn, model=MODEL, predict=values, prefix="live-v1", days_back=9):
         records = conn.execute(LIVE, (days[0], end)).fetchall()
         hours = actuals(records, days, now)
         for horizon in HORIZONS:
-            if horizon == "day_ahead" and not 8 <= local.hour < 12:
+            if horizon == "day_ahead" and not pgstore.in_da_window(local):
                 continue
             cut, grid = pgstore.grid(horizon, now)
             boundary = local.replace(minute=0, second=0, microsecond=0)
@@ -98,8 +98,24 @@ def run(conn, model=MODEL, predict=values, prefix="live-v1", days_back=9):
                 continue
             version = f"{prefix}/{newest:%Y-%m-%dT%H:00}"
             batch = [{"target": t, "timing": k, "value": v} for (t, k), v in zip(grid, vals, strict=True)]
-            ids.append(str(pgstore.issue_forecast(conn, model, version, horizon, cut, batch, "none")))
+            run_id = issue_one(conn, model, version, horizon, cut, batch)
+            if run_id:
+                ids.append(run_id)
     return ids
+
+
+def issue_one(conn, model, version, horizon, cut, batch):
+    """Issue in a savepoint. Only a Day-Ahead refusal by the database decision-time guard is
+    tolerated (database still on the 001 D-1 12:00 guard, db/008 not applied): it is reported and
+    skips that batch, keeping the rolling24 batch of the same run. Anything else is raised."""
+    try:
+        with conn.transaction():
+            return str(pgstore.issue_forecast(conn, model, version, horizon, cut, batch, "none"))
+    except Exception as exc:
+        if horizon != "day_ahead" or "issued_after_decision_time" not in str(exc):
+            raise
+        print(f"::warning::{model} day_ahead: refused by the database decision-time guard; apply db/008")
+        return None
 
 
 def main():

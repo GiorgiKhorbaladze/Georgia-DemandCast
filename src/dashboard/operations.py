@@ -66,8 +66,8 @@ def show(dsn, ka, page):
     h = st.selectbox(t("ჰორიზონტი","Horizon"),list(HORIZON_NAMES),format_func=lambda k:HORIZON_NAMES[k][0 if ka else 1])
     data = df[df.horizon == h]
     if data.empty:
-        st.info(t("ამ ჰორიზონტზე გაცემას ველოდებით. დღით ადრე გაცემა თბილისის დროით 08:00-12:00 შუალედშია.",
-                  "Awaiting issuance. Day-ahead window is 08:00-12:00 Tbilisi time."))
+        st.info(t("ამ ჰორიზონტზე გაცემას ველოდებით. დღით ადრე გაცემა თბილისის დროით 08:00-17:00 შუალედშია (ზღვარი D-1 17:00).",
+                  "Awaiting issuance. Day-ahead window is 08:00-17:00 Tbilisi time (decision time D-1 17:00)."))
         return
     choices = data.model.unique().tolist()
     picked = st.multiselect(t("საცდელი მოდელები","Experimental models"),choices,default=choices,key="issued_"+h)
