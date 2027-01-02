@@ -41,3 +41,27 @@ jobs:
               echo "Skipping $module: module is not present on this branch"
             fi
           done
+  browser-ui:
+    # Issue #4 gates in a real browser on synthetic data: 13 routes x 390/1440 px hit boxes,
+    # overflow, focus, reload persistence and no provider requests. No secrets, no real data.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: pip install -r requirements.txt
+      - run: npm install --no-save playwright@1.63.0 && npx playwright install --with-deps chromium
+      - name: Start the app on synthetic data
+        run: |
+          python tools/make_synthetic.py "$RUNNER_TEMP/syn"
+          DEMANDCAST_ARCHIVE="$RUNNER_TEMP/syn/demand.csv" DEMANDCAST_RESULTS="$RUNNER_TEMP/syn/results" \
+          DEMANDCAST_ALLOW_LOCAL_UNGATED=1 nohup streamlit run app.py --server.port 8599 --server.headless true \
+            --browser.gatherUsageStats false > "$RUNNER_TEMP/st.log" 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://localhost:8599/_stcore/health && break; sleep 2; done
+      - run: node tools/ui_browser_check.js
+      - if: failure()
+        run: tail -100 "$RUNNER_TEMP/st.log"

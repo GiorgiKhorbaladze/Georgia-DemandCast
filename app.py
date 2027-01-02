@@ -1,4 +1,7 @@
 """Georgia DemandCast: ten-page bilingual dashboard (Streamlit)."""
+import datetime
+import json
+import re
 from os import environ
 from pathlib import Path
 
@@ -14,8 +17,37 @@ from src.ui_data import _secrets, get_archive, get_results, require_viewer, sour
 
 st.set_page_config(page_title="Georgia DemandCast", page_icon="⚡", layout="wide", initial_sidebar_state="auto")
 apply_css()
+# Keep filter choices when a page is left and revisited: Streamlit drops the state of widgets that
+# are not rendered in a run unless the value is re-assigned. Only filter widgets are listed here.
+FILTER_KEYS = {"act_range", "cs_level", "cmp_mode", "cmp_y1", "cmp_y2", "cmp_m", "fc_day", "fc_period", "fc_models",
+               "ff_lead", "ff_models", "hi_extreme_year", "mo_common", "mo_period", "pr_by"}
+# Supported filters are also kept in the URL (?f_<key>=<json>) so a reload or shared link restores them.
+URL_FILTERS = {"act_range", "cs_level", "cmp_mode", "cmp_y1", "cmp_y2", "cmp_m", "fc_period", "ff_lead",
+               "hi_extreme_year", "mo_common", "mo_period", "pr_by"}
+for _k in URL_FILTERS:
+    _raw = st.query_params.get("f_" + _k)
+    if _raw is None or _k in st.session_state:
+        continue
+    try:
+        _v = json.loads(_raw)
+        if _k == "act_range":
+            _v = tuple(datetime.date.fromisoformat(d) for d in _v)
+            if len(_v) != 2 or _v[0] > _v[1]:
+                raise ValueError
+        elif not isinstance(_v, (str, int, bool)):
+            raise ValueError
+        st.session_state[_k] = _v
+    except (ValueError, TypeError):
+        pass
+for _k in list(st.session_state):
+    if isinstance(_k, str) and (_k in FILTER_KEYS or _k.startswith("issued_")
+                                or re.fullmatch(r"[a-z]+_\d+_(models|date)", _k)):
+        st.session_state[_k] = st.session_state[_k]
 brand()
-ka = st.sidebar.radio("Language / ენა", ["ქართული", "English"], horizontal=True) == "ქართული"
+# The language is kept in the URL (?lang=en) as well, so a full reload or a shared link keeps it.
+ka = st.sidebar.radio("Language / ენა", ["ქართული", "English"], horizontal=True,
+                      index=1 if st.query_params.get("lang") == "en" else 0) == "ქართული"
+st.query_params["lang"] = "ka" if ka else "en"
 theme.set_language(ka)
 keys = [key for key, _, _ in PAGES]
 wanted = st.query_params.get("page", "overview")
@@ -78,6 +110,13 @@ if ops and page in ("forecasts", "models", "weather"):
     show(_pg, ka, page)
 dsn = _pg if (ops or (_pg and gate != "public")) else None
 RENDER[page](Context(ops=ops, ka=ka, archive=archive, results=results, live=live, day_ahead=day_ahead, public=gate == "public", dsn=dsn))
+for _k in URL_FILTERS:                                 # write back the values in use
+    if _k in st.session_state:
+        _v = st.session_state[_k]
+        if isinstance(_v, (tuple, list)) and all(isinstance(d, datetime.date) for d in _v):
+            _v = [d.isoformat() for d in _v]
+        if isinstance(_v, (str, int, bool, list)):
+            st.query_params["f_" + _k] = json.dumps(_v, ensure_ascii=False)
 with st.sidebar.expander(T(ka, "სისტემის სტატუსი", "System status")):
     st.caption(f"Georgia DemandCast v{version.VERSION} · build {version.build_sha()}")
     if archive is not None:

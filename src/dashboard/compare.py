@@ -30,7 +30,7 @@ def render(ctx, key):
     first, last = window.date.min().date(), window.date.max().date()
     names = rank.Model.tolist()
     title = T(ka, "ყველაზე დაბალი MAE", "Lowest MAE")
-    st.markdown(f"**{title} · {NAMES[names[0]]}** · {rank.MAE.iloc[0]:.2f} MW")
+    st.markdown(f"**{title} · {NAMES[names[0]]}** · {rank.MAE.iloc[0]:.2f}" + T(ka, " მგვტ", " MW"))
     st.caption(f"{first} - {last} · {len(window):,} " + T(ka, "საერთო საათი", "common hours"))
     if key == "mo":
         display = rank.replace({"Model": NAMES})
@@ -47,12 +47,12 @@ def render(ctx, key):
         fig.add_scatter(x=rows.hour, y=rows[col], name=NAMES.get(col, T(ka, "ფაქტი", "Actual")),
                         mode="lines+markers", line=dict(width=3 if i == 0 else 2, color=([TEAL, AMBER, "#85A7FF", "#ED82BE", "#B496FA", "#92CF84", "#E67669"])[i]))
     fig.update_xaxes(dtick=2, title_text=T(ka, "საათის ნიშნული", "Hour label"))
-    fig.update_yaxes(title_text="MW")
+    fig.update_yaxes(title_text=T(ka, "მგვტ", "MW"))
     fig.update_layout(hovermode="x unified")
     chart(style(fig, None, 440), key+"_history_compare")
     buf = BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
         rank.to_excel(writer, sheet_name="Historical ranking", index=False)
-        window[["date", "hour", "actual", *chosen]].to_excel(writer, sheet_name="Backtest MW", index=False)
+        window[["date", "hour", "actual", *chosen]].to_excel(writer, sheet_name="Backtest", index=False)
     st.download_button(T(ka, "შედეგები Excel-ში", "Download Excel"), buf.getvalue(),
                        file_name=f"DemandCast-backtest-{days}d-{last}.xlsx", key=key+"_xlsx")
