@@ -100,7 +100,8 @@ class Operations(unittest.TestCase):
         self.assertEqual(len(frame), 1)
         self.assertEqual(frame.iloc[0].hour, 1)
         self.assertEqual(frame.iloc[0].demandcast_ae, 5)
-        self.assertEqual(frame.iloc[0].gse_ae, 10)
+        self.assertEqual(frame.iloc[0].gse_ae, 20)        # GSE's 06:01 UTC revision is before D-1 17:00: it counts
+        self.assertEqual(score(self.app, gse_at="issue").iloc[0].gse_ae, 10)   # version known at our issue
 
     def test_plan_and_forecast_vs_actual_through_the_app_role(self):
         """src.compare_live against the read-only views (demandcast_app), synthetic data only."""

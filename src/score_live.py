@@ -71,7 +71,13 @@ def _latest(entries, cutoff, size):
     return last, values
 
 
-def _match(issues, records, now):
+def _match(issues, records, now, gse_at="decision"):
+    """gse_at: which GSE Day-Ahead version is compared. 'decision' (default, conservative for any
+    claim against GSE): the latest GSE version received by D-1 17:00:00, whatever our issue time,
+    so GSE is never handicapped by our earlier issue. 'issue': the version received by our own
+    issue time (both sides then use information up to the same instant)."""
+    if gse_at not in ("decision", "issue"):
+        raise ValueError("gse_at must be 'decision' or 'issue'")
     by_key = defaultdict(list)
     for kind, key, stamp, values in records:
         by_key[kind, key].append((stamp.astimezone(timezone.utc), values))
@@ -84,7 +90,7 @@ def _match(issues, records, now):
         if not (1 <= hour <= 24 and midnight - timedelta(days=1) <= issued <= midnight - timedelta(hours=7)
                 and midnight + timedelta(hours=hour) <= now and isfinite(float(prediction))):
             continue
-        forecast = _latest(by_key["forecast", day], issued, 24)
+        forecast = _latest(by_key["forecast", day], midnight - timedelta(hours=7) if gse_at == "decision" else issued, 24)
         if forecast is None:
             continue
         slots = expected_slots(day, hour, "end")
@@ -100,7 +106,7 @@ def _match(issues, records, now):
     return pd.DataFrame(output, columns=COLUMNS).sort_values(["date", "hour", "model"], ignore_index=True)
 
 
-def score(conn, role="final"):
+def score(conn, role="final", gse_at="decision"):
     """One matched model-hour per row, or an empty frame with stable columns. `role` selects the
     Day-Ahead version scored: final (default), fallback or preliminary."""
     if role not in ROLES:
@@ -111,4 +117,4 @@ def score(conn, role="final"):
     days = [row[2].split("/")[0] for row in issues]
     end = (datetime.fromisoformat(max(days)) + timedelta(days=1)).strftime("%Y-%m-%dT00:00")
     records = conn.execute(LIVE, (min(days), end)).fetchall()
-    return _match(issues, records, datetime.now(timezone.utc))
+    return _match(issues, records, datetime.now(timezone.utc), gse_at)
