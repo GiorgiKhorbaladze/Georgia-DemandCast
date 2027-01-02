@@ -120,9 +120,45 @@ class Probe(unittest.TestCase):
         def opener(req, timeout=None):
             calls.append(req.full_url)
             return io.BytesIO(json.dumps({"error": True, "reason": "limit"}).encode())
-        r = probe.probe(opener)
+        waits = []
+        r = probe.probe(opener, sleep=waits.append)
         self.assertEqual(len(calls), 1 + 2 * len(probe.DATES))
+        self.assertEqual(waits, [probe.PAUSE] * 2 * len(probe.DATES))     # paced, no retries
         self.assertTrue(all("error" in s and "non_null" not in s for s in r["samples"]))
+
+
+class ProbeRateLimit(unittest.TestCase):
+    def load(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("probe", Path(__file__).resolve().parents[1] / "tools/ecmwf_probe.py")
+        probe = importlib.util.module_from_spec(spec); spec.loader.exec_module(probe)
+        return probe
+
+    def test_429_retried_once_honouring_retry_after_then_stops(self):
+        from email.message import Message
+        from urllib.error import HTTPError
+        probe = self.load()
+        calls, waits = [], []
+        def opener(req, timeout=None):
+            calls.append(req.full_url)
+            if len(calls) == 1:
+                return io.BytesIO(json.dumps({"last_run_initialisation_time": 1}).encode())
+            h = Message(); h["Retry-After"] = "7"
+            raise HTTPError(req.full_url, 429, "Too Many Requests", h, None)
+        r = probe.probe(opener, sleep=waits.append)
+        self.assertIn(7.0, waits)                                       # server's Retry-After used
+        limited = [s for s in r["samples"] if s.get("rate_limited")]
+        skipped = [s for s in r["samples"] if s["error"] == "not requested (rate limit)"]
+        self.assertEqual(len(limited), probe.STOP_AFTER)
+        self.assertEqual(len(limited) + len(skipped), 2 * len(probe.DATES))
+        self.assertEqual(len(calls), 1 + 2 * probe.STOP_AFTER)          # each limited sample tried twice
+        self.assertTrue(all("non_null" not in s for s in r["samples"]))  # never counted as coverage
+
+    def test_retry_after_capped_and_defaulted(self):
+        probe = self.load()
+        self.assertEqual(probe._wait("999"), probe.MAX_WAIT)
+        self.assertEqual(probe._wait(None), probe.RETRY_WAIT)
+        self.assertEqual(probe._wait("3"), 3.0)
 
 
 if __name__ == "__main__":
